@@ -182,7 +182,7 @@ In these examples, ID means intellectual disability and MRI means magnetic reson
 ### Phenotypes
 
 ::: {.callout-important .rule title="Rule"}
-Add or remove associated phenotypes. Only phenotypes that occur in 20% or more of affected individuals should be included. Please also include information on severity of ID where available and applicable.
+Add or remove associated phenotypes. Only phenotypes that occur in 20% or more of affected individuals should be included. Always keep the base term intellectual disability (`HP:0001249`) for an entity with ID. Add the severity grades when the literature reports them; if severity varies, select the reported range of grades. If the literature gives too little information, keep only the base term.
 :::
 
 Open the list and type a term name or an HPO identifier, such as `HP:0001249`, to find a term.
@@ -357,7 +357,7 @@ Use these checks while you edit the review and the status. They depend on the ca
 ::: {.callout-important .rule title="Rule"}
 1. Check if Definitive (Category 1) is correct, or shift the status to Moderate (Category 2) or Limited (Category 3), where appropriate.
 2. Check and revise gene-related entities regarding diseases and inheritance patterns (ID and non-ID disorders). Non-ID disorders will not go into any of the categories but will be tagged with "n.a." (not applicable).
-3. Check and revise associated phenotypes: select HPO terms from the list, and only use an HPO term if this specific aspect is present in approximately ≥ 20% of patients. Please also check and revise the severity of ID using HPO terms. If ID is very variable, select all appropriate ID terms (e.g. severe, moderate, mild, borderline).
+3. Check and revise associated phenotypes: select HPO terms from the list, and only use an HPO term if this specific aspect is present in approximately ≥ 20% of patients. Please also check and revise the severity of ID using HPO terms. If ID is very variable, select all appropriate ID terms (e.g. severe, moderate, mild, borderline). If the severity is not reported, keep only the base term intellectual disability; the base term is always present.
 4. Check references (OMIM, PMID, GeneReviews). References do not have to be complete but should be sufficient to give a good impression of the mutational and clinical spectrum. Add references where it would add to the picture.
 5. Check and revise the clinical synopsis. It does not have to contain everything that is known, but should give a short and comprehensive picture of:
    - which data the gene and disease category were chosen on, and
@@ -376,7 +376,7 @@ The checks below call Moderate and Limited entities "candidate genes".
 - Check if the inclusion criteria for candidate genes are still fulfilled, or if the entity should be deleted from the list (Refuted).
 - Check if the candidate status is still correct, and sort it into Moderate (Category 2) and Limited (Category 3), or reclassify it to Definitive (Category 1), if applicable.
 - Check if the associated phenotype still fits.
-- Check if the references are correct and if there is any new published information, and modify the clinical synopsis where appropriate.
+- Check if the references are correct and if there is any new published information, and modify the clinical synopsis where appropriate. Either append the new cases to the existing synopsis or rewrite it as one summary across all papers, whichever is simpler.
 - The clinical synopsis can be very short for candidate genes.
 - No associated phenotypes (HPO terms) and frequencies are needed for candidate genes, but they could be helpful.
 :::
