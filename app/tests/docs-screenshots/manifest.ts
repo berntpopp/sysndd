@@ -1119,15 +1119,16 @@ export const docsScreenshots: DocsScreenshot[] = [
         type: 'callHelper',
         name: 'createEntityEvidence',
         args: {
-          // PMID:26235985 and the synopsis describe DDX3X (Snijders Blok et al. 2015)
-          gene: 'DDX3X',
-          geneMatch: 'HGNC:2745',
-          disease: 'Snijders Blok',
-          diseaseMatch: 'OMIM:300958',
-          inheritance: 'X-linked inheritance',
-          pmids: ['PMID:26235985'],
+          // PMID:38221796 and the synopsis describe USP7 (Wimmer et al. 2024), the
+          // research chapter's example (video B2)
+          gene: 'USP7',
+          geneMatch: 'HGNC:12630',
+          disease: 'Hao-Fountain',
+          diseaseMatch: 'OMIM:616863',
+          inheritance: 'Autosomal dominant inheritance',
+          pmids: ['PMID:38221796'],
           synopsis:
-            'de novo missense and truncating variants in 38 females: variable ID, hypotonia, movement disorder, behavior problems',
+            'de novo truncating and missense variants and deletions in >50 individuals: DD/ID, speech delay, autism, hypotonia, seizures',
         },
       },
     ],

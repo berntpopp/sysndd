@@ -53,7 +53,8 @@ INSERT INTO `ndd_review_phenotype_connect` (`review_phenotype_id`, `review_id`, 
 INSERT INTO `non_alt_loci_set` (`hgnc_id`, `symbol`, `name`, `locus_group`, `locus_type`, `status`, `location`, `entrez_id`, `ensembl_gene_id`, `omim_id`) VALUES
   ('HGNC:29140', 'MAU2', 'MAU2 sister chromatid cohesion factor', 'protein-coding gene', 'gene with protein product', 'Approved', '19p13.11', '23383', 'ENSG00000129933', '614560'),
   ('HGNC:29529', 'TBL1XR1', 'TBL1X/Y related 1', 'protein-coding gene', 'gene with protein product', 'Approved', '3q26.32', '79718', 'ENSG00000177565', '608628'),
-  ('HGNC:2745', 'DDX3X', 'DEAD-box helicase 3 X-linked', 'protein-coding gene', 'gene with protein product', 'Approved', 'Xp11.4', '1654', 'ENSG00000215301', '300160')
+  ('HGNC:2745', 'DDX3X', 'DEAD-box helicase 3 X-linked', 'protein-coding gene', 'gene with protein product', 'Approved', 'Xp11.4', '1654', 'ENSG00000215301', '300160'),
+  ('HGNC:12630', 'USP7', 'ubiquitin specific peptidase 7', 'protein-coding gene', 'gene with protein product', 'Approved', '16p13.2', '7874', 'ENSG00000187555', '602519')
 ON DUPLICATE KEY UPDATE `symbol` = VALUES(`symbol`), `name` = VALUES(`name`);
 
 INSERT INTO `mode_of_inheritance_list` (`hpo_mode_of_inheritance_term`, `hpo_mode_of_inheritance_term_name`, `hpo_mode_of_inheritance_term_definition`, `inheritance_filter`, `inheritance_short_text`, `is_active`, `sort`) VALUES
@@ -67,7 +68,8 @@ INSERT INTO `disease_ontology_set` (`disease_ontology_id_version`, `disease_onto
   ('OMIM:300855_1', 'OMIM:300855', 'Ogden syndrome', 'mim2gene', 1, 'HGNC:18704', 'HP:0001417', 'MONDO:0010438', 1),
   ('OMIM:621570_1', 'OMIM:621570', 'Cornelia de Lange syndrome 7', 'mim2gene', 1, 'HGNC:29140', 'HP:0000006', NULL, 1),
   ('OMIM:616944_1', 'OMIM:616944', 'Intellectual developmental disorder, autosomal dominant 41', 'mim2gene', 1, 'HGNC:29529', 'HP:0000006', 'MONDO:0014834', 1),
-  ('OMIM:300958_1', 'OMIM:300958', 'Intellectual developmental disorder, X-linked syndromic, Snijders Blok type', 'mim2gene', 1, 'HGNC:2745', 'HP:0001417', NULL, 1)
+  ('OMIM:300958_1', 'OMIM:300958', 'Intellectual developmental disorder, X-linked syndromic, Snijders Blok type', 'mim2gene', 1, 'HGNC:2745', 'HP:0001417', NULL, 1),
+  ('OMIM:616863_1', 'OMIM:616863', 'Hao-Fountain syndrome', 'mim2gene', 1, 'HGNC:12630', 'HP:0000006', NULL, 1)
 ON DUPLICATE KEY UPDATE `disease_ontology_name` = VALUES(`disease_ontology_name`), `is_active` = 1;
 
 -- ---------------------------------------------------------------------------

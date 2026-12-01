@@ -1913,15 +1913,15 @@
           "type": "callHelper",
           "name": "createEntityEvidence",
           "args": {
-            "gene": "DDX3X",
-            "geneMatch": "HGNC:2745",
-            "disease": "Snijders Blok",
-            "diseaseMatch": "OMIM:300958",
-            "inheritance": "X-linked inheritance",
+            "gene": "USP7",
+            "geneMatch": "HGNC:12630",
+            "disease": "Hao-Fountain",
+            "diseaseMatch": "OMIM:616863",
+            "inheritance": "Autosomal dominant inheritance",
             "pmids": [
-              "PMID:26235985"
+              "PMID:38221796"
             ],
-            "synopsis": "de novo missense and truncating variants in 38 females: variable ID, hypotonia, movement disorder, behavior problems"
+            "synopsis": "de novo truncating and missense variants and deletions in >50 individuals: DD/ID, speech delay, autism, hypotonia, seizures"
           }
         }
       ],
@@ -1944,12 +1944,12 @@
           "number": 3
         }
       ],
-      "gitSha": "a51de32ae176035052bfc064eef7a0269366e296",
-      "capturedAt": "2026-11-21T18:12:38.248Z",
+      "gitSha": "0e397592da7b4a084abd0babaad083be2cbe16fe",
+      "capturedAt": "2026-12-01T14:15:06.887Z",
       "browserName": "chromium",
-      "browserVersion": "159.0.8154.6",
-      "sha256": "875f131dd4441f4fa1ba13d85783767791d1711e52422e5e156b17f6180df7a1",
-      "bytes": 66668
+      "browserVersion": "151.0.7922.34",
+      "sha256": "26d1b8bb3d70dea97b5efeef3787d20ec13438d990e57c5629867d06b7e3b377",
+      "bytes": 67439
     },
     {
       "slug": "reviewer-re-review-table",
