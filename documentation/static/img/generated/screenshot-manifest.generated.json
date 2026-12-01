@@ -1854,8 +1854,8 @@
       "docRefs": [
         "documentation/curation-research.qmd#fig-curation-research-gene-page"
       ],
-      "route": "/Genes/TBL1XR1",
-      "url": "https://sysndd.dbmr.unibe.ch/Genes/TBL1XR1",
+      "route": "/Genes/USP7",
+      "url": "https://sysndd.dbmr.unibe.ch/Genes/USP7",
       "baseURL": "public",
       "viewport": {
         "width": 1440,
@@ -1887,12 +1887,12 @@
           "placement": "top-left"
         }
       ],
-      "gitSha": "a51de32ae176035052bfc064eef7a0269366e296",
-      "capturedAt": "2026-11-21T18:12:34.477Z",
+      "gitSha": "ab0adc2e05382fbcc293b943abd9aab07f43a392",
+      "capturedAt": "2026-12-01T12:30:31.789Z",
       "browserName": "chromium",
-      "browserVersion": "159.0.8154.6",
-      "sha256": "acbbd450f3c10bb18f2f707aa6bd534d874328f906ae5b3ef3432fc797f0fa42",
-      "bytes": 133027
+      "browserVersion": "151.0.7922.34",
+      "sha256": "75261ca390dbad0d0a941a1d23019d1c3f56d5baf06928892887aca46adb1f63",
+      "bytes": 127058
     },
     {
       "slug": "curation-research-evidence-step",
