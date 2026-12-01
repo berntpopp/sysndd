@@ -76,90 +76,97 @@ In Phenotypes, search for a term, such as Short stature.
 01:38.105 --> 01:40.930
 Then tick the modifier present.
 
-01:41.300 --> 01:47.268
+01:41.300 --> 01:47.638
 Record the features seen in about
 20 percent or more of affected individuals.
 
-01:47.401 --> 01:52.278
-Intellectual disability varies widely,
-from borderline to severe,
+01:47.771 --> 01:53.202
+For intellectual disability,
+the parent term must always be present.
 
-01:52.411 --> 01:56.385
-so select all four severity terms.
+01:53.335 --> 01:55.688
+If the papers give enough information,
 
-01:56.733 --> 02:01.739
+01:55.822 --> 02:01.872
+also enter the reported range of severity grades,
+here borderline to severe.
+
+02:02.006 --> 02:06.937
+If not, enter intellectual disability without grades.
+
+02:07.300 --> 02:12.306
 Under Variation Ontology,
 select the reported variant types.
 
-02:01.873 --> 02:06.484
+02:12.439 --> 02:17.051
 Add an effect only where it was shown,
 such as protein loss of function
 
-02:06.618 --> 02:10.063
+02:17.184 --> 02:20.630
 or effect on protein interaction.
 
-02:10.433 --> 02:12.517
+02:21.000 --> 02:23.084
 Definitive needs a publication,
 
-02:12.650 --> 02:16.782
+02:23.217 --> 02:27.349
 plus either a clear-cut
 frequency or cumulative evidence.
 
-02:16.915 --> 02:21.495
+02:27.482 --> 02:32.062
 For <i>de novo</i> variants,
 clear-cut means 10 or more cases.
 
-02:21.629 --> 02:25.994
+02:32.195 --> 02:36.560
 <i>MAU2</i> has 9, so it is not met.
 
-02:26.367 --> 02:29.559
+02:36.933 --> 02:40.126
 Cumulative evidence, however, is met.
 
-02:29.692 --> 02:34.202
+02:40.259 --> 02:44.769
 9 <i>de novo</i> cases meet a strong frequency criterion.
 
-02:34.335 --> 02:36.688
+02:44.902 --> 02:47.255
 A <i>de novo</i> truncating variant in a gene
 
-02:36.822 --> 02:41.142
+02:47.388 --> 02:51.709
 intolerant to loss of function
 meets a strong genetic one,
 
-02:41.275 --> 02:44.451
+02:51.842 --> 02:55.018
 and the clinical phenotype is rather specific.
 
-02:44.585 --> 02:47.465
+02:55.151 --> 02:58.031
 So the entity is Definitive.
 
-02:47.833 --> 02:50.575
+02:58.400 --> 03:01.142
 In Status, select Definitive.
 
-02:50.708 --> 02:56.269
+03:01.275 --> 03:06.836
 In Comment, give your reasons and your doubts:
 most cases come from one cohort,
 
-02:56.402 --> 03:00.240
+03:06.969 --> 03:10.807
 and two variants had no effect in any assay.
 
-03:00.600 --> 03:04.082
+03:11.167 --> 03:14.648
 In Review & Submit, check the summary.
 
-03:04.433 --> 03:08.661
+03:15.000 --> 03:19.228
 Leave Direct approval off, and select Submit Entity.
 
-03:08.795 --> 03:12.878
+03:19.361 --> 03:23.444
 A second Curator approves it before it is public.
 
-03:13.233 --> 03:18.480
+03:23.800 --> 03:29.047
 Remember:
 gene, mode of inheritance and disease define the entity.
 
-03:18.614 --> 03:21.211
+03:29.180 --> 03:31.778
 The criteria decide the category.
 
-03:21.344 --> 03:25.486
+03:31.911 --> 03:36.052
 And record only what the published reports support.
 
-03:25.833 --> 03:31.239
+03:36.400 --> 03:41.806
 Read more in the documentation
 chapter called Create an entity.

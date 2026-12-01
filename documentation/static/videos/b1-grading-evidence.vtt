@@ -1,186 +1,192 @@
 WEBVTT
 
-00:00.500 --> 00:02.804
+00:00.400 --> 00:02.704
 Welcome to SysNDD.
 
-00:02.937 --> 00:05.855
+00:02.837 --> 00:05.515
 See how curators grade evidence.
 
-00:06.233 --> 00:09.826
-How strong is the NDD evidence for an entity?
-
-00:09.959 --> 00:16.297
+00:05.733 --> 00:10.900
 An entity is a unique combination
 of one gene, one mode of inheritance
 
-00:16.430 --> 00:17.430
+00:11.034 --> 00:12.514
 and one disease.
 
-00:17.564 --> 00:21.549
+00:12.647 --> 00:17.601
 To set its NDD evidence category,
 curators count cases and families,
 
-00:21.683 --> 00:25.471
+00:17.735 --> 00:21.210
 combine criteria, and weigh the doubts.
 
-00:25.833 --> 00:30.148
+00:21.433 --> 00:25.815
 A Definitive entity needs at least one publication.
 
-00:30.282 --> 00:33.892
+00:25.948 --> 00:29.377
 Then count each individual and family once.
 
-00:34.026 --> 00:37.189
+00:29.510 --> 00:32.875
 Ten or more cases with <i>de novo</i> variants,
 
-00:37.322 --> 00:42.587
-five or more autosomal recessive
-families with several affected individuals,
+00:33.009 --> 00:36.087
+five or more autosomal recessive families,
 
-00:42.721 --> 00:45.838
-or three or more families with X-chromosomal variants
+00:36.220 --> 00:39.915
+or three or more families with X-chromosomal variants:
 
-00:45.972 --> 00:50.929
-in several affected individuals:
+00:40.048 --> 00:42.222
 each is a clear-cut frequency,
 
-00:51.062 --> 00:54.703
+00:42.355 --> 00:44.956
 and no further criteria are needed.
 
-00:55.067 --> 01:00.840
+00:45.089 --> 00:49.603
+Each of these families needs
+at least two affected members.
+
+00:49.833 --> 00:55.952
 For <i>ANKRD11</i> and KBG syndrome,
 the synopsis reports <i>de novo</i>
 
-01:00.973 --> 01:05.466
+00:56.085 --> 00:59.896
 and some inherited variants
-in more than 300 individuals.
+in more than 300 individuals,
 
-01:05.599 --> 01:08.926
-That is far more than ten <i>de novo</i> cases.
+01:00.029 --> 01:02.821
+far more than ten <i>de novo</i> cases.
 
-01:09.059 --> 01:11.785
+01:02.954 --> 01:05.695
 This entity is Definitive.
 
-01:12.167 --> 01:15.375
+01:05.900 --> 01:08.855
+One paper can feed two entities.
+
+01:08.989 --> 01:10.126
+In a <i>DDX3X</i> paper,
+
+01:10.259 --> 01:16.551
+<i>de novo</i> variants in females
+count for the X-linked dominant entity;
+
+01:16.684 --> 01:21.584
+missense variants in families
+with affected males and healthy carrier females,
+
+01:21.717 --> 01:24.075
+for the X-linked recessive one.
+
+01:24.208 --> 01:29.453
+Sometimes,
+one entity with X-linked other inheritance fits better.
+
+01:29.667 --> 01:32.485
 If the count falls short, combine.
 
-01:15.509 --> 01:20.945
+01:32.619 --> 01:37.170
 A strong frequency criterion,
-such as three patients with <i>de novo</i> variants,
+such as three <i>de novo</i> cases,
 
-01:21.078 --> 01:26.744
+01:37.303 --> 01:43.048
 needs a partner: one strong genetic criterion,
 such as a recurrent variant;
 
-01:26.877 --> 01:31.659
+01:43.182 --> 01:48.003
 one strong clinical criterion,
 such as a very specific phenotype;
 
-01:31.792 --> 01:36.275
+01:48.136 --> 01:52.451
 or at least two moderate criteria,
 such as functional assays
 
-01:36.408 --> 01:38.729
+01:52.584 --> 01:54.681
 or missense constraint.
 
-01:39.100 --> 01:42.910
+01:54.900 --> 01:58.662
 The category belongs to the entity, not to the gene.
 
-01:43.043 --> 01:46.340
-<i>SETD1B</i> has two entities:
-the autosomal dominant one is Definitive,
+01:58.795 --> 02:02.023
+<i>SETD1B</i> has two entities.
 
-01:46.473 --> 01:52.433
-the autosomal recessive one is Moderate.
+02:02.156 --> 02:04.754
+The autosomal dominant one is Definitive.
 
-01:52.800 --> 01:55.165
+02:04.887 --> 02:07.225
+The recessive one is Moderate.
+
+02:07.433 --> 02:09.790
 Open the recessive entity.
 
-01:55.299 --> 01:59.085
+02:09.923 --> 02:13.180
 Its synopsis reports bi-allelic missense variants
 
-01:59.219 --> 02:04.244
+02:13.313 --> 02:18.353
 in 3 independent individuals:
 a strong frequency criterion.
 
-02:04.377 --> 02:08.554
+02:18.487 --> 02:22.684
 Without an additional genetic or
 clinical criterion as a partner,
 
-02:08.687 --> 02:14.594
-it is Moderate: better than Limited,
-but not enough for Definitive.
+02:22.817 --> 02:24.987
+it is Moderate.
 
-02:14.967 --> 02:18.523
+02:25.200 --> 02:28.756
 <i>ZCCHC8</i> has one recessive family with a nonsense
 
-02:18.656 --> 02:23.872
+02:28.890 --> 02:34.105
 variant in three affected individuals.
 
-02:24.005 --> 02:29.146
+02:34.238 --> 02:39.139
 No further evidence is recorded,
 so this entity is graded Limited.
 
-02:29.533 --> 02:33.885
+02:39.367 --> 02:44.848
 In borderline cases,
-weigh the possible negative criteria.
+weigh three negative criteria: an old publication,
 
-02:34.019 --> 02:37.441
-First, an old publication, never confirmed.
+02:44.982 --> 02:51.982
+never confirmed; doubtful publication quality;
+and new evidence against the gene
 
-02:37.574 --> 02:40.481
-Second, doubtful publication quality.
+02:52.161 --> 02:54.765
+or its variants, such as constraint scores
 
-02:40.615 --> 02:44.442
-Third, new evidence against the gene or its variants,
-
-02:44.575 --> 02:50.365
-such as constraint scores
+02:54.899 --> 02:57.727
 from the Genome Aggregation Database, gnomAD.
 
-02:50.499 --> 02:55.322
+02:57.861 --> 03:02.593
 If the association is contradicted,
 consider downgrading it to Limited,
 
-02:55.456 --> 02:57.712
+03:02.726 --> 03:05.381
 or even to Refuted.
 
-02:58.100 --> 03:02.586
+03:05.600 --> 03:12.459
 For <i>PGA5</i>, one individual was described in 2010,
+never confirmed since.
 
-03:02.719 --> 03:05.900
-with no further publications since.
+03:12.592 --> 03:18.159
+In gnomAD,
+<i>PGA5</i> is not depleted for loss-of-function variants.
 
-03:06.033 --> 03:11.841
-In gnomAD, the gene is tolerant
-to missense and loss-of-function variants.
-
-03:11.974 --> 03:14.663
+03:18.292 --> 03:20.836
 This entity is Refuted.
 
-03:15.033 --> 03:18.373
-The gene page shows the gnomAD scores.
-
-03:18.506 --> 03:25.506
-<i>PGA5</i> is not depleted for loss-of-function variants:
-15.9 expected,
-
-03:26.295 --> 03:27.295
-18 observed.
-
-03:27.433 --> 03:32.261
+03:21.067 --> 03:25.894
 Remember to count each
 individual and family once, per entity.
 
-03:32.394 --> 03:36.123
+03:26.027 --> 03:29.756
 A clear-cut frequency needs no further criteria.
 
-03:36.256 --> 03:41.863
+03:29.889 --> 03:35.497
 Otherwise, a strong frequency criterion
 needs a genetic or clinical partner.
 
-03:41.997 --> 03:45.535
+03:35.630 --> 03:38.928
 In borderline cases, weigh the doubts.
 
-03:45.900 --> 03:51.615
+03:39.133 --> 03:44.608
 Find all the rules in the documentation
 chapter Curation criteria.

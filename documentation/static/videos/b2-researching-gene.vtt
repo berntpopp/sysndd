@@ -1,158 +1,169 @@
 WEBVTT
 
-00:00.600 --> 00:02.895
+00:00.500 --> 00:02.032
 Welcome to SysNDD.
 
-00:03.029 --> 00:05.641
-Let's find the evidence for a gene.
+00:02.165 --> 00:05.672
+Let's find the evidence for an entity.
 
-00:06.133 --> 00:11.475
-Where is the evidence for a gene,
-and have you found all of it?
+00:06.033 --> 00:11.549
+Whether you curate a new entity or re-review one,
+collect the evidence first.
 
-00:11.609 --> 00:14.416
-We follow <i>TBL1XR1</i> through four places:
+00:11.682 --> 00:16.578
+We follow <i>USP7</i> and
+Hao-Fountain syndrome through SysNDD,
 
-00:14.549 --> 00:20.134
-SysNDD, the curated summaries, PubMed, and preprints.
+00:16.711 --> 00:19.941
+the curated summaries and PubMed.
 
-00:20.633 --> 00:24.443
+00:20.300 --> 00:23.835
 Start in SysNDD and open the gene page.
 
-00:24.576 --> 00:27.366
-Under Associated, <i>TBL1XR1</i> has two entities:
+00:23.969 --> 00:27.329
+Under Associated, <i>USP7</i> has one entity:
 
-00:27.500 --> 00:31.503
-an intellectual developmental disorder,
+00:27.463 --> 00:30.730
+Hao-Fountain syndrome, autosomal dominant.
 
-00:31.636 --> 00:33.251
-and Pierpont syndrome.
+00:31.100 --> 00:32.859
+Open the entity.
 
-00:33.384 --> 00:36.875
-Each entity needs its own assessment.
+00:32.992 --> 00:35.363
+Its category is Definitive.
 
-00:37.367 --> 00:41.263
-Then open an entity and read its dates.
+00:35.496 --> 00:40.579
+The clinical synopsis was last reviewed in March 2026
 
-00:41.397 --> 00:45.788
-This one was last updated in August 2026,
+00:40.713 --> 00:45.879
+and reports more than 50 individuals,
+so it fits the category.
 
-00:45.922 --> 00:49.740
-when its category moved from Limited to Definitive.
+00:46.012 --> 00:50.083
+Note what is already counted before you search.
 
-00:49.873 --> 00:54.652
-Its clinical synopsis was last reviewed in 2014,
-
-00:54.785 --> 00:58.423
-so check which papers appeared since then.
-
-00:58.933 --> 01:05.239
+00:50.433 --> 00:56.678
 OMIM, Online Mendelian Inheritance in Man,
-links two disorders to the gene,
+links one disorder to <i>USP7</i>:
 
-01:05.373 --> 01:07.306
-each with its own number.
+00:56.812 --> 00:58.598
+Hao-Fountain syndrome.
 
-01:07.440 --> 01:11.052
-That number usually becomes the disease of the entity.
+00:58.732 --> 01:02.715
+That OMIM entry usually
+becomes the disease of an entity.
 
-01:11.185 --> 01:14.040
-GeneReviews has no chapter for this gene,
+01:02.848 --> 01:07.409
+A GeneReviews chapter also exists, from December 2025.
 
-01:14.173 --> 01:17.205
-so the primary papers carry the evidence.
+01:07.542 --> 01:11.725
+Note its PubMed identifier, the PMID.
 
-01:17.338 --> 01:23.574
-If a chapter exists,
-note its PubMed identifier, the PMID.
+01:12.100 --> 01:16.931
+In SysNDD, the chapter is listed under Gene Reviews,
 
-01:24.067 --> 01:26.893
-For PubMed, first collect the gene's names.
+01:17.064 --> 01:20.239
+next to the other Publications of the entity.
 
-01:27.026 --> 01:34.026
-HGNC, the HUGO Gene Nomenclature Committee,
-lists the aliases of <i>TBL1XR1</i>.
+01:20.600 --> 01:25.746
+For the primary literature on a gene
+and its disorders, search PubMed.
 
-01:34.768 --> 01:39.999
-One of them is <i>TBLR1</i>,
-and some papers use only that name.
+01:25.879 --> 01:28.208
+First, collect the gene's names.
 
-01:40.500 --> 01:44.287
-In PubMed, tag each name with tiab,
-for title and abstract.
+01:28.341 --> 01:32.629
+The HUGO Gene Nomenclature Committee lists
 
-01:44.421 --> 01:49.564
-This keeps the search to papers about the gene.
+01:32.763 --> 01:35.568
+<i>HAUSP</i> as the previous symbol of <i>USP7</i>.
 
-01:49.697 --> 01:55.307
-Join the alias with OR,
-and then add the disorder: intellectual disability,
+01:35.701 --> 01:37.892
+Older papers use that name.
 
-01:55.440 --> 01:58.340
-developmental delay or autism.
+01:38.267 --> 01:44.015
+Tag each name with tiab,
+for title and abstract, and join them with OR.
 
-01:58.833 --> 02:02.532
-Look for case reports, case series and cohorts.
+01:44.148 --> 01:45.687
+Then add the disorder.
 
-02:02.665 --> 02:06.726
-This 2023 series adds four new cases.
+01:45.820 --> 01:51.294
+On its own, <i>HAUSP</i> finds mainly
+papers on cancer and cell biology,
 
-02:06.859 --> 02:12.708
-It reviews 47 individuals reported before,
-and pools all 51.
+01:51.427 --> 01:55.100
+so always combine the old name with disease terms.
 
-02:12.841 --> 02:16.332
-You may have counted some of those 47 already.
+01:55.467 --> 01:59.892
+This 2024 cohort presents 32 additional individuals,
 
-02:16.465 --> 02:20.801
-Match patients by variant, sex, age and family.
+02:00.025 --> 02:05.710
+and new information on six who were reported before.
 
-02:20.935 --> 02:25.046
+02:05.844 --> 02:09.466
+Those six may already be counted in the synopsis.
+
+02:09.599 --> 02:13.680
 Count each individual and each family once.
 
-02:25.533 --> 02:27.953
-Preprints often come first.
+02:14.033 --> 02:21.033
+The same study first appeared as
+a medRxiv preprint, in November 2023.
 
-02:28.087 --> 02:33.701
-This bioRxiv preprint from May 2025
-has functional data on <i>TBLR1</i>.
+02:21.167 --> 02:24.529
+A preprint can be considered individually:
 
-02:33.835 --> 02:40.835
-Its page says Now published
-in Nature Communications, with a link.
+02:24.663 --> 02:28.800
+enter its digital object
+identifier in the comment field,
 
-02:41.567 --> 02:46.811
-Follow the link and work from the published version.
+02:28.934 --> 02:32.726
+and note that the information comes from a preprint.
 
-02:46.944 --> 02:51.228
-Cite its PMID and read the final text,
-because details can change.
+02:32.860 --> 02:38.481
+Once the journal version appears,
+replace the reference with its PMID,
 
-02:51.361 --> 02:55.858
-Before publication, a preprint
-can be considered individually:
+02:38.614 --> 02:42.323
+and check the synopsis and phenotypes again.
 
-02:55.991 --> 02:58.687
-enter its digital object identifier,
+02:42.700 --> 02:45.918
+You will also find studies like this one.
 
-02:58.821 --> 03:02.286
-the DOI, in the comment field.
+02:46.052 --> 02:49.741
+It tests eleven known patient variants in the lab
 
-03:02.767 --> 03:07.939
-Remember: start in SysNDD and
-read every entity with its dates.
+02:49.874 --> 02:52.532
+and reports no new individuals.
 
-03:08.072 --> 03:10.771
-Search with tiab and the HGNC aliases,
+02:52.666 --> 02:56.506
+It does not change anything relevant about the entity,
 
-03:10.904 --> 03:15.565
-and count each individual and each family once.
+02:56.640 --> 02:59.574
+so it does not necessarily need to be added.
 
-03:15.698 --> 03:19.486
-And check whether each preprint is now published.
+02:59.708 --> 03:03.776
+SysNDD does not aim to list every report:
 
-03:19.967 --> 03:23.689
+03:03.910 --> 03:08.300
+include the studies that are
+representative for the entity.
+
+03:08.667 --> 03:11.613
+Remember: start in SysNDD.
+
+03:11.747 --> 03:14.011
+Search PubMed with the old gene names,
+
+03:14.145 --> 03:17.212
+and count each individual and family once.
+
+03:17.345 --> 03:21.498
+And add the representative studies, cited by PMID.
+
+03:21.867 --> 03:25.674
 Each step is in the SysNDD documentation.
 
-03:23.822 --> 03:27.967
-In video B3, we read one paper for curation.
+03:25.807 --> 03:30.061
+In video B3, we update an entity from a new paper.

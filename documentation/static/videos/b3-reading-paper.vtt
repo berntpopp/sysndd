@@ -1,158 +1,170 @@
 WEBVTT
 
-00:00.500 --> 00:03.246
+00:00.500 --> 00:02.796
 Welcome to SysNDD.
 
-00:03.379 --> 00:06.874
-Today, we read a paper the way a curator does.
+00:02.930 --> 00:05.926
+Let's update an entity from a new paper.
 
-00:07.233 --> 00:09.940
-What does an entity need from a paper?
+00:06.300 --> 00:09.020
+A new paper appears on a gene you know.
 
-00:10.073 --> 00:14.696
-We read one paper on <i>DDX3X</i> and collect individuals,
+00:09.153 --> 00:13.053
+As a curator or a re-reviewer,
+read it against the entity.
 
-00:14.829 --> 00:18.834
-variants, functional data, and phenotypes.
+00:13.186 --> 00:15.598
+Then change only what is new.
 
-00:19.200 --> 00:22.773
-Our example is the 2015 paper by Snijders Blok
+00:15.731 --> 00:20.977
+Our example is <i>KDM3B</i> and Diets-Jongmans syndrome.
 
-00:22.906 --> 00:28.602
-and colleagues in the American
-Journal of Human Genetics.
+00:21.333 --> 00:27.099
+This is the entity today:
+<i>KDM3B</i> and Diets-Jongmans syndrome,
 
-00:28.735 --> 00:33.420
-You can read the full text for free in PubMed Central.
+00:27.233 --> 00:31.516
+autosomal dominant, Definitive since 2019.
 
-00:33.767 --> 00:39.175
-The abstract reports 38 females
-with 35 different <i>de novo</i> variants.
+00:31.650 --> 00:38.297
+A new paper, now the third of its
+publications, updated it in July 2026.
 
-00:39.308 --> 00:40.767
-A good start.
+00:38.430 --> 00:41.010
+Let's retrace that update.
 
-00:40.900 --> 00:47.005
-For the details behind these counts,
-read the methods, the patient tables
+00:41.367 --> 00:47.779
+The new paper is by Miao and colleagues,
+2026, in the journal Genes.
 
-00:47.138 --> 00:49.327
-and the supplement.
+00:47.912 --> 00:51.259
+It is open access, so you can read the full text
 
-00:49.700 --> 00:54.899
-Table 1 marks who was reported before:
-four females from one study,
+00:51.392 --> 00:55.120
+and the tables in PubMed Central.
 
-00:55.032 --> 00:59.259
-one female from another, and one family from a third.
+00:55.500 --> 01:01.190
+Four patients, each with a <i>de novo</i> variant:
+one splice-site variant,
 
-00:59.392 --> 01:06.099
-Count each individual and family once,
-however many papers report them.
+01:01.323 --> 01:05.163
+two frameshift variants and one missense variant.
 
-01:06.467 --> 01:11.230
-For <i>de novo</i> status,
-check that both parents were tested.
+01:05.297 --> 01:11.254
+Note the number of individuals,
+the classes of variants and their inheritance.
 
-01:11.364 --> 01:17.184
-Then note the variant types:
-19 predicted loss-of-function variants,
+01:11.633 --> 01:17.377
+Table 3 pools these four
+with 23 individuals reported before,
 
-01:17.317 --> 01:20.976
-15 missense and one in-frame deletion.
+01:17.510 --> 01:24.510
+among them the papers from 2019 and
+2023 that the entity already lists.
 
-01:21.109 --> 01:25.034
-One missense variant recurs in three females,
+01:25.819 --> 01:29.540
+Count only the four new individuals.
 
-01:25.168 --> 01:30.144
-and recurrence of a variant
-is a strong genetic criterion.
+01:29.900 --> 01:31.754
+Does the category change?
 
-01:30.500 --> 01:31.785
-In three families,
+01:31.887 --> 01:35.031
+No, the entity stays Definitive.
 
-01:31.918 --> 01:37.213
-missense variants segregate
-with intellectual disability in males;
+01:35.164 --> 01:39.151
+Is it still a neurodevelopmental disorder? Yes.
 
-01:37.346 --> 01:40.013
-carrier females are unaffected.
+01:39.285 --> 01:42.391
+Three of the four new patients develop normally,
 
-01:40.146 --> 01:45.231
-So one paper feeds two entities,
-one per mode of inheritance:
+01:42.524 --> 01:49.010
+but across all 27 individuals in Table 3,
+22 have intellectual disability
 
-01:45.364 --> 01:50.751
-X-linked dominant for the females,
-X-linked recessive for the families.
+01:49.143 --> 01:51.008
+or developmental delay.
 
-01:50.884 --> 01:53.138
-Keep their counts apart.
+01:51.142 --> 01:55.006
+The scope rule asks for more than about 10 percent.
 
-01:53.500 --> 01:54.500
-In zebrafish,
+01:55.139 --> 02:00.185
+What is new is a milder picture:
+growth delay with normal
 
-01:54.633 --> 02:01.217
-all tested <i>de novo</i> variants showed
-a loss-of-function effect on Wnt signaling.
+02:00.319 --> 02:03.808
+or only mildly impaired cognition.
 
-02:01.351 --> 02:06.630
-In this assay,
-the variants from the males behaved like the wild type.
+02:04.167 --> 02:06.231
+Now update the synopsis.
 
-02:06.764 --> 02:10.030
-Functional tests are a moderate criterion.
+02:06.365 --> 02:08.826
+Here, the earlier summary was kept,
 
-02:10.163 --> 02:14.300
-Record what was shown, and for which variants.
+02:08.959 --> 02:13.870
+and the new cases were appended:
+plus <i>de novo</i> truncating,
 
-02:14.667 --> 02:19.107
-Table 2 lists the features of the 38 females.
+02:14.003 --> 02:18.785
+splice-site and missense variants
+in 4 individuals, with growth delay
 
-02:19.240 --> 02:25.324
-Enter a phenotype as a Human Phenotype Ontology term,
-or HPO term,
+02:18.918 --> 02:23.152
+and normal or only mildly impaired cognition.
 
-02:25.457 --> 02:31.899
-only if it occurs
-in 20 percent or more of affected individuals.
+02:23.533 --> 02:26.923
+Rewriting the synopsis as one summary across all
 
-02:32.032 --> 02:35.221
-Hypotonia, 29 of 38, is above the line.
+02:27.057 --> 02:32.528
+papers is just as acceptable:
+choose what is simpler and faster.
 
-02:35.354 --> 02:38.993
-Epilepsy, 6 of 38, is below it.
+02:32.661 --> 02:38.749
+A current review or a GeneReviews
+chapter can also replace older references.
 
-02:39.126 --> 02:45.386
-Also keep the denominator:
-brain MRI was reported for 37.
+02:39.100 --> 02:41.348
+Then check the phenotypes.
 
-02:45.733 --> 02:51.017
-In SysNDD, open the X-linked dominant entity.
+02:41.481 --> 02:45.033
+Add or change only what the new data support.
 
-02:51.150 --> 02:56.771
-Its Clinical Synopsis keeps the frequencies,
-including those below 20 percent,
+02:45.167 --> 02:49.893
+Short stature,
+in all four new patients, is already listed.
 
-02:56.904 --> 03:00.132
-such as 16 percent epilepsy.
+02:50.027 --> 02:52.607
+A feature in fewer than about 20 percent
 
-03:00.500 --> 03:06.641
-Remember: count each individual and
-family once, from the patient tables.
+02:52.740 --> 02:56.063
+of individuals can be entered as uncertain,
 
-03:06.774 --> 03:11.944
-Split by mode of inheritance:
-one paper can feed two entities.
+02:56.196 --> 02:58.700
+like seizures here.
 
-03:12.077 --> 03:15.705
-And enter phenotypes at 20 percent or more.
+02:59.067 --> 03:02.873
+Finally, add the paper by its PMID, and save.
 
-03:15.838 --> 03:19.459
-Keep lower frequencies in the synopsis.
+03:03.006 --> 03:08.258
+Once a Curator approves it,
+the new review becomes the public one,
 
-03:19.800 --> 03:24.783
-The SysNDD documentation lists everything to extract,
+03:08.391 --> 03:12.744
+and the previous review
+stays in the database as history.
 
-03:24.916 --> 03:28.520
+03:13.100 --> 03:15.799
+Remember: start from the entity.
+
+03:15.933 --> 03:18.175
+Count only the new individuals.
+
+03:18.309 --> 03:24.392
+And change only what is new,
+by appending to the synopsis or rewriting it.
+
+03:24.767 --> 03:29.366
+The SysNDD documentation
+lists what to extract from a paper,
+
+03:29.500 --> 03:33.751
 in the chapter Research a gene and read a paper.
