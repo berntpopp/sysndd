@@ -1073,7 +1073,7 @@ export const docsScreenshots: DocsScreenshot[] = [
     output: 'documentation/static/img/generated/curation-research-gene-page.png',
     docRefs: ['documentation/curation-research.qmd#fig-curation-research-gene-page'],
     baseURL: 'public',
-    route: '/Genes/TBL1XR1',
+    route: '/Genes/USP7',
     viewport: { width: 1440, height: 900 },
     waitFor: 'main',
     setup: 'detailPage',
