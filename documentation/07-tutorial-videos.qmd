@@ -21,7 +21,7 @@ The series has three tracks. Start with A1, then follow your role:
 | A developer or AI user | A1, then A4 |
 | A researcher reading the analyses | A1, then C1 to C3 |
 
-Most videos show SysNDD 0.38.8, captured on November 23, 2026; B2 and B3 still show SysNDD 0.38.2, captured on November 21, 2026. Counts on screen may have changed since. Narration: synthetic voice. Subtitles are part of the picture; a separate caption track is available from the player menu. License: CC BY 4.0.
+The videos show SysNDD 0.38.8, captured between November 23 and December 1, 2026. Counts on screen may have changed since. Narration: synthetic voice. Subtitles are part of the picture; a separate caption track is available from the player menu. License: CC BY 4.0.
 
 ::: {.content-hidden when-format="html:js"}
 The videos play on the [online version of this page](https://berntpopp.github.io/sysndd/07-tutorial-videos.html).
@@ -101,9 +101,9 @@ For Reviewers and Curators. Watch them in order: re-reviewing comes before creat
 
 ### B1 · How curators grade evidence
 
-Count cases and families, combine strong and moderate criteria, weigh negative criteria: the rules behind Definitive, Moderate, Limited and Refuted.
+Count cases and families, combine strong and moderate criteria, weigh negative criteria: the rules behind Definitive, Moderate, Limited and Refuted. Also: when one paper counts for two entities.
 
-Length: 3 min 52 s. Written steps: [Curation criteria](05-curation-criteria.qmd).
+Length: 3 min 45 s. Written steps: [Curation criteria](05-curation-criteria.qmd).
 
 ::: {.content-visible when-format="html:js"}
 ```{=html}
@@ -115,15 +115,15 @@ Length: 3 min 52 s. Written steps: [Curation criteria](05-curation-criteria.qmd)
 ```
 :::
 
-### B2 · Researching a gene
+### B2 · Finding the evidence for an entity
 
-Find the evidence for a gene before you curate it: SysNDD first, then OMIM and GeneReviews, PubMed with the HGNC aliases, and preprints followed to publication. Shown for *TBL1XR1*.
+Before a new curation or a re-review: how the entity is curated in SysNDD, OMIM and GeneReviews, PubMed with former gene names, each individual counted once, preprints followed to publication, and which papers need not be added. Shown for *USP7*.
 
-Length: 3 min 28 s. Written steps: [Find the literature](curation-research.qmd#find-the-literature).
+Length: 3 min 30 s. Written steps: [Find the literature](curation-research.qmd#find-the-literature).
 
 ::: {.content-visible when-format="html:js"}
 ```{=html}
-<video class="tutorial-video" controls preload="none" playsinline width="1280" height="720" data-poster="static/videos/b2-researching-gene.webp" aria-label="Video B2: Researching a gene">
+<video class="tutorial-video" controls preload="none" playsinline width="1280" height="720" data-poster="static/videos/b2-researching-gene.webp" aria-label="Video B2: Finding the evidence for an entity">
   <source src="static/videos/b2-researching-gene.mp4" type="video/mp4">
   <track kind="captions" srclang="en" label="English" src="static/videos/b2-researching-gene.vtt">
   <a href="static/videos/b2-researching-gene.mp4">Download the video B2: Researching a gene (MP4)</a>
@@ -131,15 +131,15 @@ Length: 3 min 28 s. Written steps: [Find the literature](curation-research.qmd#f
 ```
 :::
 
-### B3 · Reading a paper for curation
+### B3 · Updating an entity from a new paper
 
-What an entity needs from a paper: individuals and families, variants and inheritance, functional data, and phenotypes in 20% or more.
+Read a new paper for an existing entity and change only what is new: count the new individuals, check category and scope, extend the synopsis, adjust the phenotypes, add the PMID. Shown for *KDM3B*.
 
-Length: 3 min 29 s. Written steps: [Read a paper for curation](curation-research.qmd#read-a-paper-for-curation).
+Length: 3 min 34 s. Written steps: [Read a paper for curation](curation-research.qmd#read-a-paper-for-curation).
 
 ::: {.content-visible when-format="html:js"}
 ```{=html}
-<video class="tutorial-video" controls preload="none" playsinline width="1280" height="720" data-poster="static/videos/b3-reading-paper.webp" aria-label="Video B3: Reading a paper for curation">
+<video class="tutorial-video" controls preload="none" playsinline width="1280" height="720" data-poster="static/videos/b3-reading-paper.webp" aria-label="Video B3: Updating an entity from a new paper">
   <source src="static/videos/b3-reading-paper.mp4" type="video/mp4">
   <track kind="captions" srclang="en" label="English" src="static/videos/b3-reading-paper.vtt">
   <a href="static/videos/b3-reading-paper.mp4">Download the video B3: Reading a paper for curation (MP4)</a>
@@ -165,13 +165,9 @@ Length: 3 min 30 s. Written steps: [Re-review: guide for Reviewers](06-re-review
 
 ### B5 · Curating a new gene (*MAU2*)
 
-::: {.callout-warning title="Preview, awaiting expert review"}
-The choice of intellectual disability severity terms shown for *MAU2* is provisional and awaits review by C. Zweier.
-:::
-
 Create an entity for *MAU2* in the Create Entity form, step by step, and decide its category from the curation criteria.
 
-Length: 3 min 31 s. Written steps: [Create an entity](curator-create-entity.qmd).
+Length: 3 min 42 s. Written steps: [Create an entity](curator-create-entity.qmd).
 
 ::: {.content-visible when-format="html:js"}
 ```{=html}
