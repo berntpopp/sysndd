@@ -37,8 +37,8 @@ collects them from the rules for Definitive entities. The rules themselves gover
 | Variants | Clear-cut frequency (with a publication, no further criteria needed) | Strong frequency criterion |
 | --- | --- | --- |
 | *De novo* | \>= 10 cases with *de novo* variants | \>= 3 patients with *de novo* variant |
-| Autosomal recessive | \>= 5 autosomal-recessive families | \>= 2 families with bi-allelic truncating variants; \>= (2-)3 families with bi-allelic missense variants |
-| X-chromosomal | \>= 3 families with X-chromosomal variants | \>= 2 families with X-chromosomal variants |
+| Autosomal recessive | \>= 5 autosomal-recessive families, each with several affected individuals | \>= 2 families with bi-allelic truncating variants; \>= (2-)3 families with bi-allelic missense variants |
+| X-chromosomal | \>= 3 families with X-chromosomal variants, each with several affected individuals | \>= 2 families with X-chromosomal variants |
 
 : Frequency thresholds for Definitive entities. {tbl-colwidths="[20,38,42]"}
 
@@ -107,8 +107,8 @@ should be updated)
 **2.** Clear-cut frequency (no further criteria needed)
 
 - \>= 10 cases with *de novo* variants
-- \>= 5 autosomal-recessive families
-- \>= 3 families with X-chromosomal variants
+- \>= 5 autosomal-recessive families, each with several affected individuals
+- \>= 3 families with X-chromosomal variants, each with several affected individuals
 
 **OR**
 
