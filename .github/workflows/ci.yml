@@ -48,6 +48,9 @@ concurrency:
 env:
   RENV_CONFIG_REPOS_OVERRIDE: "https://packagemanager.posit.co/cran/__linux__/noble/2026-05-08"
 
+permissions:
+  contents: read
+
 jobs:
   # ============================================================================
   # Detect Changes - determines which jobs to run
@@ -64,6 +67,8 @@ jobs:
       smoke: ${{ steps.filter.outputs.smoke }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Run fast code-quality audit
         run: |
@@ -111,6 +116,8 @@ jobs:
         working-directory: ./api
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: r-lib/actions/setup-r@v2
         with:
@@ -184,6 +191,8 @@ jobs:
           --health-retries=5
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: r-lib/actions/setup-r@v2
         with:
@@ -274,6 +283,8 @@ jobs:
           --health-retries=5
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: r-lib/actions/setup-r@v2
         with:
@@ -393,6 +404,8 @@ jobs:
           --health-retries=5
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: r-lib/actions/setup-r@v2
         with:
@@ -477,6 +490,8 @@ jobs:
         working-directory: ./app
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
@@ -510,6 +525,8 @@ jobs:
         working-directory: ./app
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
@@ -572,6 +589,8 @@ jobs:
     if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.doctor == 'true' }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
@@ -643,6 +662,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Verify docker is available
         run: |
