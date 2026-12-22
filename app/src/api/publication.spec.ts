@@ -17,7 +17,6 @@ import {
   listPubtatorGenesXlsx,
   backfillPubtatorGenes,
   getPubtatorCacheStatus,
-  updatePubtator,
   submitPubtatorUpdate,
   clearPubtatorCache,
   type PublicationStats,
@@ -28,7 +27,6 @@ import {
   type PubtatorGenesResponse,
   type PubtatorBackfillResponse,
   type PubtatorCacheStatus,
-  type PubtatorUpdateResponse,
   type PubtatorAsyncSubmitResponse,
   type PubtatorClearCacheResponse,
 } from './publication';
@@ -295,30 +293,6 @@ describe('api/publication — getPubtatorCacheStatus', () => {
     if (isApiError(caught)) {
       expect(caught.response?.status).toBe(400);
     }
-  });
-});
-
-describe('api/publication — updatePubtator', () => {
-  it('forwards query and returns the update result', async () => {
-    let observedQuery: URLSearchParams | null = null;
-    const ok: PubtatorUpdateResponse = {
-      success: true,
-      query_id: 'q-1',
-      pages_cached: 10,
-      pages_total: 10,
-      publications_count: 100,
-      execution_time: '60 secs',
-    };
-    server.use(
-      http.post('/api/publication/pubtator/update', ({ request }) => {
-        observedQuery = new URL(request.url).searchParams;
-        return HttpResponse.json(ok);
-      })
-    );
-
-    const result = await updatePubtator({ query: 'epilepsy', max_pages: 10 });
-    expect((observedQuery as unknown as URLSearchParams).get('query')).toBe('epilepsy');
-    expect(result.success).toBe(true);
   });
 });
 

@@ -62,6 +62,7 @@ bootstrap_load_modules <- function() {
     # only DBI.
     "functions/db-transaction-scope.R",
     "functions/db-helpers.R",
+    "functions/db-bulk-insert.R",
     "functions/db-version.R",
     "functions/metadata-refresh.R",
     "functions/ontology-status-service.R",
@@ -231,7 +232,9 @@ bootstrap_load_modules <- function() {
     "functions/ontology-functions.R",
     "functions/ontology-object.R",
     "functions/pubtator-client.R",
+    "functions/pubtator-page-walk.R",
     "functions/pubtator-parser.R",
+    "functions/pubtator-store.R",
     "functions/pubtator-functions.R",
     "functions/pubtator-enrichment-metrics.R",
     "functions/pubtator-enrichment-collector.R",

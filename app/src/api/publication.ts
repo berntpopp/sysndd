@@ -212,17 +212,6 @@ export interface PubtatorUpdateParams {
   clear_old?: boolean | string;
 }
 
-export interface PubtatorUpdateResponse {
-  success: boolean;
-  message?: string;
-  query_id?: string | null;
-  pages_cached?: number;
-  pages_total?: number;
-  publications_count?: number;
-  execution_time?: string;
-  [key: string]: unknown;
-}
-
 export interface PubtatorAsyncSubmitResponse {
   job_id: string;
   status: string;
@@ -423,25 +412,6 @@ export async function getPubtatorCacheStatus(
   config?: AxiosRequestConfig
 ): Promise<PubtatorCacheStatus> {
   return apiClient.get<PubtatorCacheStatus>('/api/publication/pubtator/cache-status', {
-    ...config,
-    params: { ...(config?.params as object | undefined), ...params },
-  });
-}
-
-/**
- * POST /api/publication/pubtator/update
- * Mirrors api/endpoints/publication_endpoints.R:852 (handler `@post /pubtator/update`).
- *
- * Synchronous PubTator update (admin). For long queries, prefer the async
- * variant `submitPubtatorUpdate()` below.
- *
- * Throws AxiosError on non-2xx (400 missing query).
- */
-export async function updatePubtator(
-  params: PubtatorUpdateParams,
-  config?: AxiosRequestConfig
-): Promise<PubtatorUpdateResponse> {
-  return apiClient.post<PubtatorUpdateResponse>('/api/publication/pubtator/update', undefined, {
     ...config,
     params: { ...(config?.params as object | undefined), ...params },
   });

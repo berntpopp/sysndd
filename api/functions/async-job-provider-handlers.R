@@ -112,6 +112,9 @@
     do_full_update = payload$clear_old,
     progress_fn = progress
   )
+  if (!isTRUE(result$success)) {
+    stop(result$message %||% "PubTator update failed", call. = FALSE)
+  }
 
   progress("complete", "PubTator fetch complete", current = payload$max_pages, total = payload$max_pages)
 
@@ -123,6 +126,7 @@
     pages_cached = result$pages_cached,
     pages_total = result$pages_total,
     publications_count = result$publications_count,
+    publications_added = result$publications_added,
     message = result$message
   )
 }
