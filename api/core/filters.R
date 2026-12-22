@@ -235,6 +235,13 @@ errorHandler <- function(req, res, err) {
     return(make_problem_response("Bad Request", 400, "Malformed JSON request body"))
   }
 
+  # The query string is decoded before any handler runs as well, and a null byte
+  # cannot be part of a text.
+  query <- tryCatch(req$QUERY_STRING, error = function(e) NULL)
+  if (isTRUE(grepl("%00", query, fixed = TRUE))) {
+    return(make_problem_response("Bad Request", 400, "Malformed query string: null byte"))
+  }
+
   # Unhandled exception = 500 Internal Server Error
   # Don't expose internal details to client
   return(make_problem_response("Internal Server Error", 500, "An unexpected error occurred"))

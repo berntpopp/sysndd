@@ -79,6 +79,21 @@ test_that("errorHandler maps an invalid JSON request body to 400 problem+json", 
   }
 })
 
+test_that("a null byte in the query string is a 400", {
+  router <- plumber::pr_get(plumber::pr(), "/list", function(filter = "") filter)
+  router <- plumber::pr_set_error(router, errorHandler)
+  status <- function(query) {
+    req <- new.env()
+    req$REQUEST_METHOD <- "GET"
+    req$PATH_INFO <- "/list"
+    req$QUERY_STRING <- query
+    req$rook.input <- list(read = function() raw(0), rewind = function() NULL)
+    suppressMessages(router$call(req))$status
+  }
+  expect_equal(status("?filter=a"), 200)
+  expect_equal(status("?filter=a%00b"), 400)
+})
+
 test_that("errorHandler maps invalid JSON sent without a content type to 400", {
   # plumber picks its JSON parser for a body starting with { or [ when no type is set.
   expect_equal(call_error_handler("{bad", content_type = NULL)$status, 400)
