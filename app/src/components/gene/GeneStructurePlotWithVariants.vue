@@ -420,8 +420,8 @@ const {
   container: plotContainer,
   layout: {
     width: 800,
-    height: 180,
-    margin: { top: 24, right: 20, bottom: 28, left: 40 },
+    height: 188,
+    margin: { top: 24, right: 20, bottom: 36, left: 40 },
     // Exon/intron styling
     codingHeight: 12,
     utrHeight: 7,
