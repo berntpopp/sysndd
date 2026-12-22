@@ -142,7 +142,7 @@ interface ReleaseLockUnavailableBody {
 export interface SnapshotPresetState {
   analysis_type: string;
   parameter_hash: string;
-  state: 'available' | 'stale' | 'source_version_mismatch' | 'missing';
+  state: 'available' | 'stale' | 'source_version_mismatch' | 'schema_version_mismatch' | 'missing';
   generated_at: string | null;
   activated_at: string | null;
   stale_after: string | null;

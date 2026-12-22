@@ -1,4 +1,9 @@
-ANALYSIS_SNAPSHOT_SCHEMA_VERSION <- "1.2"
+# Stamped on every snapshot by the worker that builds it. Raise it when stored
+# results of the previous code must not be served any more, also when only the
+# computation changed: a worker of the previous release can finish a build after an
+# upgrade, and the source version cannot tell its result apart. A raise needs a
+# migration that changes the value in the view mcp_public_analysis_manifest too.
+ANALYSIS_SNAPSHOT_SCHEMA_VERSION <- "1.3"
 
 analysis_snapshot_unsupported_parameter <- function(message, fields = list()) {
   rlang::abort(
