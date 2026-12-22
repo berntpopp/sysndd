@@ -104,28 +104,29 @@ test_that("GET <ontology_input> — happy path: decorator + handler surface", {
   })
 })
 
-test_that("GET <ontology_input> — empty-result path: pivot_longer filter fallback", {
+test_that("GET <ontology_input> matches the id or the exact name, and nothing else", {
   with_test_db_transaction({
+    con <- getOption(".test_db_con")
+    insert_public_entities(con)
     env <- make_ontology_sandbox()
+    env$pool <- con
+    suppressPackageStartupMessages({
+      library(dplyr)
+      library(stringr)
+    })
     handler <- extract_plumber_handler(
       ontology_file_path(),
       decorator_regex = "^#\\*\\s+@get\\s+<ontology_input>\\s*$",
       envir = env
     )
-    body_txt <- handler_body_text(handler)
 
-    # Empty-result path: the handler pivots disease_ontology_set long so that
-    # both disease_ontology_id_search and disease_ontology_name_search get
-    # compared against the input. If nothing matches, the filter simply
-    # returns an empty tibble that still round-trips through str_split.
-    expect_match(body_txt, "pivot_longer",
-                 info = "ontology lookup must pivot id/name columns into rows")
-    expect_match(body_txt, "disease_ontology_id_search",
-                 info = "ontology lookup must compare against disease_ontology_id_search")
-    expect_match(body_txt, "disease_ontology_name_search",
-                 info = "ontology lookup must compare against disease_ontology_name_search")
-    expect_match(body_txt, "str_split",
-                 info = "ontology lookup must round-trip nullable fields through str_split")
+    by_id <- handler("OMIM:999002")
+    expect_equal(by_id$disease_ontology_name, list("Fixture syndrome 2"))
+    by_name <- handler("Fixture%20syndrome%202")
+    expect_equal(by_name$disease_ontology_id_version, list("OMIM:999002_1"))
+
+    expect_equal(nrow(handler("fixture syndrome 2")), 0L)
+    expect_equal(nrow(handler("OMIM:0")), 0L)
   })
 })
 
