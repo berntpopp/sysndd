@@ -1,5 +1,18 @@
 // app/tests/e2e/entity.modify.spec.ts
+import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/auth';
+import {
+  APPROVED_REVIEW_ID,
+  clickAndAwaitWrite,
+  failNextWrite,
+  publicState,
+  readRows,
+  reseedBaseline,
+  savedId,
+} from './fixtures/curation';
+
+const selectedEntity = (page: Page) =>
+  page.getByRole('region', { name: 'Selected entity summary' });
 
 // Field set useEntityInfo.loadEntity() requests from GET /api/entity/. Every
 // entry is a column ndd_entity_view exposes. The Modify Entity 500 regression
@@ -30,9 +43,9 @@ const REGRESSED_FIELDS = `${MODIFY_ENTITY_FIELDS},is_active,replaced_by,details`
 const SEEDED_ENTITY_ID = 123;
 const SEEDED_ENTITY_SYMBOL = 'CHD8';
 
-async function seededEntityPresent(
-  request: { get: (url: string, opts?: unknown) => Promise<{ ok(): boolean; json(): Promise<any> }> },
-): Promise<boolean> {
+async function seededEntityPresent(request: {
+  get: (url: string, opts?: unknown) => Promise<{ ok(): boolean; json(): Promise<any> }>;
+}): Promise<boolean> {
   try {
     const res = await request.get('/api/entity/', {
       params: {
@@ -55,9 +68,9 @@ test.describe('curate: Modify Entity', () => {
     const page = await loggedInAs('curator');
     await page.goto('/ModifyEntity');
 
-    await expect(
-      page.getByRole('heading', { name: 'Modify Entity', exact: true }),
-    ).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { name: 'Modify Entity', exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
     await expect(page.locator('#entity-select')).toBeVisible();
   });
 
@@ -68,7 +81,7 @@ test.describe('curate: Modify Entity', () => {
 
     test.skip(
       !(await seededEntityPresent(page.request)),
-      `requires seeded entity ${SEEDED_ENTITY_ID} (${SEEDED_ENTITY_SYMBOL}); run \`make _playwright-seed-e2e-baseline\``,
+      `requires seeded entity ${SEEDED_ENTITY_ID} (${SEEDED_ENTITY_SYMBOL}); run \`make _playwright-seed-e2e-baseline\``
     );
 
     // Capture any 5xx from the entity API — the bug surfaced as a 500 on the
@@ -93,12 +106,12 @@ test.describe('curate: Modify Entity', () => {
 
     // Current Selection populates: the entity header renders the selected gene.
     // Before the fix this stayed empty ("No entity selected") behind a 500 toast.
-    await expect(page.getByText('Selected entity 123')).toBeVisible({ timeout: 15_000 });
+    await expect(selectedEntity(page)).toContainText('sysndd:123', { timeout: 15_000 });
     await expect(page.getByText('CHD8').first()).toBeVisible();
 
     expect(
       serverErrors,
-      `entity API returned 5xx during selection: ${serverErrors.join(', ')}`,
+      `entity API returned 5xx during selection: ${serverErrors.join(', ')}`
     ).toHaveLength(0);
   });
 
@@ -109,7 +122,7 @@ test.describe('curate: Modify Entity', () => {
 
     test.skip(
       !(await seededEntityPresent(page.request)),
-      `requires seeded entity ${SEEDED_ENTITY_ID} (${SEEDED_ENTITY_SYMBOL}); run \`make _playwright-seed-e2e-baseline\``,
+      `requires seeded entity ${SEEDED_ENTITY_ID} (${SEEDED_ENTITY_SYMBOL}); run \`make _playwright-seed-e2e-baseline\``
     );
 
     await page.goto('/ModifyEntity');
@@ -120,7 +133,7 @@ test.describe('curate: Modify Entity', () => {
     const option = page.getByRole('option', { name: /CHD8/i }).first();
     await expect(option).toBeVisible({ timeout: 15_000 });
     await option.click();
-    await expect(page.getByText('Selected entity 123')).toBeVisible({ timeout: 15_000 });
+    await expect(selectedEntity(page)).toContainText('sysndd:123', { timeout: 15_000 });
 
     // Open the combined workflow.
     await page.getByRole('button', { name: /Modify status and review together/i }).click();
@@ -131,12 +144,49 @@ test.describe('curate: Modify Entity', () => {
     await expect(page.getByText('Direct approval')).toBeVisible();
   });
 
+  test('a review edit survives a failed save and reaches the selected entity as a draft', async ({
+    loggedInAs,
+    request,
+  }) => {
+    reseedBaseline();
+    try {
+      const before = await publicState(request);
+      const synopsis = 'Synopsis written by the Modify Entity end-to-end test.';
+      const page = await loggedInAs('curator');
+      await failNextWrite(page, /\/api\/review\/(create|update)/);
+      await page.goto('/ModifyEntity');
+      await page.locator('#entity-select').click();
+      await page.locator('#entity-select').fill('CHD8');
+      await page.getByRole('option', { name: /CHD8/i }).first().click();
+      await expect(selectedEntity(page)).toContainText('sysndd:123', { timeout: 15_000 });
+
+      await page.getByRole('button', { name: 'Modify review' }).click();
+      const field = page.locator('#review-textarea-synopsis');
+      await expect(field).toHaveValue(String(before.synopsis), { timeout: 20_000 });
+      await field.fill(synopsis);
+      const submit = page.getByRole('button', { name: 'Submit', exact: true });
+      const writePath = /^\/api\/review\/(create|update)$/;
+      expect((await clickAndAwaitWrite(page, submit, writePath)).status()).toBe(500);
+      await expect(field).toHaveValue(synopsis);
+
+      const saved = await clickAndAwaitWrite(page, submit, writePath);
+      expect(saved.status(), await saved.text()).toBeLessThan(400);
+      const reviewId = savedId(await saved.json(), 'review_id');
+      expect(reviewId).not.toBe(APPROVED_REVIEW_ID);
+      const [draft] = await readRows(request, `/api/review/${reviewId}`, 'curator');
+      expect(draft).toMatchObject({ entity_id: SEEDED_ENTITY_ID, synopsis, review_approved: 0 });
+      expect(await publicState(request)).toEqual(before);
+    } finally {
+      reseedBaseline();
+    }
+  });
+
   test('entity-list endpoint serves the Modify Entity field set (contract)', async ({
     request,
   }) => {
     test.skip(
       !(await seededEntityPresent(request)),
-      `requires seeded entity ${SEEDED_ENTITY_ID} (${SEEDED_ENTITY_SYMBOL}); run \`make _playwright-seed-e2e-baseline\``,
+      `requires seeded entity ${SEEDED_ENTITY_ID} (${SEEDED_ENTITY_SYMBOL}); run \`make _playwright-seed-e2e-baseline\``
     );
 
     // The trimmed field set the app now sends must be accepted by the real

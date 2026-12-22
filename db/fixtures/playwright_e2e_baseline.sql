@@ -287,6 +287,40 @@ ON DUPLICATE KEY UPDATE
   `Journal_abbreviation` = VALUES(`Journal_abbreviation`),
   `Journal` = VALUES(`Journal`);
 
+-- Remove what earlier runs added, so that re-seeding restores the baseline.
+--
+-- An edit of an approved review or status is stored as a new pending row, so
+-- every save in a spec adds a row to entity 123 that the upserts below cannot
+-- undo, and `entity.create.spec.ts` adds whole entities. This block owns entity
+-- 123 and every entity entered by a `pw_*` user.
+DROP TEMPORARY TABLE IF EXISTS `pw_residue_entity`;
+CREATE TEMPORARY TABLE `pw_residue_entity` AS
+  SELECT `entity_id` FROM `ndd_entity`
+  WHERE `entity_id` <> 123
+    AND `entry_user_id` IN (SELECT `user_id` FROM `user` WHERE `user_name` LIKE 'pw\_%');
+DROP TEMPORARY TABLE IF EXISTS `pw_residue_review`;
+CREATE TEMPORARY TABLE `pw_residue_review` AS
+  SELECT `review_id` FROM `ndd_entity_review`
+  WHERE (`entity_id` = 123 AND `review_id` <> 123)
+     OR `entity_id` IN (SELECT `entity_id` FROM `pw_residue_entity`);
+DELETE FROM `ndd_review_phenotype_connect`
+  WHERE `review_id` IN (SELECT `review_id` FROM `pw_residue_review`);
+DELETE FROM `ndd_review_variation_ontology_connect`
+  WHERE `review_id` IN (SELECT `review_id` FROM `pw_residue_review`);
+DELETE FROM `ndd_review_publication_join`
+  WHERE `review_id` IN (SELECT `review_id` FROM `pw_residue_review`);
+DELETE FROM `ndd_entity_review`
+  WHERE `review_id` IN (SELECT `review_id` FROM `pw_residue_review`);
+DELETE FROM `ndd_entity_status`
+  WHERE (`entity_id` = 123 AND `status_id` <> 123)
+     OR `entity_id` IN (SELECT `entity_id` FROM `pw_residue_entity`);
+DELETE FROM `re_review_entity_connect`
+  WHERE `entity_id` IN (SELECT `entity_id` FROM `pw_residue_entity`);
+DELETE FROM `ndd_entity`
+  WHERE `entity_id` IN (SELECT `entity_id` FROM `pw_residue_entity`);
+DROP TEMPORARY TABLE `pw_residue_review`;
+DROP TEMPORARY TABLE `pw_residue_entity`;
+
 INSERT INTO `ndd_entity` (
   `entity_id`,
   `hgnc_id`,
