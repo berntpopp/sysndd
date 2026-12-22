@@ -2,8 +2,8 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
 // Deferred-promise mock so we can force out-of-order resolution deterministically.
 const fetchSearchInfo = vi.fn();
-vi.mock('@/assets/js/services/apiService', () => ({
-  default: { fetchSearchInfo: (...args: unknown[]) => fetchSearchInfo(...args) },
+vi.mock('@/api/search', () => ({
+  searchEntities: (...args: unknown[]) => fetchSearchInfo(...args),
 }));
 
 import { useSearchSuggestions } from './useSearchSuggestions';
@@ -67,10 +67,12 @@ describe('useSearchSuggestions request ownership (#535 P2-3)', () => {
 
   it('aborts previous in-flight request signal when new search starts', async () => {
     let firstSignal: AbortSignal | undefined;
-    fetchSearchInfo.mockImplementationOnce((_query: string, signal?: AbortSignal) => {
-      firstSignal = signal;
-      return new Promise(() => {});
-    });
+    fetchSearchInfo.mockImplementationOnce(
+      (_query: string, _params: unknown, config?: { signal?: AbortSignal }) => {
+        firstSignal = config?.signal;
+        return new Promise(() => {});
+      }
+    );
 
     const s = useSearchSuggestions();
     s.query.value = 'a';

@@ -53,8 +53,7 @@ import INIT_OBJ from '@/assets/js/constants/init_obj_constants';
 import { DOCS_URLS } from '@/constants/docs';
 import { formatLongDate } from '@/utils/dateUtils';
 
-// Import the apiService to make the API calls
-import apiService from '@/assets/js/services/apiService';
+import { getCategoryCount, getNews } from '@/api/statistics';
 
 // Import global components
 import SearchCombobox from '@/components/small/SearchCombobox.vue';
@@ -241,8 +240,8 @@ export default {
       try {
         // Fetch entity and gene statistics concurrently to minimize loading latency
         const [entityStats, geneStats] = await Promise.all([
-          apiService.fetchStatistics('entity'),
-          apiService.fetchStatistics('gene'),
+          getCategoryCount({ type: 'entity' }),
+          getCategoryCount({ type: 'gene' }),
         ]);
         this.entity_statistics = entityStats;
         this.gene_statistics = geneStats;
@@ -260,8 +259,7 @@ export default {
       this.loadingStates.news = true;
       this.errors.news = null;
       try {
-        // use the functions from apiService asset to make calls to the API
-        this.news = await apiService.fetchNews(5);
+        this.news = await getNews({ n: 5 });
       } catch (e) {
         this.errors.news = 'Recent entities could not be loaded. Please try again later.';
         this.makeToast(e, 'Error', 'danger');

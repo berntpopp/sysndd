@@ -3,7 +3,7 @@
 
 import { ref, watch } from 'vue';
 import type { Ref } from 'vue';
-import apiService from '@/assets/js/services/apiService';
+import { searchEntities } from '@/api/search';
 
 export interface SearchSuggestion {
   label: string;
@@ -53,7 +53,11 @@ export function useSearchSuggestions(debounceMs = 300): UseSearchSuggestionsRetu
     const requestedQuery = query.value;
     isLoading.value = true;
     try {
-      const response = await apiService.fetchSearchInfo(requestedQuery, currentSignal);
+      const response = await searchEntities(
+        requestedQuery.trim(),
+        { helper: true },
+        { signal: currentSignal }
+      );
       // Ignore a response the current input has moved past.
       if (myGen !== requestGeneration || requestedQuery !== query.value) return;
       [searchObject] = response as unknown as [Record<string, Array<{ link: string }>>];
