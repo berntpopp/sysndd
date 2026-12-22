@@ -42,12 +42,11 @@ import {
 import {
   sanitizePMID as sanitizeInput,
   tagValidatorPMID,
-  transformModifierTree,
   arraysAreEqual,
   reviewTableFields,
   reviewLegendItems,
-  type TreeNode,
 } from '@/composables/review/useReviewHelpers';
+import { transformModifierTree, type ModifierTreeNode } from '@/utils/modifierTree';
 import {
   hasReviewSnapshotChanges,
   hasStatusSnapshotChanges,
@@ -131,8 +130,8 @@ export function useApproveReviewController() {
   const statusModal = reactive({ id: 'status-modal', title: '' });
 
   // Domain state
-  const phenotypes_options = ref<TreeNode[]>([]);
-  const variation_ontology_options = ref<TreeNode[]>([]);
+  const phenotypes_options = ref<ModifierTreeNode[]>([]);
+  const variation_ontology_options = ref<ModifierTreeNode[]>([]);
   const status_options = ref<Array<{ id: number | string; label: string }>>([]);
 
   const initialEntityInfo: EntityInfoShape = {
