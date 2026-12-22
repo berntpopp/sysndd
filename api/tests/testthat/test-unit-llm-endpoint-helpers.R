@@ -54,9 +54,8 @@ tryCatch(
     if (!exists("%||%", mode = "function")) {
       base::assign("%||%", function(a, b) if (is.null(a)) b else a, envir = .GlobalEnv)
     }
-    register_test_stub("get_cached_summary", function(...) {
-        stop("cache unavailable in unit test")
-      })
+    # An empty cache: every lookup is a miss.
+    register_test_stub("get_cached_summary", function(...) NULL)
     register_test_stub("is_gemini_configured", function() FALSE)
     register_test_stub("fetch_cluster_data_for_generation", function(...) NULL)
     register_test_stub("get_or_generate_summary", function(...) {
@@ -280,27 +279,10 @@ test_that("get_cluster_summary handles equals format hash", {
 })
 
 # ============================================================================
-# get_cluster_summary() Integration Tests (require database)
+# get_cluster_summary() on a cache miss
 # ============================================================================
 
-# Helper to check if database is available
-db_available <- function() {
-  tryCatch(
-    {
-      # Try to get a connection
-      conn <- get_db_connection()
-      if (inherits(conn, "Pool")) {
-        test_conn <- pool::poolCheckout(conn)
-        pool::poolReturn(test_conn)
-      }
-      TRUE
-    },
-    error = function(e) FALSE
-  )
-}
-
 test_that("get_cluster_summary returns 404 on cache miss when generation not allowed (public path)", {
-  skip_if(!db_available(), "Database not available")
 
   res <- new.env()
   res$status <- 200L
@@ -315,7 +297,6 @@ test_that("get_cluster_summary returns 404 on cache miss when generation not all
 })
 
 test_that("get_cluster_summary returns 503 when Gemini not configured (Curator+ path)", {
-  skip_if(!db_available(), "Database not available")
   skip_if(is_gemini_configured(), "Test requires Gemini to NOT be configured")
 
   res <- new.env()
@@ -334,23 +315,23 @@ test_that("get_cluster_summary returns 503 when Gemini not configured (Curator+ 
   expect_match(result$message, "unavailable", ignore.case = TRUE)
 })
 
-test_that("get_cluster_summary returns 404 for nonexistent cluster", {
-  skip_if(!db_available(), "Database not available")
-  skip_if(!is_gemini_configured(), "Gemini not configured")
+test_that("get_cluster_summary returns 404 for nonexistent cluster (Curator+ path)", {
+  # Gemini counts as configured here, so the call gets as far as the lookup of
+  # the cluster data, which the stub answers with NULL.
+  configured <- base::get("is_gemini_configured", envir = .GlobalEnv)
+  base::assign("is_gemini_configured", function() TRUE, envir = .GlobalEnv)
+  withr::defer(base::assign("is_gemini_configured", configured, envir = .GlobalEnv))
 
   res <- new.env()
   res$status <- 200L
 
-  # Use a hash that definitely won't exist
   result <- get_cluster_summary(
-    "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-    "999999",
-    "functional",
-    res
+    strrep("f", 64), "999999", "functional", res,
+    allow_generation = TRUE
   )
 
-  # Should return 404 since cluster data not found
   expect_equal(res$status, 404L)
+  expect_match(result$message, "Cluster data not found")
 })
 
 # ============================================================================
