@@ -59,7 +59,7 @@ svc_about_change <- function(change, wait_seconds = 10L) {
     stop("somebody else is saving the About page, please try again")
   }
   on.exit(db_execute_query(sprintf("SELECT RELEASE_LOCK(%s)", lock), conn = conn), add = TRUE, after = FALSE)
-  db_with_transaction(change, pool_obj = conn)
+  db_with_transaction(function(txn_conn) change(txn_conn), pool_obj = conn)
 }
 
 #' Latest published sections; sets the version header.
