@@ -22,7 +22,7 @@
 * **Only one re-review row is linked** to the saved draft: the open row assigned to the caller, or the one named by `re_review_entity_id`. Finished and foreign rows are never touched.
 * **Statement order.** The live predecessor is demoted before the new row is promoted, and the promotion is one `UPDATE`, because the database refuses a second live approved row per entity after every statement.
 * **Lock order.** `ndd_entity` row first (`curation_lock_entities()`, the first statement of the transaction, so its snapshot is not older than the lock), then review/status rows, then `re_review_entity_connect`, then `variation_ontology_assertion`.
-* **A re-review approval decides only what is TRUE.** `PUT /api/re_review/approve/<id>` never rejects; a missing or FALSE part keeps its draft in the approval queue. Dismissing is an explicit `/review/approve` or `/status/approve` with FALSE.
+* **A re-review approval decides only what is TRUE.** `PUT /api/re_review/approve/<id>` never rejects; a missing or FALSE part keeps its draft in the approval queue. A part still linked to an already approved row was not changed by the Reviewer, so approving it only closes the re-review: that row may have been superseded since. Dismissing is an explicit `/review/approve` or `/status/approve` with FALSE.
 * **Exercise it on real MySQL:** `test-integration-curation-copy-on-write.R` and `test-integration-curation-approval.R` (fixtures in `helper-curation-write.R`).
 
 ### The curation queue (#612 Phase 6)

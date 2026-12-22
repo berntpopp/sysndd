@@ -115,6 +115,16 @@ re_review_find_link <- function(kind, entity_id, row_id, user_id, user_role, con
   isTRUE(as.integer(row[[spec$approved]][[1L]]) == 1L)
 }
 
+#' Is this review or status already approved?
+#'
+#' @inheritParams .curation_read_row
+#' @return TRUE when the row exists and is approved, live or superseded.
+#' @export
+curation_is_approved <- function(kind, row_id, conn) {
+  row <- .curation_read_row(kind, row_id, conn)
+  !is.null(row) && .curation_row_is_approved(row, curation_row_spec(kind))
+}
+
 #' Decide where an edit goes: update a draft or fork an approved row
 #'
 #' Must run on the write's transaction, after curation_lock_entities().

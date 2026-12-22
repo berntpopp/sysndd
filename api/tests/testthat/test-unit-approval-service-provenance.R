@@ -521,6 +521,6 @@ test_that("re-review approval routes through the approval service, not the repos
     ),
     collapse = "\n"
   )
-  expect_match(service, "svc_approval_review_approve(", fixed = TRUE)
+  expect_match(service, 'approve_part("review", svc_approval_review_approve)', fixed = TRUE)
   expect_false(grepl("\n  review_approve(", service, fixed = TRUE))
 })

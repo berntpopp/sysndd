@@ -149,14 +149,26 @@ svc_re_review_approve <- function(re_review_id, status_ok, review_ok, user_id, r
     # Through the approval SERVICES, not the repositories (#612): approving a
     # re-review publishes a term set exactly like any other approval, so it must
     # run the same provenance reconciliation in the same transaction.
-    if (status_ok) {
-      if (is.na(row$status_id[[1L]])) stop_for_bad_request("This re-review has no status to approve.")
-      svc_approval_status_approve(row$status_id[[1L]], user_id, approve = TRUE, pool = conn)
+    #
+    # A part the Reviewer did not change is still linked to the row that was live
+    # when the batch was created. Newer curation may have replaced that row since,
+    # so approving it again would silently bring the old one back. It only closes
+    # the re-review.
+    approve_part <- function(kind, approve_fn) {
+      row_id <- row[[paste0(kind, "_id")]][[1L]]
+      if (is.na(row_id)) {
+        stop_for_bad_request(paste0("This re-review has no ", kind, " to approve."))
+      }
+      if (curation_is_approved(kind, row_id, conn)) {
+        sync_args <- list(approving_user_id = user_id, conn = conn)
+        sync_args[[paste0(kind, "_ids")]] <- row_id
+        do.call(sync_rereview_approval, sync_args)
+      } else {
+        approve_fn(row_id, user_id, approve = TRUE, pool = conn)
+      }
     }
-    if (review_ok) {
-      if (is.na(row$review_id[[1L]])) stop_for_bad_request("This re-review has no review to approve.")
-      svc_approval_review_approve(row$review_id[[1L]], user_id, approve = TRUE, pool = conn)
-    }
+    if (status_ok) approve_part("status", svc_approval_status_approve)
+    if (review_ok) approve_part("review", svc_approval_review_approve)
     TRUE
   })
 

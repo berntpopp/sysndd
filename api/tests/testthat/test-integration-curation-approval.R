@@ -193,6 +193,31 @@ test_that("a re-review approval touches only the ticked part", {
   }
 })
 
+test_that("a part the Reviewer left unchanged never brings a superseded row back", {
+  skip_if_missing_curation_schema()
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    f <- curation_seed(conn)
+    ids <- submitted_re_review(conn, f)
+    # The Reviewer did not touch the status, and it was replaced meanwhile.
+    DBI::dbExecute(
+      conn, "UPDATE re_review_entity_connect SET status_id = ? WHERE re_review_entity_id = ?",
+      params = list(f$live_status, f$re_review)
+    )
+    newer <- pending_status(conn, f, 3L)
+    svc_approval_status_approve(newer, f$curator, TRUE, conn)
+    waiting <- pending_status(conn, f, 4L)
+
+    svc_re_review_approve(f$re_review, TRUE, TRUE, f$curator, mock_res(), conn)
+
+    expect_equal(curation_status(conn, newer)$is_active, 1L)
+    expect_equal(curation_status(conn, f$live_status)$is_active, 0L)
+    expect_equal(curation_pending_rows("status", f$entity_id, conn)$id, waiting)
+    expect_equal(curation_review(conn, ids$review)$is_primary, 1L)
+    expect_equal(curation_link(conn, f$re_review)$re_review_approved, 1L)
+  })
+})
+
 test_that("a re-review approval of both parts is all or nothing", {
   skip_if_missing_curation_schema()
   with_test_db_transaction({
