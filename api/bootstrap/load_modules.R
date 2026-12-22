@@ -246,7 +246,6 @@ bootstrap_load_modules <- function() {
     "functions/job-manager.R",
     "functions/job-progress.R",
     "functions/backup-functions.R",
-    "functions/ols-functions.R",
     "functions/openapi-helpers.R",
     "functions/migration-manifest.R",
     "functions/migration-runner.R"

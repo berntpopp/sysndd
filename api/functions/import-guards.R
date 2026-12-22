@@ -10,13 +10,12 @@
 #   smaller than expected, with one operator override per dataset.
 
 # Lowest plausible number of data lines per source. Real releases are well above
-# (HGNC ~45k, mim2gene ~29k, genemap2 ~18k, phenotype.hpoa ~250k,
-# phenotype_to_genes ~1M, MONDO ~30k terms).
+# (HGNC ~45k, mim2gene ~29k, genemap2 ~18k, phenotype_to_genes ~1M,
+# MONDO ~36k terms).
 IMPORT_ROW_FLOORS <- c(
   hgnc = 35000,
   genemap2 = 10000,
   mim2gene = 20000,
-  phenotype_hpoa = 100000,
   phenotype_to_genes = 200000,
   mondo_terms = 15000,
   mondo_sssom = 5000,

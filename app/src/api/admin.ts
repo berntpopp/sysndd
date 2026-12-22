@@ -220,7 +220,7 @@ export async function getAnnotationDates(config?: AxiosRequestConfig): Promise<A
  * Mirrors api/endpoints/admin_endpoints.R:786 (handler `@get deprecated_entities`).
  *
  * Returns the entities that reference deprecated OMIM ids (per the latest
- * mim2gene.txt) enriched with MONDO / OLS replacement suggestions.
+ * mim2gene.txt) enriched with replacement suggestions from the MONDO index.
  */
 export async function getDeprecatedEntities(
   config?: AxiosRequestConfig

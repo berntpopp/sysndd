@@ -216,7 +216,7 @@ function() {
 #*
 #* Returns entities that reference OMIM IDs marked as "moved/removed" in the
 #* latest mim2gene.txt file. Each entity is enriched with MONDO mapping info
-#* and replacement suggestions from the EBI OLS4 API.
+#* and replacement suggestions from the local MONDO index.
 #*
 #* # `Authorization`
 #* Restricted to Administrator role.

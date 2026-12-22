@@ -232,3 +232,52 @@ disease_mapping_for_entity <- function(entity_id, conn = NULL) {
   # Delegate to the disease-level lookup
   disease_mapping_for_disease(base_disease_ontology_id, conn = conn_used)
 }
+
+#' What the local MONDO index knows about OMIM ids that OMIM moved or removed
+#'
+#' @param conn DBI connection or pool.
+#' @param omim_ids Character vector of OMIM CURIEs.
+#' @return Data frame with one row per OMIM id that MONDO maps:
+#'   disease_ontology_id, mondo_id, mondo_label, deprecation_reason,
+#'   replacement_mondo_id, replacement_mondo_label, replacement_omim_id. Fields
+#'   MONDO has no value for are NA.
+#' @export
+disease_mapping_deprecated_omim_info <- function(conn, omim_ids) {
+  columns <- c(
+    "disease_ontology_id", "mondo_id", "mondo_label", "deprecation_reason",
+    "replacement_mondo_id", "replacement_mondo_label", "replacement_omim_id"
+  )
+  omim_ids <- unique(omim_ids[!is.na(omim_ids)])
+  if (length(omim_ids) == 0) {
+    return(as.data.frame(matrix(character(), 0, length(columns), dimnames = list(NULL, columns))))
+  }
+
+  info <- DBI::dbGetQuery(
+    conn,
+    sprintf(
+      paste0(
+        "SELECT x.target_id_upper AS disease_ontology_id, x.predicate, t.mondo_id, ",
+        "t.label AS mondo_label, t.definition, t.is_obsolete, ",
+        "r.mondo_id AS replacement_mondo_id, r.label AS replacement_mondo_label, ",
+        "(SELECT MIN(rx.target_id) FROM mondo_xref rx ",
+        "  WHERE rx.mondo_id = r.mondo_id AND rx.target_prefix = 'OMIM') AS replacement_omim_id ",
+        "FROM mondo_xref x ",
+        "JOIN mondo_term t ON t.mondo_id = x.mondo_id ",
+        "LEFT JOIN mondo_term r ON r.mondo_id = t.replaced_by ",
+        "WHERE x.target_prefix = 'OMIM' AND x.target_id_upper IN (%s)"
+      ),
+      paste(rep("?", length(omim_ids)), collapse = ", ")
+    ),
+    params = unname(as.list(toupper(omim_ids)))
+  )
+  info <- info[order(info$disease_ontology_id, mondo_predicate_rank(info$predicate), info$mondo_id), ]
+  info <- info[!duplicated(info$disease_ontology_id), ]
+
+  is_obsolete <- info$is_obsolete %in% 1
+  explained <- grepl("obsolete|deprecated|reclassified", info$definition, ignore.case = TRUE)
+  info$deprecation_reason <- ifelse(
+    explained, info$definition, ifelse(is_obsolete, "Obsolete in MONDO", NA_character_)
+  )
+  rownames(info) <- NULL
+  info[columns]
+}

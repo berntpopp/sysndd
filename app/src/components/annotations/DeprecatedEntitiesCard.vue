@@ -24,7 +24,7 @@
     <div v-if="data.affected_entities?.length > 0">
       <p class="text-muted small mb-2">
         The following entities reference OMIM IDs that have been marked as moved/removed. MONDO
-        mappings and replacement suggestions are fetched from the EBI OLS4 API.
+        mappings and replacement suggestions are read from the MONDO release imported by the ontology mapping refresh.
       </p>
       <BTable
         :items="data.affected_entities"

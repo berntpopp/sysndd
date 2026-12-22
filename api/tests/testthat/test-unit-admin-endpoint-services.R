@@ -275,6 +275,39 @@ test_that("svc_admin_deprecated_entities reports zero affected when no entities 
   expect_equal(result$affected_entity_count, 0)
 })
 
+test_that("svc_admin_deprecated_entities lists entities MONDO knows nothing about", {
+  data_dir <- withr::local_tempdir()
+  file.create(file.path(data_dir, "mim2gene.2026-01-01.txt"))
+  affected <- tibble::tibble(
+    entity_id = 1:3, symbol = "A", hgnc_id = "HGNC:1",
+    disease_ontology_id = c("OMIM:1", "OMIM:2", "OMIM:2"),
+    disease_ontology_id_version = c("OMIM:1", "OMIM:2_1", "OMIM:2_2"),
+    disease_ontology_name = "d", category = "Definitive", ndd_phenotype = 1
+  )
+  asked <- NULL
+  res <- fake_res()
+  result <- svc_admin_deprecated_entities(
+    req = list(), res = res, pool = "pool", data_dir = data_dir,
+    mim2gene_fn = function(...) NULL,
+    deprecated_mims_fn = function(data) c("1", "2"),
+    check_entities_fn = function(pool, deprecated_mims) affected,
+    mondo_info_fn = function(conn, omim_ids) {
+      asked <<- omim_ids
+      data.frame(
+        disease_ontology_id = "OMIM:2", mondo_id = "MONDO:0000002", mondo_label = "obsolete d",
+        deprecation_reason = "Obsolete in MONDO", replacement_mondo_id = NA_character_,
+        replacement_mondo_label = NA_character_, replacement_omim_id = NA_character_
+      )
+    }
+  )
+  expect_null(result$error)
+  expect_equal(asked, c("OMIM:1", "OMIM:2"))
+  expect_equal(result$affected_entity_count, 3)
+  expect_true(is.na(result$affected_entities[[1]]$mondo_id))
+  expect_equal(result$affected_entities[[3]]$mondo_id, "MONDO:0000002")
+  expect_true(is.na(result$affected_entities[[3]]$replacement_mondo_id))
+})
+
 test_that("svc_admin_deprecated_entities returns a 500 when the lookup chain errors", {
   data_dir <- tempfile("admin-deprecated-mim2gene-")
   dir.create(data_dir)

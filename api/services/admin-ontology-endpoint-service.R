@@ -168,15 +168,15 @@ svc_admin_force_apply_ontology_prepare <- function(req, res, blocked_job_id, ass
 #' GET /admin/deprecated_entities body.
 #'
 #' Cross-references the latest mim2gene.txt "moved/removed" MIM numbers
-#' against curated entities, enriching hits with MONDO deprecation info from
-#' EBI OLS4.
+#' against curated entities, enriching hits with what the local MONDO index knows
+#' about the disease and its replacement.
 #'
 #' @export
 svc_admin_deprecated_entities <- function(req, res, pool, data_dir = "data/",
                                            mim2gene_fn = parse_mim2gene,
                                            deprecated_mims_fn = get_deprecated_mim_numbers,
                                            check_entities_fn = check_entities_for_deprecation,
-                                           mondo_info_fn = ols_get_deprecated_omim_info_batch) {
+                                           mondo_info_fn = disease_mapping_deprecated_omim_info) {
   mim2gene_files <- list.files(data_dir, pattern = "^mim2gene\\..*\\.txt$", full.names = TRUE)
 
   if (length(mim2gene_files) == 0) {
@@ -224,10 +224,9 @@ svc_admin_deprecated_entities <- function(req, res, pool, data_dir = "data/",
         ))
       }
 
-      unique_omim_ids <- unique(affected$disease_ontology_id)
-      mondo_info_map <- mondo_info_fn(unique_omim_ids)
-
-      affected_enriched <- svc_admin_enrich_deprecated_entities(affected, mondo_info_map)
+      affected_enriched <- svc_admin_enrich_deprecated_entities(
+        affected, mondo_info_fn(pool, unique(affected$disease_ontology_id))
+      )
 
       affected_list <- affected_enriched %>%
         as.list() %>%
@@ -251,39 +250,14 @@ svc_admin_deprecated_entities <- function(req, res, pool, data_dir = "data/",
   )
 }
 
-#' Enrich affected-entity rows with per-OMIM-ID MONDO deprecation info.
+#' Add the MONDO columns to the affected-entity rows (NA where MONDO has none).
+#'
+#' @param affected Rows of `check_entities_for_deprecation()`.
+#' @param mondo_info Data frame of `disease_mapping_deprecated_omim_info()`.
 #' @keywords internal
-svc_admin_enrich_deprecated_entities <- function(affected, mondo_info_map) {
+svc_admin_enrich_deprecated_entities <- function(affected, mondo_info) {
   affected %>%
-    {
-      # Guard rowwise operations against empty tibble
-      if (nrow(.) > 0) {
-        dplyr::rowwise(.) %>%
-          dplyr::mutate(
-            mondo_info = list(mondo_info_map[[disease_ontology_id]]),
-            mondo_id = if (!is.null(mondo_info)) mondo_info$mondo_id else NA_character_,
-            mondo_label = if (!is.null(mondo_info)) mondo_info$mondo_label else NA_character_,
-            deprecation_reason = if (!is.null(mondo_info)) mondo_info$deprecation_reason else NA_character_,
-            replacement_mondo_id = if (!is.null(mondo_info)) mondo_info$replacement_mondo_id else NA_character_,
-            replacement_mondo_label = if (!is.null(mondo_info)) {
-              mondo_info$replacement_mondo_label
-            } else {
-              NA_character_
-            },
-            replacement_omim_id = if (!is.null(mondo_info)) mondo_info$replacement_omim_id else NA_character_
-          ) %>%
-          dplyr::ungroup()
-      } else {
-        dplyr::mutate(.,
-          mondo_id = NA_character_,
-          mondo_label = NA_character_,
-          deprecation_reason = NA_character_,
-          replacement_mondo_id = NA_character_,
-          replacement_mondo_label = NA_character_,
-          replacement_omim_id = NA_character_
-        )
-      }
-    } %>%
+    dplyr::left_join(mondo_info, by = "disease_ontology_id") %>%
     dplyr::select(
       entity_id,
       symbol,

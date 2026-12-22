@@ -474,6 +474,48 @@ test_that("a release with too few terms leaves index and mappings untouched", {
 })
 
 # ---------------------------------------------------------------------------
+# Deprecated OMIM ids: what the MONDO index knows about them
+# ---------------------------------------------------------------------------
+
+test_that("deprecated OMIM ids are described from the MONDO index", {
+  source_api_file("functions/disease-ontology-mapping-repository.R", local = FALSE)
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    term <- function(id, label, definition = NA, obsolete = 0, replaced_by = NA) {
+      DBI::dbExecute(
+        conn,
+        "INSERT INTO mondo_term (mondo_id, label, definition, is_obsolete, replaced_by) VALUES (?, ?, ?, ?, ?)",
+        params = list(id, label, as.character(definition), obsolete, as.character(replaced_by))
+      )
+    }
+    xref <- function(id, omim, predicate) {
+      DBI::dbExecute(
+        conn,
+        "INSERT INTO mondo_xref (mondo_id, target_prefix, target_id, target_id_upper, predicate, origin)
+         VALUES (?, 'OMIM', ?, ?, ?, 'obo_xref')",
+        params = list(id, omim, omim, predicate)
+      )
+    }
+    term("MONDO:9900001", "obsolete one", "OBSOLETE. Merged.", 1, "MONDO:9900002")
+    term("MONDO:9900002", "replacement", "A disease.")
+    term("MONDO:9900003", "obsolete two", obsolete = 1)
+    xref("MONDO:9900001", "OMIM:990001", "equivalentTo")
+    xref("MONDO:9900002", "OMIM:990001", "xref")
+    xref("MONDO:9900002", "OMIM:990002", "equivalentTo")
+    xref("MONDO:9900003", "OMIM:990003", "xref")
+
+    info <- disease_mapping_deprecated_omim_info(conn, c("OMIM:990001", "OMIM:990003", "OMIM:990004", NA))
+    expect_equal(info$disease_ontology_id, c("OMIM:990001", "OMIM:990003"))
+    expect_equal(info$mondo_label, c("obsolete one", "obsolete two"))
+    expect_equal(info$deprecation_reason, c("OBSOLETE. Merged.", "Obsolete in MONDO"))
+    expect_equal(info$replacement_mondo_id, c("MONDO:9900002", NA))
+    # MIN over the replacement's OMIM ids.
+    expect_equal(info$replacement_omim_id, c("OMIM:990001", NA))
+    expect_equal(nrow(disease_mapping_deprecated_omim_info(conn, character())), 0)
+  })
+})
+
+# ---------------------------------------------------------------------------
 # Scenario 3: inactive entity does not leak mappings (WP-D T-D1)
 # Uses with_test_db_transaction() since disease_mapping_for_entity does not
 # internally call dbWithTransaction.

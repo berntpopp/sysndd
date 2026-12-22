@@ -55,12 +55,15 @@ if (!exists("standardize_comparison_data", mode = "function")) {
 #'
 #' @param source_config A single-row tibble with source_name, source_url, file_format
 #' @param temp_dir Directory to save downloaded files
-#' @param timeout_seconds Download timeout in seconds (default: 300)
+#' @param timeout_seconds Download timeout in seconds
 #'
 #' @return Path to downloaded file, or NULL on failure
 #'
 #' @export
-download_source_data <- function(source_config, temp_dir, timeout_seconds = 300) {
+download_source_data <- function(source_config, temp_dir,
+                                 timeout_seconds = external_proxy_budget(
+                                   "comparisons", default_timeout = 300
+                                 )$timeout_seconds) {
   source_name <- source_config$source_name
   url <- source_config$source_url
   format <- source_config$file_format
