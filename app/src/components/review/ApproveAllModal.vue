@@ -38,7 +38,8 @@
       </div>
       <p class="mb-2">Are you sure you want to approve <strong>ALL</strong> {{ resourceLabel }}?</p>
       <p class="text-muted small mb-3">
-        This will approve {{ totalRows }} pending {{ resourceLabel }} at once.
+        This will approve {{ totalRows }} pending {{ resourceLabel }} at once. If an entity has
+        several, only the newest is approved and the older ones are dismissed.
       </p>
     </div>
 

@@ -28,6 +28,7 @@ import {
   type AvailableReReviewEntity,
   type RecalculateBatchRequest,
 } from '@/api/re_review';
+import { extractApiErrorMessage } from '@/utils/api-errors';
 import { listUsersByRole } from '@/api/user';
 import { listStatusCategories, type StatusCategoryRow } from '@/api/list';
 import { useUiStore } from '@/stores/ui';
@@ -72,12 +73,6 @@ export interface UseManageReReviewDeps {
 }
 
 /** Pull `response.data.message` off an unknown (axios) error, strict-safely. */
-function errorMessage(error: unknown, fallback: string): string {
-  const message = (error as { response?: { data?: { message?: string } } })?.response?.data
-    ?.message;
-  return message || fallback;
-}
-
 export function useManageReReview(deps: UseManageReReviewDeps) {
   const { onToast, announce } = deps;
 
@@ -129,6 +124,7 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
     status_filter: null,
     batch_size: 20,
   });
+  const isReassigning = ref(false);
   const isRecalculating = ref(false);
 
   // Status options for the recalculate modal
@@ -401,7 +397,7 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
       loadReReviewTableData();
       loadAvailableEntities();
     } catch (e) {
-      onToast(errorMessage(e, 'Assignment failed'), 'Error', 'danger');
+      onToast(extractApiErrorMessage(e, 'Assignment failed'), 'Error', 'danger');
       announce('Failed to assign entities', 'assertive');
     } finally {
       isAssigningEntities.value = false;
@@ -422,7 +418,9 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
       onToast('Please select a user', 'Validation', 'warning');
       return;
     }
+    if (isReassigning.value) return;
 
+    isReassigning.value = true;
     try {
       await reassignReReviewBatch({
         re_review_batch: reassignBatchId.value as number,
@@ -433,8 +431,10 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
       reassignModalShow.value = false;
       loadReReviewTableData();
     } catch (e) {
-      onToast(errorMessage(e, 'Reassignment failed'), 'Error', 'danger');
+      onToast(extractApiErrorMessage(e, 'Reassignment failed'), 'Error', 'danger');
       announce('Failed to reassign batch', 'assertive');
+    } finally {
+      isReassigning.value = false;
     }
   }
 
@@ -454,6 +454,7 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
   }
 
   async function handleBatchRecalculation(): Promise<void> {
+    if (isRecalculating.value) return;
     isRecalculating.value = true;
     try {
       const payload: RecalculateBatchRequest = {
@@ -483,7 +484,7 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
       loadReReviewTableData();
       loadAvailableEntities();
     } catch (e) {
-      onToast(errorMessage(e, 'Recalculation failed'), 'Error', 'danger');
+      onToast(extractApiErrorMessage(e, 'Recalculation failed'), 'Error', 'danger');
       announce('Failed to recalculate batch', 'assertive');
     } finally {
       isRecalculating.value = false;
@@ -522,6 +523,7 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
     recalculateModalShow,
     recalculateBatchId,
     recalculateCriteria,
+    isReassigning,
     isRecalculating,
     status_options,
     // derived

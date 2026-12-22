@@ -410,8 +410,8 @@ export default {
     // ---- Wizard form submissions (BModal @ok wiring) -----------------------
 
     async submitStatusChange() {
-      await this.saveEditor(this.statusEdit, this.statusForm, 'status', 'statusModalRef', () =>
-        this.statusForm.submitForm(this.statusFormData.status_id != null, true)
+      await this.saveEditor(this.statusEdit, this.statusForm, 'status', 'statusModalRef', (rowId) =>
+        this.statusForm.submitForm(this.statusFormData.status_id != null, true, false, rowId)
       );
     },
     async submitReviewChange() {
@@ -421,14 +421,14 @@ export default {
       // null, flip this to a POST, and mint a DUPLICATE review for an entity
       // that already had one. `loadReviewData()` is atomic, so `reviewId` is
       // always the id this modal was opened with.
-      await this.saveEditor(this.reviewEdit, this.reviewForm, 'review', 'reviewModalRef', () =>
-        this.reviewForm.submitForm(this.reviewForm.reviewId.value != null, true)
+      await this.saveEditor(this.reviewEdit, this.reviewForm, 'review', 'reviewModalRef', (rowId) =>
+        this.reviewForm.submitForm(this.reviewForm.reviewId.value != null, true, rowId)
       );
     },
     async saveEditor(session, form, label, modalRef, submit) {
       try {
         const saved = await session.save(async (row) => {
-          const savedId = await submit();
+          const savedId = await submit(row.re_review_entity_id);
           this.reviewData.updateRow(row.re_review_entity_id, {
             ...(savedId === null ? {} : { [`${label}_id`]: savedId }),
             [`re_review_${label}_saved`]: 1,
@@ -484,12 +484,19 @@ export default {
     async handleApproveOk() {
       const decision = { status_ok: this.status_approved, review_ok: this.review_approved };
       if (!decision.status_ok && !decision.review_ok) return;
-      const id = this.entity[0].re_review_entity_id;
+      const row = this.entity[0];
+      const id = row.re_review_entity_id;
       const approved = [decision.review_ok && 'Review', decision.status_ok && 'Status']
         .filter(Boolean)
         .join(' and ');
+      // The approval closes the re-review row, so say where the other draft went.
+      const other = decision.review_ok ? 'status' : 'review';
+      const draftLeft =
+        !(decision.review_ok && decision.status_ok) && row[`re_review_${other}_saved`] == 1
+          ? `. The ${other} draft is still pending on the Approve ${other} page`
+          : '';
       await this.confirmAction(() => this.reviewActions.approveEntity(id, decision), {
-        success: `${approved} approved`,
+        success: `${approved} approved${draftLeft}`,
         failure: 'Failed to approve re-review',
         modalRef: 'approveModalRef',
       });

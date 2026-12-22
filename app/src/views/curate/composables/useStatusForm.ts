@@ -12,7 +12,7 @@
 import { ref, reactive, computed } from 'vue';
 import Status from '@/assets/js/classes/submission/submissionStatus';
 import { createFormLoadOwner, isAbortError } from './formLoadOwnership';
-import { getStatusById, createStatus, updateStatus } from '@/api/status';
+import { getStatusById, createStatus, updateStatus, type StatusMutationParams } from '@/api/status';
 import { getEntityStatus } from '@/api/entity';
 import { savedEntryId } from '@/api/savedEntry';
 
@@ -228,6 +228,7 @@ export default function useStatusForm() {
    * @param directApproval Curator+ only. Forwards `?direct_approval=true` so
    *   the freshly written status is approved in the same request. The server
    *   re-checks the role; a non-Curator flag is rejected with 403.
+   * @param reReviewEntityId  The re-review row the save belongs to.
    * @returns the id of the status that now holds the change, or `null` when the
    *   response does not name one. An update of an approved status comes back
    *   with a NEW id: the approved one stays published until the change is
@@ -236,7 +237,8 @@ export default function useStatusForm() {
   const submitForm = async (
     isUpdate: boolean,
     reReview: boolean,
-    directApproval = false
+    directApproval = false,
+    reReviewEntityId?: number
   ): Promise<number | null> => {
     // Touch all fields to show validation errors
     touchField('category_id');
@@ -271,9 +273,10 @@ export default function useStatusForm() {
     const body = {
       status_json: statusObj as unknown as Parameters<typeof createStatus>[0]['status_json'],
     };
-    const params: { re_review?: true; direct_approval?: true } = {};
+    const params: StatusMutationParams = {};
     if (reReview) params.re_review = true;
     if (directApproval) params.direct_approval = true;
+    if (reReviewEntityId != null) params.re_review_entity_id = reReviewEntityId;
 
     try {
       const response = isUpdate

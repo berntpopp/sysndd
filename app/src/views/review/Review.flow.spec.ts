@@ -123,7 +123,7 @@ describe('re-review page flows', () => {
     expect(writes[0]).toMatchObject({
       method: 'PUT',
       path: '/api/review/update',
-      query: { re_review: 'true' },
+      query: { re_review: 'true', re_review_entity_id: '702' },
       body: {
         review_json: {
           review_id: 102,
@@ -196,6 +196,55 @@ describe('re-review page flows', () => {
     await flushRequests();
     expect(writes).toHaveLength(1);
     expect(dialog(wrapper, 'review-modal')).toBeUndefined();
+  });
+
+  it('names the re-review row of a status save and continues with the returned id', async () => {
+    let tableCalls = 0;
+    serveReads([], () => {
+      tableCalls += 1;
+      return tableCalls === 1
+        ? HttpResponse.json([row(1), row(2)])
+        : HttpResponse.json({} as never, { status: 503 });
+    });
+    const writes = recordWrites(() => ({
+      json: { status: 200, message: 'OK', entry: [902] },
+    }));
+    wrapper = await mountPage();
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const current = (wrapper.vm as unknown as { items: ReturnType<typeof row>[] }).items[1];
+      queue(wrapper).$emit('info-status', current);
+      await flushRequests();
+      await dialog(wrapper, 'status-modal')!.find('textarea').setValue(`Comment ${attempt}`);
+      await buttonIn(dialog(wrapper, 'status-modal')!, 'Save Status').trigger('click');
+      await flushRequests();
+    }
+
+    expect(writes.map((write) => [write.path, write.query])).toEqual([
+      ['/api/status/update', { re_review: 'true', re_review_entity_id: '702' }],
+      ['/api/status/update', { re_review: 'true', re_review_entity_id: '702' }],
+    ]);
+    const ids = writes.map(
+      (write) => (write.body as { status_json: { status_id: number } }).status_json.status_id
+    );
+    expect(ids).toEqual([202, 902]);
+  });
+
+  it('says where the draft of the unticked part went', async () => {
+    serveReads([], () => HttpResponse.json([{ ...row(1), re_review_status_saved: 1 }, row(2)]));
+    recordWrites();
+    wrapper = await mountPage();
+    for (const n of [1, 2]) {
+      const items = (wrapper.vm as unknown as { items: ReturnType<typeof row>[] }).items;
+      queue(wrapper).$emit('info-approve', items[n - 1]);
+      await flushRequests();
+      await dialog(wrapper, 'approve-modal')!.find('#approveReviewSwitch').setValue(true);
+      await dialog(wrapper, 'approve-modal')!.find('[data-role="ok"]').trigger('click');
+      await flushRequests();
+    }
+    expect(toasts('success').map((call) => call[0])).toEqual([
+      'Review approved. The status draft is still pending on the Approve status page',
+      'Review approved',
+    ]);
   });
 
   it('approves only the ticked part and starts unticked for the next entity', async () => {

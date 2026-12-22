@@ -89,7 +89,7 @@ describe('Review.vue submitReviewChange — create vs update', () => {
 
     // isUpdate === true -> PUT /api/review/update. Before the fix this was `false`
     // and the save minted a duplicate review.
-    expect(context.reviewForm.submitForm).toHaveBeenCalledWith(true, true);
+    expect(context.reviewForm.submitForm).toHaveBeenCalledWith(true, true, 7);
   });
 
   it('updates on the ordinary path where both ids are present', async () => {
@@ -97,7 +97,7 @@ describe('Review.vue submitReviewChange — create vs update', () => {
 
     await runSubmit(context);
 
-    expect(context.reviewForm.submitForm).toHaveBeenCalledWith(true, true);
+    expect(context.reviewForm.submitForm).toHaveBeenCalledWith(true, true, 7);
   });
 
   it('creates only when the form genuinely has no loaded review', async () => {
@@ -105,7 +105,7 @@ describe('Review.vue submitReviewChange — create vs update', () => {
 
     await runSubmit(context);
 
-    expect(context.reviewForm.submitForm).toHaveBeenCalledWith(false, true);
+    expect(context.reviewForm.submitForm).toHaveBeenCalledWith(false, true, 7);
   });
 
   it('surfaces a submit failure as an error toast and an assertive announcement', async () => {

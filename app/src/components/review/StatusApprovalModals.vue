@@ -148,6 +148,7 @@
           You are about to approve <strong>ALL</strong> {{ totalRows }} pending statuses.
         </p>
         <p class="text-muted small mb-3">
+          If an entity has several, only the newest is approved and the older ones are dismissed.
           This action cannot be undone. Please confirm by toggling the switch below.
         </p>
         <div class="d-flex justify-content-center">

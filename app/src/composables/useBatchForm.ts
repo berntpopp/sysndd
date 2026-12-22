@@ -8,9 +8,8 @@ import { ref, reactive, computed } from 'vue';
 // v11.0 closeout F2b: route authed calls through the apiClient — the
 // request interceptor injects the Bearer from `useAuth().token.value`,
 // so this composable no longer reads the session token from storage.
-// `isApiError` is re-exported from `@/api/client` for the error branches
-// that previously relied on `axios.isAxiosError`.
-import { apiClient, isApiError } from '@/api/client';
+import { apiClient } from '@/api/client';
+import { extractApiErrorMessage } from '@/utils/api-errors';
 import useToast from './useToast';
 
 // Types for batch criteria
@@ -298,9 +297,7 @@ export function useBatchForm() {
       previewEntityCount.value = response.data.entity_count ?? 0;
       showPreviewModal.value = true;
     } catch (error: unknown) {
-      const message = isApiError<{ message?: string }>(error)
-        ? error.response?.data?.message || error.message
-        : 'Preview failed';
+      const message = extractApiErrorMessage(error, 'Preview failed');
       makeToast(message, 'Error', 'danger');
     } finally {
       isPreviewLoading.value = false;
@@ -337,9 +334,7 @@ export function useBatchForm() {
       resetForm();
       return true;
     } catch (error: unknown) {
-      const message = isApiError<{ message?: string }>(error)
-        ? error.response?.data?.message || error.message
-        : 'Batch creation failed';
+      const message = extractApiErrorMessage(error, 'Batch creation failed');
       makeToast(message, 'Error', 'danger');
       return false;
     } finally {

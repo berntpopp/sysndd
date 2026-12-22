@@ -27,6 +27,7 @@ import {
   getReviewVariation,
   getReviewPublications,
   updateReview,
+  type ReviewMutationParams,
 } from '@/api/review';
 import { savedEntryId } from '@/api/savedEntry';
 
@@ -333,7 +334,11 @@ export default function useReviewForm() {
    * with a NEW id: the approved text stays published and the edit waits as a
    * new pending review.
    */
-  const submitForm = async (isUpdate: boolean, reReview: boolean): Promise<number | null> => {
+  const submitForm = async (
+    isUpdate: boolean,
+    reReview: boolean,
+    reReviewEntityId?: number
+  ): Promise<number | null> => {
     // Touch all fields for validation
     touchField('synopsis');
     touchField('publications');
@@ -414,9 +419,11 @@ export default function useReviewForm() {
     const reviewBody = { review_json: reviewSubmission } as unknown as Parameters<
       typeof updateReview
     >[0];
+    const params: ReviewMutationParams = { re_review: reReview };
+    if (reReviewEntityId != null) params.re_review_entity_id = reReviewEntityId;
     const response = isUpdate
-      ? await updateReview(reviewBody, { re_review: reReview })
-      : await createReview(reviewBody, { re_review: reReview });
+      ? await updateReview(reviewBody, params)
+      : await createReview(reviewBody, params);
     return savedEntryId(response, 'review_id');
   };
 

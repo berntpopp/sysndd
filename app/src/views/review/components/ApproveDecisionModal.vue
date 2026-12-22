@@ -6,7 +6,8 @@
   rewinds the entity back to the reviewer.
 
   Approve stays disabled until at least one switch is on: this modal can only
-  approve, never reject, and an unticked item is left as it is.
+  approve, never reject. Approving one item closes the re-review row; the draft
+  of an unticked item stays in its approval queue.
 
   Pure presentational shell — the parent owns the modal's `$ref` lookup,
   the `@ok` handler that fires the approve mutation, and the unsubmit
@@ -55,7 +56,10 @@
       <i class="bi bi-check2-square me-2" />
       Select Items to Approve
     </h6>
-    <p class="text-muted small">Items you leave unticked stay as they are.</p>
+    <p class="text-muted small">
+      Approving closes this re-review. A draft you leave unticked is not rejected: it stays pending
+      on the Approve review or Approve status page.
+    </p>
 
     <div class="d-flex flex-column gap-2 mb-4">
       <BFormCheckbox

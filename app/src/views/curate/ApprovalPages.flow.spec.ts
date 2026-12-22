@@ -284,7 +284,12 @@ describe('approval page flows', () => {
     it('approves all only after the switch is on and shows what the server skipped', async () => {
       serveReads();
       const summary = 'OK. 2 reviews approved. Dismissed 1 older pending reviews.';
-      const writes = recordWrites(() => ({ json: { message: [summary] } }));
+      const writes = recordWrites(() => ({
+        json: {
+          message: [summary],
+          skipped: [{ entity_id: 502, review_id: 90, approved_review_id: 102 }],
+        },
+      }));
       await mountPage(ApproveReview);
       await open('checkAllApprove', undefined);
       await confirmDialog('approveAllModal');
@@ -294,7 +299,9 @@ describe('approval page flows', () => {
       await modal('approveAllModal').find('input').setValue(true);
       await confirmDialog('approveAllModal');
       expect(writes.map((w) => w.path)).toEqual(['/api/review/approve/all']);
-      expect(toasts('success')[0][0]).toBe(summary);
+      // A dismissed draft is somebody's work: name it, and do not auto-hide.
+      expect(toasts('success')[0][0]).toBe(`${summary} Entities with a dismissed row: sysndd:502.`);
+      expect(toasts('success')[0][3]).toBe(false);
     });
   });
 
