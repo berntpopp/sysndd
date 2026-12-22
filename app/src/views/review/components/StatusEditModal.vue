@@ -22,12 +22,13 @@
     no-close-on-backdrop
     header-class="border-bottom-0 pb-0"
     footer-class="border-top-0 pt-0"
-    :busy="loading"
+    :busy="loading || isSaving"
     @show="$emit('show')"
     @ok="
       $event.preventDefault();
       $emit('ok');
     "
+    @hide="holdOpenWhile(isSaving, $event)"
   >
     <template #title>
       <div class="d-flex align-items-center">
@@ -51,8 +52,10 @@
           </span>
         </div>
         <div class="d-flex gap-2">
-          <BButton variant="outline-secondary" @click="cancel()"> Cancel </BButton>
-          <BButton variant="primary" @click="ok()">
+          <BButton variant="outline-secondary" :disabled="isSaving" @click="cancel()">
+            Cancel
+          </BButton>
+          <BButton variant="primary" :disabled="loading || isSaving" @click="ok()">
             <i class="bi bi-check-lg me-1" />
             Save Status
           </BButton>
@@ -94,7 +97,7 @@
       </div>
     </div>
 
-    <BOverlay :show="loading" rounded="sm">
+    <BOverlay :show="loading || isSaving" rounded="sm">
       <BForm @submit.stop.prevent="$emit('ok')">
         <h6 class="text-muted border-bottom pb-2 mb-3">
           <i class="bi bi-diagram-3 me-2" />
@@ -190,6 +193,7 @@ import EntityBadge from '@/components/ui/EntityBadge.vue';
 import GeneBadge from '@/components/ui/GeneBadge.vue';
 import DiseaseBadge from '@/components/ui/DiseaseBadge.vue';
 import InheritanceBadge from '@/components/ui/InheritanceBadge.vue';
+import { holdOpenWhile } from '@/utils/modalEvents';
 
 export default {
   name: 'StatusEditModal',
@@ -265,6 +269,7 @@ export default {
     },
   },
   methods: {
+    holdOpenWhile,
     show() {
       this.$refs[this.modalDescriptor.id]?.show();
     },

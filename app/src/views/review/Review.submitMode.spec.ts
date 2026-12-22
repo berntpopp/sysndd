@@ -20,11 +20,16 @@
  * The regression is entirely in that one expression, and `Review.spec.ts`'s mount
  * harness is ~500 lines of axios/interceptor scaffolding that this assertion does not
  * need — duplicating it here would also push that file further over the size ceiling.
+ *
+ * PUT also stays right for a row that is already approved: the API answers it with a new
+ * pending review instead of touching the published one, and `Review.flow.spec.ts` covers
+ * what the view does with the id it gets back.
  */
 
 import { describe, it, expect, vi } from 'vitest';
 import { ref } from 'vue';
 
+import { useEditSession } from '@/views/curate/composables/useEditSession';
 import Review from './Review.vue';
 
 interface SubmitContext {
@@ -33,10 +38,14 @@ interface SubmitContext {
     submitForm: ReturnType<typeof vi.fn>;
     resetForm: ReturnType<typeof vi.fn>;
   };
+  reviewEdit: ReturnType<typeof useEditSession>;
+  saveEditor: unknown;
+  reviewData: { updateRow: ReturnType<typeof vi.fn> };
   review_info: { review_id: number | null };
   makeToast: ReturnType<typeof vi.fn>;
   announce: ReturnType<typeof vi.fn>;
   loadReReviewData: ReturnType<typeof vi.fn>;
+  $refs: Record<string, unknown>;
 }
 
 function submitContext(overrides: {
@@ -46,22 +55,30 @@ function submitContext(overrides: {
   return {
     reviewForm: {
       reviewId: ref(overrides.formReviewId) as { value: number | null },
-      submitForm: vi.fn().mockResolvedValue(undefined),
+      submitForm: vi.fn().mockResolvedValue(null),
       resetForm: vi.fn(),
     },
+    reviewEdit: useEditSession(),
+    saveEditor: methods.saveEditor,
+    reviewData: { updateRow: vi.fn() },
     review_info: { review_id: overrides.metadataReviewId },
     makeToast: vi.fn(),
     announce: vi.fn(),
     loadReReviewData: vi.fn().mockResolvedValue(undefined),
+    $refs: {},
   };
 }
 
+const methods = (
+  Review as unknown as {
+    methods: { submitReviewChange: (this: SubmitContext) => Promise<void>; saveEditor: unknown };
+  }
+).methods;
+
 /** The options-API method under test, invoked with an explicit `this`. */
 async function runSubmit(context: SubmitContext): Promise<void> {
-  const method = (
-    Review as unknown as { methods: { submitReviewChange: (this: SubmitContext) => Promise<void> } }
-  ).methods.submitReviewChange;
-  await method.call(context);
+  await context.reviewEdit.open({ re_review_entity_id: 7 }, async () => undefined);
+  await methods.submitReviewChange.call(context);
 }
 
 describe('Review.vue submitReviewChange — create vs update', () => {

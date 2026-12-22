@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { useEditSession } from '@/views/curate/composables/useEditSession';
 import Review from './Review.vue';
 
 interface ModalItem {
@@ -10,23 +11,24 @@ interface ModalItem {
 }
 
 interface ModalContext {
-  modalLoadGeneration: number;
+  reviewEdit: ReturnType<typeof useEditSession>;
+  statusEdit: ReturnType<typeof useEditSession>;
+  openEditor: unknown;
   reviewModals: {
     setReviewTarget: (item: ModalItem) => void;
     setStatusTarget: (item: ModalItem) => void;
   };
   reviewData: {
+    resetEntityContext: () => void;
     getEntity: (entityId: number) => Promise<void>;
     loadReviewInfo: (reviewId: number, saved: number) => Promise<void>;
   };
   reviewForm: {
-    clearDraft: () => void;
     loadReviewData: (reviewId: number, saved: number) => Promise<void>;
     /** #608: entity-scoped variation provenance load, awaited by infoReview. */
     loadVariationProvenance: (entityId: number) => Promise<void>;
   };
   statusForm: {
-    clearDraft: () => void;
     loadStatusData: (statusId: number, saved: number) => Promise<void>;
   };
   $refs: { reviewModalRef: { show: () => void }; statusModalRef: { show: () => void } };
@@ -35,6 +37,8 @@ interface ModalContext {
 interface ReviewMethods {
   infoReview: (this: ModalContext, item: ModalItem) => Promise<void>;
   infoStatus: (this: ModalContext, item: ModalItem) => Promise<void>;
+  openEditor: unknown;
+  saveEditor: unknown;
 }
 
 const methods = (Review as unknown as { methods: ReviewMethods }).methods;
@@ -59,15 +63,20 @@ function item(entityId: number): ModalItem {
 
 function context(getEntity: ModalContext['reviewData']['getEntity']): ModalContext {
   return {
-    modalLoadGeneration: 0,
+    reviewEdit: useEditSession(),
+    statusEdit: useEditSession(),
+    openEditor: methods.openEditor,
     reviewModals: { setReviewTarget: vi.fn(), setStatusTarget: vi.fn() },
-    reviewData: { getEntity, loadReviewInfo: vi.fn().mockResolvedValue(undefined) },
+    reviewData: {
+      resetEntityContext: vi.fn(),
+      getEntity,
+      loadReviewInfo: vi.fn().mockResolvedValue(undefined),
+    },
     reviewForm: {
-      clearDraft: vi.fn(),
       loadReviewData: vi.fn().mockResolvedValue(undefined),
       loadVariationProvenance: vi.fn().mockResolvedValue(undefined),
     },
-    statusForm: { clearDraft: vi.fn(), loadStatusData: vi.fn().mockResolvedValue(undefined) },
+    statusForm: { loadStatusData: vi.fn().mockResolvedValue(undefined) },
     $refs: {
       reviewModalRef: { show: vi.fn() },
       statusModalRef: { show: vi.fn() },
@@ -164,10 +173,18 @@ describe('Review.vue edit-modal submit (B13)', () => {
     (this: SubmitCtx) => Promise<void>
   >;
 
-  function submitCtx(submitForm: () => Promise<void>): SubmitCtx {
+  async function submitCtx(submitForm: () => Promise<unknown>): Promise<SubmitCtx> {
+    const reviewEdit = useEditSession();
+    const statusEdit = useEditSession();
+    const row = { re_review_entity_id: 7 };
+    await reviewEdit.open(row, async () => undefined);
+    await statusEdit.open(row, async () => undefined);
     const form = { submitForm, resetForm: vi.fn(), reviewId: { value: 1 } };
     return {
-      submitting: false,
+      reviewEdit,
+      statusEdit,
+      saveEditor: methods.saveEditor,
+      reviewData: { updateRow: vi.fn() },
       reviewForm: form,
       statusForm: form,
       statusFormData: { status_id: 1 },
@@ -182,22 +199,22 @@ describe('Review.vue edit-modal submit (B13)', () => {
     ['submitReviewChange', 'reviewModalRef'],
     ['submitStatusChange', 'statusModalRef'],
   ] as const)('%s keeps the modal open on failure and hides it on success', async (fn, ref) => {
-    const failed = submitCtx(vi.fn().mockRejectedValue(new Error('500')));
+    const failed = await submitCtx(vi.fn().mockRejectedValue(new Error('500')));
     await submit[fn].call(failed);
     expect(failed.$refs[ref].hide).not.toHaveBeenCalled();
 
-    const saved = submitCtx(vi.fn().mockResolvedValue(undefined));
+    const saved = await submitCtx(vi.fn().mockResolvedValue(null));
     await submit[fn].call(saved);
     expect(saved.$refs[ref].hide).toHaveBeenCalledOnce();
   });
 
   it('ignores a second click while the first save is in flight', async () => {
-    const pending = deferred<void>();
+    const pending = deferred<null>();
     const submitForm = vi.fn().mockReturnValue(pending.promise);
-    const vm = submitCtx(submitForm);
+    const vm = await submitCtx(submitForm);
     const first = submit.submitReviewChange.call(vm);
     await submit.submitReviewChange.call(vm);
-    pending.resolve();
+    pending.resolve(null);
     await first;
     expect(submitForm).toHaveBeenCalledOnce();
   });

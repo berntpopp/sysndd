@@ -21,7 +21,12 @@
     no-close-on-backdrop
     header-class="border-bottom-0 pb-0"
     footer-class="border-top-0 pt-0"
-    @ok="$emit('ok')"
+    :busy="busy"
+    @ok="
+      $event.preventDefault();
+      $emit('ok');
+    "
+    @hide="holdOpenWhile(busy, $event)"
   >
     <template #title>
       <div class="d-flex align-items-center">
@@ -51,6 +56,8 @@
 </template>
 
 <script>
+import { holdOpenWhile } from '@/utils/modalEvents';
+
 export default {
   name: 'SubmitConfirmModal',
   props: {
@@ -59,9 +66,12 @@ export default {
       required: true,
       validator: (value) => typeof value?.id === 'string' && typeof value?.title === 'string',
     },
+    /** The parent's write is running: no second confirm, and no closing underneath it. */
+    busy: { type: Boolean, default: false },
   },
   emits: ['ok'],
   methods: {
+    holdOpenWhile,
     show() {
       // Forward to the inner BModal so the parent can call
       // `<modalComponent>.show()` exactly the way the legacy view did.

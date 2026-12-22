@@ -1,0 +1,274 @@
+// views/review/Review.flow.spec.ts
+/**
+ * Re-review page flows against a mocked network: the real view, forms and
+ * modals, asserting which row a request targets and what stays on screen.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mount, type VueWrapper } from '@vue/test-utils';
+import { createPinia } from 'pinia';
+import { http, HttpResponse } from 'msw';
+import '@/plugins/axios';
+import { flushRequests } from '@/test-utils/flushRequests';
+import { server } from '@/test-utils/mocks/server';
+import { primeAuth } from '@/test-utils/primeAuth';
+import { buttonIn, dialog, flowStubs, recordWrites } from '@/test-utils/curationFlow';
+import { useAuth } from '@/composables/useAuth';
+import Review from './Review.vue';
+
+const makeToast = vi.fn();
+vi.mock('@/composables', async () => ({
+  useToast: () => ({ makeToast }),
+  useColorAndSymbols: () => ({ user_icon: {}, user_style: {}, ndd_icon_text: {} }),
+  useText: () => ({ empty_table_text: {}, data_age_text: {} }),
+  useAriaLive: () => ({ message: '', politeness: 'polite', announce: vi.fn() }),
+}));
+
+const row = (n: number) => ({
+  re_review_entity_id: 700 + n,
+  entity_id: 500 + n,
+  review_id: 100 + n,
+  status_id: 200 + n,
+  re_review_review_saved: 0,
+  re_review_status_saved: 0,
+});
+
+/** Read routes for two queue rows; `fail` names paths that answer 500. */
+function serveReads(fail: string[] = [], table = () => HttpResponse.json([row(1), row(2)])) {
+  const read = (path: string, json: (id: number) => unknown) =>
+    http.get(path, ({ params, request }) =>
+      fail.includes(new URL(request.url).pathname)
+        ? HttpResponse.json({ detail: 'database unavailable' }, { status: 500 })
+        : HttpResponse.json(json(Number(params.id)) as never)
+    );
+  server.use(
+    http.get('*/api/re_review/table', table),
+    http.get('*/api/list/*', () => HttpResponse.json([{ id: 1, label: 'Definitive' }])),
+    http.get('*/api/entity', () => HttpResponse.json({ data: [{ symbol: 'CHD8' }] })),
+    http.get('*/api/entity/:id/variation_provenance', () => HttpResponse.json([])),
+    http.get('*/api/curation/*', () => HttpResponse.json({ data: [] })),
+    read('*/api/review/:id', (id) => [
+      {
+        review_id: id,
+        entity_id: id + 400,
+        synopsis: `Published synopsis of review ${id}`,
+        comment: '',
+        review_user_name: 'curator',
+        review_user_role: 'Curator',
+        review_date: '2026-01-01',
+      },
+    ]),
+    read('*/api/review/:id/phenotypes', () => []),
+    read('*/api/review/:id/variation', () => []),
+    read('*/api/review/:id/publications', () => []),
+    read('*/api/status/:id', (id) => [
+      { status_id: id, entity_id: id + 300, category_id: 1, comment: '', problematic: 0 },
+    ])
+  );
+}
+
+async function mountPage(): Promise<VueWrapper> {
+  const wrapper = mount(Review as never, {
+    global: {
+      plugins: [createPinia()],
+      stubs: { ...flowStubs, ReviewQueueTable: { name: 'ReviewQueueTable', template: '<div />' } },
+    },
+  }) as unknown as VueWrapper;
+  await flushRequests();
+  return wrapper;
+}
+
+const queue = (wrapper: VueWrapper) => wrapper.findComponent({ name: 'ReviewQueueTable' }).vm;
+const toasts = (variant: string) => makeToast.mock.calls.filter((call) => call[2] === variant);
+
+describe('re-review page flows', () => {
+  let wrapper: VueWrapper;
+
+  beforeEach(() => {
+    makeToast.mockClear();
+    vi.stubEnv('VITE_API_URL', '');
+    primeAuth();
+  });
+  afterEach(() => {
+    wrapper?.unmount();
+    useAuth().logout();
+    vi.unstubAllEnvs();
+  });
+
+  async function openReview(n: number) {
+    queue(wrapper).$emit('info-review', row(n));
+    await flushRequests();
+  }
+
+  it('saves the opened row and continues with the review id the API returns', async () => {
+    let tableCalls = 0;
+    serveReads([], () => {
+      tableCalls += 1;
+      return tableCalls === 1
+        ? HttpResponse.json([row(1), row(2)])
+        : HttpResponse.json({} as never, { status: 503 });
+    });
+    const writes = recordWrites(() => ({
+      json: { status: 200, message: 'OK', entry: [{ review_id: 901 }] },
+    }));
+    wrapper = await mountPage();
+    await openReview(2);
+    await dialog(wrapper, 'review-modal')!
+      .find('textarea')
+      .setValue('A corrected synopsis for this entity');
+    await buttonIn(dialog(wrapper, 'review-modal')!, 'Save Review').trigger('click');
+    await flushRequests();
+
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({
+      method: 'PUT',
+      path: '/api/review/update',
+      query: { re_review: 'true' },
+      body: {
+        review_json: {
+          review_id: 102,
+          entity_id: 502,
+          synopsis: 'A corrected synopsis for this entity',
+        },
+      },
+    });
+    expect(dialog(wrapper, 'review-modal')).toBeUndefined();
+
+    // The approved review stays published; the edit lives in the new row, and
+    // the queue must point at it even though the reload failed.
+    const items = (wrapper.vm as unknown as { items: Array<Record<string, unknown>> }).items;
+    expect(items.map((item) => item.review_id)).toEqual([101, 901]);
+    expect(items[1].re_review_review_saved).toBe(1);
+  });
+
+  it('does not open the editor when the review could not be loaded', async () => {
+    serveReads(['/api/review/101/publications']);
+    const writes = recordWrites();
+    wrapper = await mountPage();
+    await openReview(1);
+
+    expect(dialog(wrapper, 'review-modal')).toBeUndefined();
+    expect(toasts('danger')).toHaveLength(1);
+    await (
+      wrapper.vm as unknown as { submitReviewChange: () => Promise<void> }
+    ).submitReviewChange();
+    expect(writes).toHaveLength(0);
+  });
+
+  it('keeps the editor and the text after a failed save, and the retry reaches the same row', async () => {
+    serveReads();
+    const writes = recordWrites((_write, index) => (index === 0 ? { status: 500 } : undefined));
+    wrapper = await mountPage();
+    await openReview(1);
+    const text = 'A synopsis that must not get lost';
+    await dialog(wrapper, 'review-modal')!.find('textarea').setValue(text);
+    await buttonIn(dialog(wrapper, 'review-modal')!, 'Save Review').trigger('click');
+    await flushRequests();
+
+    const editor = dialog(wrapper, 'review-modal')!;
+    expect(editor.find('textarea').element.value).toBe(text);
+    expect(toasts('success')).toHaveLength(0);
+
+    await buttonIn(editor, 'Save Review').trigger('click');
+    await flushRequests();
+    expect(writes.map((write) => write.body)).toEqual([writes[0].body, writes[0].body]);
+    expect(dialog(wrapper, 'review-modal')).toBeUndefined();
+  });
+
+  it('sends one request for a double click and cannot be cancelled while saving', async () => {
+    serveReads();
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => (release = resolve));
+    const writes = recordWrites(() => ({ wait }));
+    wrapper = await mountPage();
+    await openReview(1);
+    const save = buttonIn(dialog(wrapper, 'review-modal')!, 'Save Review');
+    void save.trigger('click');
+    void save.trigger('click');
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+
+    const editor = dialog(wrapper, 'review-modal')!;
+    expect(buttonIn(editor, 'Save Review').attributes('disabled')).toBeDefined();
+    await editor.find('.btn-close').trigger('click');
+    expect(dialog(wrapper, 'review-modal')).toBeDefined();
+
+    release();
+    await flushRequests();
+    expect(writes).toHaveLength(1);
+    expect(dialog(wrapper, 'review-modal')).toBeUndefined();
+  });
+
+  it('approves only the ticked part and starts unticked for the next entity', async () => {
+    serveReads();
+    const writes = recordWrites();
+    wrapper = await mountPage();
+
+    queue(wrapper).$emit('info-approve', row(1));
+    await flushRequests();
+    const modal = dialog(wrapper, 'approve-modal')!;
+    expect(modal.find('[data-role="ok"]').attributes('disabled')).toBeDefined();
+    await modal.find('#approveReviewSwitch').setValue(true);
+    await modal.find('[data-role="ok"]').trigger('click');
+    await flushRequests();
+
+    expect(writes).toEqual([
+      {
+        method: 'PUT',
+        path: '/api/re_review/approve/701',
+        query: { review_ok: 'true' },
+        body: undefined,
+      },
+    ]);
+
+    queue(wrapper).$emit('info-approve', row(2));
+    await flushRequests();
+    const next = dialog(wrapper, 'approve-modal')!;
+    await next.find('#approveStatusSwitch').setValue(true);
+    await next.find('[data-role="cancel"]').trigger('click');
+    queue(wrapper).$emit('info-approve', row(1));
+    await flushRequests();
+    const reopened = dialog(wrapper, 'approve-modal')!;
+    expect(reopened.find<HTMLInputElement>('#approveStatusSwitch').element.checked).toBe(false);
+    expect(reopened.find('[data-role="ok"]').attributes('disabled')).toBeDefined();
+    expect(writes).toHaveLength(1);
+  });
+
+  it.each([
+    ['info-submit', 'submit-modal', '/api/re_review/submit'],
+    ['info-refuse', 'refuse-modal', '/api/re_review/refuse/701'],
+  ])(
+    '%s keeps its dialog open and reports no success when the write fails',
+    async (event, id, path) => {
+      serveReads();
+      const writes = recordWrites((_write, index) => (index === 0 ? { status: 500 } : undefined));
+      wrapper = await mountPage();
+      queue(wrapper).$emit(event, row(1));
+      await flushRequests();
+      await dialog(wrapper, id)!.find('[data-role="ok"]').trigger('click');
+      await flushRequests();
+
+      expect(writes[0].path).toBe(path);
+      expect(dialog(wrapper, id)).toBeDefined();
+      expect(toasts('success')).toHaveLength(0);
+      expect(toasts('danger')).toHaveLength(1);
+
+      await dialog(wrapper, id)!.find('[data-role="ok"]').trigger('click');
+      await flushRequests();
+      expect(dialog(wrapper, id)).toBeUndefined();
+      expect(toasts('success')).toHaveLength(1);
+    }
+  );
+
+  it('does not say the batch application was sent when it failed', async () => {
+    serveReads();
+    server.use(
+      http.get('*/api/re_review/batch/apply', () => HttpResponse.json({}, { status: 500 }))
+    );
+    wrapper = await mountPage();
+    queue(wrapper).$emit('new-batch');
+    await flushRequests();
+
+    expect(toasts('danger')).toHaveLength(1);
+    expect(toasts('success')).toHaveLength(0);
+  });
+});

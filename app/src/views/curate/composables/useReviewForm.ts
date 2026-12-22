@@ -11,12 +11,11 @@
  * Based on useEntityForm pattern for consistency.
  */
 
-import { ref, reactive, computed, toRef, watch } from 'vue';
+import { ref, reactive, computed, toRef } from 'vue';
 import Review from '@/assets/js/classes/submission/submissionReview';
 import Phenotype from '@/assets/js/classes/submission/submissionPhenotype';
 import Variation from '@/assets/js/classes/submission/submissionVariation';
 import Literature from '@/assets/js/classes/submission/submissionLiterature';
-import useFormDraft from '@/composables/useFormDraft';
 import { splitOntologyTag } from '@/utils/ontologyTags';
 import { createFormLoadOwner, isAbortError } from './formLoadOwnership';
 import { formText } from './useStatusForm';
@@ -29,6 +28,7 @@ import {
   getReviewPublications,
   updateReview,
 } from '@/api/review';
+import { savedEntryId } from '@/api/savedEntry';
 
 // Types
 export interface ReviewFormData {
@@ -39,24 +39,13 @@ export interface ReviewFormData {
    * #608 — the subset of `variationOntology` tags the curator explicitly
    * confirmed IN THIS SESSION. Only these carry `provenance_action: "confirm"`
    * on submit; everything else is submitted unchanged so the annotation stays
-   * live but un-attributed. Deliberately excluded from the draft snapshot: a
-   * localStorage restore is not a deliberate act on a term, and letting one
-   * re-mark confirmations would reintroduce exactly the "confirmation as a side
-   * effect of saving" bug this feature removes.
+   * live but un-attributed. It is a deliberate act on the review on screen, so
+   * every load and reset clears it.
    */
   variationConfirmed: string[]; // Format: "modifier_id-vario_id"
   publications: string[]; // PMID format
   genereviews: string[]; // PMID format
   comment: string;
-}
-
-/** Draft-persisted subset of the form (see `variationConfirmed` above). */
-export type ReviewFormDraft = Omit<ReviewFormData, 'variationConfirmed'>;
-
-/** Strips the session-only confirmation set from a draft payload. */
-function toDraftSnapshot(data: ReviewFormData): ReviewFormDraft {
-  const { variationConfirmed: _confirmed, ...draft } = data;
-  return draft;
 }
 
 /**
@@ -128,7 +117,7 @@ const validationRules = {
 /**
  * Main composable for review form management
  */
-export default function useReviewForm(entityId?: string | number) {
+export default function useReviewForm() {
   // Form data state
   const formData = reactive<ReviewFormData>({
     synopsis: '',
@@ -199,32 +188,6 @@ export default function useReviewForm(entityId?: string | number) {
   const reviewId = ref<number | null>(null);
   const entityIdRef = ref<number | null>(null);
 
-  // Draft persistence (key includes entity ID for entity-specific drafts)
-  const draftKey = entityId ? `review-form-${entityId}` : 'review-form-new';
-  const formDraft = useFormDraft<ReviewFormData>(draftKey);
-  const {
-    hasDraft,
-    lastSavedFormatted,
-    isSaving,
-    loadDraft,
-    clearDraft,
-    checkForDraft,
-    scheduleSave,
-  } = formDraft;
-
-  // Watch for form changes and auto-save drafts
-  // Note: Watch formData directly, not via getFormSnapshot (which isn't defined yet)
-  watch(
-    formData,
-    (newData) => {
-      // Only schedule save if form has meaningful content
-      if (newData.synopsis || newData.phenotypes.length || newData.publications.length) {
-        scheduleSave(toDraftSnapshot(newData) as ReviewFormData);
-      }
-    },
-    { deep: true }
-  );
-
   /**
    * Mark a field as touched (for validation display)
    */
@@ -290,14 +253,18 @@ export default function useReviewForm(entityId?: string | number) {
         getReviewPublications(reviewIdInput, { signal: request.signal }),
       ]);
       if (!request.isCurrent()) return;
+
+      // Without a row there is no entity to save against, and keeping the
+      // previous review's text would offer it under this review's id.
+      if (!reviewData || reviewData.length === 0) {
+        throw new Error('Review not found');
+      }
       reviewId.value = reviewIdInput;
 
       // Load synopsis and comment
-      if (reviewData && reviewData.length > 0) {
-        formData.synopsis = formText(reviewData[0].synopsis);
-        formData.comment = formText(reviewData[0].comment);
-        entityIdRef.value = reviewData[0].entity_id;
-      }
+      formData.synopsis = formText(reviewData[0].synopsis);
+      formData.comment = formText(reviewData[0].comment);
+      entityIdRef.value = reviewData[0].entity_id;
 
       // Load phenotypes (format: "modifier_id-phenotype_id")
       formData.phenotypes = phenotypesData.map(
@@ -359,9 +326,14 @@ export default function useReviewForm(entityId?: string | number) {
   };
 
   /**
-   * Submit form (create or update review)
+   * Submit form (create or update review).
+   *
+   * Resolves to the id of the review that now holds the text, or `null` when
+   * the response does not name one. An update of an approved review comes back
+   * with a NEW id: the approved text stays published and the edit waits as a
+   * new pending review.
    */
-  const submitForm = async (isUpdate: boolean, reReview: boolean): Promise<void> => {
+  const submitForm = async (isUpdate: boolean, reReview: boolean): Promise<number | null> => {
     // Touch all fields for validation
     touchField('synopsis');
     touchField('publications');
@@ -442,14 +414,10 @@ export default function useReviewForm(entityId?: string | number) {
     const reviewBody = { review_json: reviewSubmission } as unknown as Parameters<
       typeof updateReview
     >[0];
-    if (isUpdate) {
-      await updateReview(reviewBody, { re_review: reReview });
-    } else {
-      await createReview(reviewBody, { re_review: reReview });
-    }
-
-    // Clear draft on successful submission
-    clearDraft();
+    const response = isUpdate
+      ? await updateReview(reviewBody, { re_review: reReview })
+      : await createReview(reviewBody, { re_review: reReview });
+    return savedEntryId(response, 'review_id');
   };
 
   /**
@@ -480,36 +448,6 @@ export default function useReviewForm(entityId?: string | number) {
 
     // Clear loaded data snapshot
     loadedData.value = null;
-  };
-
-  /**
-   * Get form data as serializable object (for drafts)
-   */
-  const getFormSnapshot = (): ReviewFormData => {
-    return { ...formData };
-  };
-
-  /**
-   * Restore form data from snapshot.
-   *
-   * #608: `variationConfirmed` is stripped — a restored draft must never
-   * re-assert a confirmation the curator is not looking at right now.
-   */
-  const restoreFromSnapshot = (snapshot: Partial<ReviewFormData>) => {
-    const { variationConfirmed: _confirmed, ...rest } = snapshot;
-    Object.assign(formData, rest);
-  };
-
-  /**
-   * Restore form data from draft
-   */
-  const restoreFromDraft = (): boolean => {
-    const draft = loadDraft();
-    if (draft) {
-      restoreFromSnapshot(draft);
-      return true;
-    }
-    return false;
   };
 
   return {
@@ -556,15 +494,5 @@ export default function useReviewForm(entityId?: string | number) {
 
     // Form management
     resetForm,
-    getFormSnapshot,
-    restoreFromSnapshot,
-
-    // Draft persistence
-    hasDraft,
-    lastSavedFormatted,
-    isSaving,
-    checkForDraft,
-    restoreFromDraft,
-    clearDraft,
   };
 }

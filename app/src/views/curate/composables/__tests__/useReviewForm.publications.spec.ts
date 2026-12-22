@@ -40,18 +40,6 @@ const reviewApiMocks = vi.hoisted(() => ({
 
 vi.mock('@/api/review', () => reviewApiMocks);
 
-vi.mock('@/composables/useFormDraft', () => ({
-  default: vi.fn(() => ({
-    hasDraft: { value: false },
-    lastSavedFormatted: { value: '' },
-    isSaving: { value: false },
-    loadDraft: vi.fn(() => null),
-    clearDraft: vi.fn(),
-    checkForDraft: vi.fn(() => false),
-    scheduleSave: vi.fn(),
-  })),
-}));
-
 import useReviewForm from '../useReviewForm';
 
 interface PublicationRow {

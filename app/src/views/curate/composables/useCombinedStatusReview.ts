@@ -30,11 +30,11 @@ export interface SubmitReviewLike {
     select_additional_references: string[];
     select_gene_reviews: string[];
     direct_approval?: boolean;
-  }): Promise<void>;
+  }): Promise<unknown>;
 }
 
 export interface SubmitStatusLike {
-  (isUpdate: boolean, reReview: boolean, directApproval?: boolean): Promise<void>;
+  (isUpdate: boolean, reReview: boolean, directApproval?: boolean): Promise<unknown>;
 }
 
 export interface CombinedSources {
