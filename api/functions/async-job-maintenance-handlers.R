@@ -38,6 +38,32 @@
   )
 }
 
+# Run one clean-up step on the restored database. The restore may have
+# invalidated the pool, so a failure is retried once on a fresh connection from
+# the runtime config. Never throws: the restore itself is already decided.
+.async_job_after_restore <- function(label, step) {
+  tryCatch(
+    {
+      step(NULL)
+      "ok"
+    },
+    error = function(e1) {
+      tryCatch(
+        {
+          con <- async_job_db_connect()
+          on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL), add = TRUE)
+          step(con)
+          "ok"
+        },
+        error = function(e2) {
+          logger::log_warn("[backup-restore] {label} FAILED after retry: {conditionMessage(e2)}")
+          paste0("failed: ", conditionMessage(e2))
+        }
+      )
+    }
+  )
+}
+
 .async_job_run_backup_restore <- function(job, payload, state, worker_config) {
   progress <- .async_job_progress_reporter(job$job_id[[1]])
 
@@ -70,10 +96,18 @@
   )
   progress("restoring", sprintf("Restoring from %s...", basename(payload$restore_file)), 3, 4)
 
+  active_jobs <- async_job_restore_snapshot()
   restore_result <- execute_restore(
     db_config,
     payload$restore_file,
     progress_fn = NULL
+  )
+
+  # After a failed restore as well: it may have loaded async_jobs before it
+  # stopped, and the way out, restoring the safety backup, must not be blocked.
+  stale_job_outcome <- .async_job_after_restore(
+    "clean-up of restored jobs",
+    function(conn) async_job_fail_restored_jobs(active_jobs, conn = conn)
   )
 
   if (!isTRUE(restore_result$success)) {
@@ -97,29 +131,10 @@
   # NOTE: a *full* restore replaces async_jobs, deleting this job's own row, so
   # result_json (incl. post_restore_scrub) may be lost when the worker's
   # completion UPDATE finds 0 rows (the restore-fencing limitation tracked as
-  # S3). The WARN log is therefore the reliable signal. Retry once on a fresh
-  # runtime-config connection since the restore may have invalidated the pool.
-  scrub_outcome <- tryCatch(
-    {
-      async_job_scrub_payload_credentials()
-      "ok"
-    },
-    error = function(e1) {
-      tryCatch(
-        {
-          con <- async_job_db_connect()
-          on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL), add = TRUE)
-          async_job_scrub_payload_credentials(conn = con)
-          "ok"
-        },
-        error = function(e2) {
-          logger::log_warn(
-            "[backup-restore] post-restore credential scrub FAILED after retry: {conditionMessage(e2)}"
-          )
-          paste0("failed: ", conditionMessage(e2))
-        }
-      )
-    }
+  # S3). The WARN log is therefore the reliable signal.
+  scrub_outcome <- .async_job_after_restore(
+    "credential scrub",
+    function(conn) async_job_scrub_payload_credentials(conn = conn)
   )
 
   progress("complete", "Restore completed successfully", 4, 4)
@@ -128,7 +143,8 @@
     status = "completed",
     pre_restore_backup = basename(pre_result$file),
     restored_from = basename(payload$restore_file),
-    post_restore_scrub = scrub_outcome
+    post_restore_scrub = scrub_outcome,
+    post_restore_jobs = stale_job_outcome
   )
 }
 

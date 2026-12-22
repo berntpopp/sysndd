@@ -83,8 +83,8 @@ export interface ApproveUserResponse {
   user_id: number;
   user_name?: string;
   email?: string;
-  email_sent?: boolean;
-  email_error?: string;
+  email_sent?: boolean | boolean[];
+  email_error?: string | string[];
 }
 
 export interface ChangeRoleParams {
@@ -173,6 +173,9 @@ export interface UpdateUserRequest {
 
 export interface UpdateUserResponse {
   message: string;
+  /** Present only when the update activated the account. */
+  email_sent?: boolean | boolean[];
+  email_error?: string | string[];
 }
 
 /**
@@ -185,8 +188,8 @@ export interface BulkUserResponse {
 
 export interface BulkApproveUserResponse extends BulkUserResponse {
   /**
-   * User names of approved accounts whose welcome mail could not be sent. They
-   * have no usable password until they request a reset.
+   * User names of approved accounts whose welcome mail could not be sent. New
+   * users among them have no known password until they request a reset.
    */
   email_failed: string[];
 }

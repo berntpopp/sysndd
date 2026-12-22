@@ -30,6 +30,10 @@ request_logging_preroute <- function(req) {
 
 #' Postroute hook: write the access-log line, the timing line, and the DB row.
 #'
+#' The sanitized request body goes into the DB row only. A body can hold names,
+#' addresses and comments, and the container log has neither the access rules nor
+#' the retention of the `logging` table.
+#'
 #' @param req Plumber request.
 #' @param res Plumber response.
 #' @param logging_temp_file Log file name stored with the DB row.
@@ -52,7 +56,6 @@ request_logging_postroute <- function(req, res, logging_temp_file) {
   method <- convert_empty(req$REQUEST_METHOD)
   path <- convert_empty(request_full_path(req))
   status <- convert_empty(res$status)
-  post_body <- sanitize_post_body_for_log(req)
 
   log_entry <- paste(
     convert_empty(req$REMOTE_ADDR),
@@ -61,7 +64,7 @@ request_logging_postroute <- function(req, res, logging_temp_file) {
     method,
     path,
     "[redacted]",
-    post_body,
+    "[body in log table]",
     status,
     round(duration, digits = getOption("digits", 5)),
     sep = ";",
@@ -99,7 +102,7 @@ request_logging_postroute <- function(req, res, logging_temp_file) {
     request_method  = method,
     path            = path,
     query           = "[redacted]",
-    post            = post_body,
+    post            = sanitize_post_body_for_log(req),
     status          = status,
     duration        = round(duration, digits = getOption("digits", 5)),
     file            = logging_temp_file,

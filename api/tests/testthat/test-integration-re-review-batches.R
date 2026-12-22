@@ -117,9 +117,36 @@ test_that("an archived batch is never handed out, reassigned or recalculated", {
     res <- mock_res()
     assigned <- svc_re_review_batch_assign(880002L, res, conn)
     expect_equal(assigned$batch_number, second)
+    expect_true(assigned$email_sent)
     svc_re_review_batch_assign(880002L, res, conn)
     expect_equal(res$status, 409)
     expect_equal(batch_archive(2147483647L, 880001L, conn)$status, 404)
+  })
+})
+
+test_that("a mail problem does not undo or hide a stored batch assignment", {
+  skip_if_missing_curation_schema()
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    ids <- seed_entities(conn)
+    batch <- batch_create(by_ids(ids[[1L]]), NULL, "mail", conn)$entry$batch_id
+    res <- mock_res()
+
+    working_mail <- send_noreply_email
+    send_noreply_email <<- function(...) stop("smtp down")
+    result <- tryCatch(
+      svc_re_review_batch_assign(880002L, res, conn),
+      finally = send_noreply_email <<- working_mail
+    )
+
+    expect_equal(res$status, 200L)
+    expect_equal(result$batch_number, batch)
+    expect_false(result$email_sent)
+    expect_equal(result$email_error, "smtp down")
+    expect_match(result$message, "could not be notified")
+    assigned <- DBI::dbGetQuery(conn, "SELECT user_id, re_review_batch FROM re_review_assignment")
+    expect_equal(assigned$re_review_batch, batch)
+    expect_equal(assigned$user_id, 880002L)
   })
 })
 

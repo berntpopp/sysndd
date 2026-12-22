@@ -64,8 +64,12 @@ export interface AssignBatchParams {
 
 export interface AssignBatchResponse {
   message: string;
-  batch_number: number;
-  entity_count: number;
+  batch_number: number | number[];
+  entity_count: number | number[];
+  user_name?: string | string[];
+  /** False when the batch is assigned but the user could not be told by mail. */
+  email_sent?: boolean | boolean[];
+  email_error?: string | string[];
   error?: string;
 }
 

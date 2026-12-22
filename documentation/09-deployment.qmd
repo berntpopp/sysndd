@@ -219,6 +219,10 @@ The curator GeneReviews coverage feature (`/api/genereviews`, Curator+) resolves
 - Dumps are streamed to disk, so the worker needs free space in `/backup` for the uncompressed dump, but no
   memory for it. A failed dump leaves no file behind.
 - The job history records who started a backup, a restore or a forced ontology update (`async_jobs.submitted_by`).
+- An uncompressed `.sql` file must end with the line `-- Dump completed`, which `mysqldump` and `mariadb-dump` write
+  last. Without it the file was cut off, and the restore is refused. Do not make dumps with `--skip-comments`.
+- A backup contains the job list of its day. After a restore, jobs that were waiting or running then are marked as
+  failed (`RESTORED_FROM_BACKUP`), so they neither block a new backup nor start. Start them again if you still need them.
 
 ### API logs
 
@@ -229,17 +233,27 @@ The API writes its log to standard output, so `docker compose logs api` shows it
 WARN [2026-10-05 08:12:44] require_role: Insufficient privileges | user_id=42, user_role=Viewer, required_role=Curator, path=/api/user/list
 ```
 
-Values of fields that hold passwords, tokens or secrets are replaced with `[REDACTED]`. Standard output is kept
-by Docker, so set log rotation for the Docker daemon if it is not set already. The request table (`logging`) holds
-the full path of each request; health probes and CORS preflights are not stored.
+Values of fields that hold passwords, tokens or secrets are replaced with `[REDACTED]`.
+
+The logs contain personal data. What is where, and for how long:
+
+| Place | Personal data | Kept |
+|---|---|---|
+| `docker compose logs api` | IP address, browser, path, user id and user name of account actions. If a database statement fails: its values, unless they are longer than 50 characters | the newest 3 files of 10 MB per container (`logging:` in `docker-compose.yml`), until the container is replaced |
+| `/app/logs` in the container | the same | 3 files of 50 MB, until the container is replaced |
+| `logging` table, shown on the **View Logs** page to Administrators | IP address, browser, path, and the request body without passwords and tokens. A body can hold names, addresses and comments | `LOG_RETENTION_DAYS`, 30 days by default |
+
+Request bodies and query strings are never written to the first two. A name or address that is already taken is
+logged without its value. If you send container logs to another system, set a retention period there. Health probes
+and CORS preflights are not stored in the table.
 
 ### Outgoing mail
 
 A mail server that does not answer can hold up a request for 10 seconds at most (5 seconds to connect). Sign-up
-and password-reset mail is sent in the background: the API answers at once, and a failed delivery appears only in
-the API log (`[password-reset] ... delivery FAILED`, `[signup] ... notification email failed`). Mail still waiting when the
-API restarts is lost. When an approval mail fails, the response tells the Curator, and the approved person can set
-a password with the reset form.
+and password-reset mail is sent in the background: the API answers at once, a mail that runs into its limit of 30 seconds
+is tried once more, and a failed delivery appears only in the API log (`[password-reset] ... delivery FAILED`, `[signup] ... notification email failed`). Mail still waiting when the
+API restarts is lost. When the mail about an approval or an assigned batch fails, the change is kept and the page
+shows a warning with the user's name. An approved person can set a password with the reset form.
 
 ### Request-log and job-history retention (`log-cleanup`)
 

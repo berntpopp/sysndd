@@ -11,7 +11,7 @@
 # The endpoint delegates to process_password_reset_request() (a pure, injectable
 # helper) so we can assert the contract without a live SMTP relay or DB:
 #   - invalid email syntax            -> 400
-#   - unknown (but valid) email       -> 200 generic, NO send attempted
+#   - unknown (but valid) email       -> 200 generic, mail composed, NOT sent
 #   - known email + SMTP FAILURE      -> 200 generic, error swallowed (NOT 500)
 #   - known email + SMTP success      -> 200, send invoked once with reset subject
 # All non-syntactic outcomes share ONE generic response so the endpoint can be
@@ -67,16 +67,28 @@ test_that("invalid email syntax returns 400 without attempting a send", {
   expect_equal(sent, 0L)
 })
 
-test_that("unknown (valid) email returns the generic 200 and never sends", {
-  sent <- 0L
-  res <- process_password_reset_request(
-    "nobody@example.test", fake_users, fake_dw,
-    send_email = function(...) sent <<- sent + 1L,
-    update_reset_date = noop_update
-  )
+test_that("unknown (valid) email returns the generic 200 and only composes the mail", {
+  mails <- list()
+  stamped <- integer(0)
+  request <- function(address) {
+    process_password_reset_request(
+      address, fake_users, fake_dw,
+      send_email = function(...) mails[[length(mails) + 1L]] <<- list(...),
+      update_reset_date = function(user_id, ts) stamped <<- c(stamped, user_id)
+    )
+  }
+  res <- request("nobody@example.test")
+  request("someone@example.test")
+
   expect_equal(res$status, 200L)
-  expect_equal(sent, 0L)
   expect_true(is.character(res$body$message))
+  # Same steps in the same order; only the last one differs.
+  expect_equal(lapply(mails, `[[`, "dry_run"), list(TRUE, FALSE))
+  expect_equal(names(mails[[1]]), names(mails[[2]]))
+  expect_equal(stamped, c(0L, 7L)) # no account has the id 0
+  link <- "/PasswordReset/[A-Za-z0-9._-]{100,}"
+  expect_match(mails[[1]]$email_body, link)
+  expect_match(mails[[2]]$email_body, link)
 })
 
 test_that("known email whose SMTP send FAILS still returns 200 (no 500) and swallows the error", {

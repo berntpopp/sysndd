@@ -24,6 +24,7 @@ logging_stack <- function(frame = parent.frame()) {
     res$status <- 201L
     "saved"
   })
+  child <- plumber::pr_post(child, "/fail", function(req) stop("no"))
   child <- plumber::pr_get(child, "/broken", function() stop("boom"))
   child <- plumber::pr_set_error(child, env$errorHandler)
   router <- plumber::pr()
@@ -36,7 +37,7 @@ logging_stack <- function(frame = parent.frame()) {
   env
 }
 
-call_route <- function(env, path, method = "GET", ...) {
+call_route <- function(env, path, method = "GET", ..., body = "") {
   req <- new.env(parent = emptyenv())
   headers <- list(...)
   for (name in names(headers)) assign(name, headers[[name]], envir = req)
@@ -44,9 +45,9 @@ call_route <- function(env, path, method = "GET", ...) {
   req$PATH_INFO <- path
   req$QUERY_STRING <- "?email=secret@example.org"
   rook_input <- new.env(parent = emptyenv())
-  rook_input$read <- function(...) raw(0)
+  rook_input$read <- function(...) charToRaw(body)
   rook_input$rewind <- function() invisible(NULL)
-  rook_input$read_lines <- function() ""
+  rook_input$read_lines <- function() body
   req$rook.input <- rook_input
   suppressMessages(env$router$call(req))
 }
@@ -68,6 +69,73 @@ test_that("rows carry the full path of mounted routes", {
   expect_equal(rows$query, rep("[redacted]", 2))
   expect_true(all(rows$duration >= 0))
   expect_equal(jsonlite::fromJSON(paste(failed$body, collapse = ""))$instance, "/api/thing/broken")
+})
+
+# Everything the code under `env` logs, as the console would show it.
+local_log_lines <- function(env, frame = parent.frame()) {
+  source_api_file("core/logging_setup.R", local = FALSE, envir = env)
+  lines <- new.env()
+  lines$text <- character(0)
+  threshold <- logger::log_threshold()
+  logger::log_threshold(logger::INFO)
+  logger::log_formatter(env$log_formatter_fields)
+  logger::log_layout(logger::layout_simple)
+  logger::log_appender(function(line) lines$text <- c(lines$text, line))
+  withr::defer({
+    logger::log_threshold(threshold)
+    logger::log_formatter(logger::formatter_glue)
+    logger::log_appender(logger::appender_console)
+  }, envir = frame)
+  # Earlier test files may have stubbed the log functions globally.
+  for (level in c("log_info", "log_warn", "log_error", "log_debug")) {
+    env[[level]] <- getExportedValue("logger", level)
+  }
+  function() paste(lines$text, collapse = "\n")
+}
+
+test_that("a request body reaches the log table but not the console", {
+  env <- logging_stack()
+  console <- local_log_lines(env)
+  typed <- "{\"comment\":\"my patient Ada\",\"password\":\"hunter2\"}"
+  for (path in c("/api/thing/save", "/api/thing/fail")) {
+    call_route(env, path, method = "POST", body = typed, REMOTE_ADDR = "10.0.0.1")
+  }
+
+  rows <- logged(env)
+  expect_equal(rows$status, c(201L, 500L))
+  expect_match(rows$post, "my patient Ada", all = TRUE)
+  expect_no_match(paste(rows$post, collapse = ""), "hunter2")
+  expect_match(console(), "/api/thing/save", fixed = TRUE)
+  expect_match(console(), "API error [POST /api/thing/fail]", fixed = TRUE)
+  expect_no_match(console(), "Ada|hunter2")
+})
+
+test_that("a taken name or address is logged without the value", {
+  env <- logging_stack()
+  console <- local_log_lines(env)
+  account_stack_user(env, "taken")
+  insert <- function(conn = NULL) {
+    env$db_execute_statement(
+      "INSERT INTO user (user_name, email) VALUES (?, ?)",
+      list(paste0(ACCOUNT_TEST_PREFIX, "taken"), "other@acct.example"), conn = conn
+    )
+  }
+
+  error <- expect_error(insert(), class = "db_statement_error")
+  expect_match(conditionMessage(error), "Duplicate entry.*taken.*for key") # callers need the key name
+  expect_error(env$db_with_transaction(function(conn) insert(conn)), class = "db_transaction_error")
+  env$errorHandler(
+    list(REQUEST_METHOD = "PUT", PATH_INFO = "/x"), list2env(list(status = 200L)), error
+  )
+
+  expect_match(console(), "refused by a unique key")
+  expect_match(console(), "Transaction rolled back")
+  expect_match(console(), "API error [PUT /x]", fixed = TRUE)
+  expect_no_match(console(), "taken|other@acct.example")
+
+  # Any other failure keeps its parameters: they are needed to find the cause.
+  expect_error(env$db_execute_statement("UPDATE no_such_table SET a = ?", list("needle")))
+  expect_match(console(), "params: needle")
 })
 
 test_that("a client without a User-Agent gets its answer and is logged", {

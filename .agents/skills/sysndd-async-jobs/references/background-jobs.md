@@ -13,6 +13,8 @@ The worker must have outbound network egress for external providers used inside 
 
 **Cancelling.** `POST /api/jobs/<job_id>/cancel` (Administrator) → `async_job_service_cancel()`. Queued and retry-waiting jobs become `cancelled` (200); a running `best_effort` job becomes `cancel_requested` (202) and is ended by the heartbeat within seconds; a running `non_interruptible` job and a finished job are refused (409).
 
+**Restored job rows.** A dump holds the job that wrote it as `running`, and whatever was queued that day. The restore handler notes the active jobs before the restore (`async_job_restore_snapshot()`) and afterwards fails every active row that is not in that note and older than it (`async_job_fail_restored_jobs()`, `last_error_code = 'RESTORED_FROM_BACKUP'`), also when the restore stopped half-way. A job of another worker that is running now keeps its row, because its claim token matches.
+
 **Submission identity.** `async_job_service_submit(hash_payload = )` defines what "the same job" means; it defaults to the payload. The endpoints' duplicate checks call `check_duplicate_job()` with the same list. Destructive maintenance jobs use `check_active_job_by_type()` instead: one at a time, whatever the parameters. Clustering payloads hold only the selection (genes and algorithm, or categories); the handlers read the tables themselves, and still accept the older payloads that carried them.
 
 **No LLM follow-up from public jobs.** `clustering` and `phenotype_clustering` can be submitted by anyone, so their `after_success` does nothing. Only the snapshot refresh and the Administrator's regenerate call queue `llm_generation`.

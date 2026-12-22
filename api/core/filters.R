@@ -171,10 +171,11 @@ errorHandler <- function(req, res, err) {
     req_method <- if (!is.null(req$REQUEST_METHOD)) req$REQUEST_METHOD else "UNKNOWN"
     req_path <- request_full_path(req) %||% "unknown"
     err_class <- class(err)[1]
+    log_msg <- db_loggable_message(err_msg)
     log_error(
-      "API error [{req_method} {req_path}]: {err_class} - {err_msg}",
+      "API error [{req_method} {req_path}]: {err_class} - {log_msg}",
       error_class = err_class,
-      error_message = err_msg,
+      error_message = log_msg,
       endpoint = request_full_path(req),
       request = sanitize_request(req)
     )

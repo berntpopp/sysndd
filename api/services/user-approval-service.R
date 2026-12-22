@@ -7,8 +7,12 @@
 #   1. create the credential (before the transaction when many users are locked:
 #      Argon2id is slow by design),
 #   2. set `approved`, the abbreviation and the password in ONE transaction,
-#   3. send the temporary password only after the commit. Mail sent earlier could
-#      name a password that a rollback then discards.
+#   3. mail the user only after the commit. Mail sent earlier could name a
+#      password that a rollback then discards.
+#
+# Every route treats a user the same way: without a password they get a temporary
+# one; a password they already have (set through the reset form while waiting, or
+# from before a deactivation) stays valid and the mail only says they can sign in.
 
 #' Is an optional `user` column (password, abbreviation) filled in?
 #'
@@ -48,10 +52,9 @@ svc_user_lock_for_approval <- function(user_ids, conn) {
 #' @param user One-row tibble from `svc_user_lock_for_approval()`.
 #' @param credential List from `svc_user_new_credential()`.
 #' @param conn Connection that owns the open transaction.
-#' @param reissue_password Replace an existing password as well.
-#' @return List describing the mail to send after the commit, or NULL when the
-#'   user keeps an existing password.
-svc_user_grant_access <- function(user, credential, conn, reissue_password = FALSE) {
+#' @return List describing the mail to send after the commit. It carries
+#'   `temp_password` only when the user had no password.
+svc_user_grant_access <- function(user, credential, conn) {
   updates <- list(approved = 1)
   if (!svc_user_has_value(user$abbreviation)) {
     updates$abbreviation <- generate_initials(user$first_name, user$family_name)
@@ -59,20 +62,15 @@ svc_user_grant_access <- function(user, credential, conn, reissue_password = FAL
   # user_update() bumps session_epoch with `approved` in the same statement.
   user_update(user$user_id, updates, conn = conn)
 
-  if (svc_user_has_value(user$password) && !isTRUE(reissue_password)) {
-    return(NULL)
+  approval <- list(user_id = user$user_id, user_name = user$user_name, email = user$email)
+  if (!svc_user_has_value(user$password)) {
+    user_update_password(user$user_id, credential$hash, conn = conn)
+    approval$temp_password <- credential$temp_password
   }
-
-  user_update_password(user$user_id, credential$hash, conn = conn)
-  list(
-    user_id = user$user_id,
-    user_name = user$user_name,
-    email = user$email,
-    temp_password = credential$temp_password
-  )
+  approval
 }
 
-#' Mail a temporary password to a newly approved user.
+#' Tell a newly approved user that they can sign in, and with which password.
 #'
 #' Goes to the USER ONLY. A blind copy to the shared curator mailbox would let
 #' any reader there sign in as the new user (#535 S8).
