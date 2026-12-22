@@ -105,7 +105,7 @@ SEO_API_BASE_URL=http://localhost/api SEO_PUBLIC_BASE_URL=https://sysndd.dbmr.un
 npm run seo:verify
 ```
 
-The fixture generator is deterministic and does not require the API. API-backed generation reads `/api/seo/routes`, `/api/seo/gene/:symbol`, and `/api/seo/entity/:id`; run it after `make dev` or against another healthy SysNDD API. The generator writes route-specific HTML and sitemap files into `app/dist`.
+The fixture generator is deterministic and does not require the API. API-backed generation reads `/api/seo/routes`, `/api/seo/gene/:symbol`, and `/api/seo/entity/:id`; run it after `make dev` or against another healthy SysNDD API. The generator writes route-specific HTML and sitemap files into `app/dist`. `lastModified` (the sitemap `lastmod` and the JSON-LD `dateModified`) is the `last_update` column of `ndd_entity_view`: the latest approved status or review of the entity, or its entry date.
 
 API-only verification:
 

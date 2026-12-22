@@ -37,6 +37,7 @@ import DownloadImageButtons from '@/components/small/DownloadImageButtons.vue';
 import InlineHelpBadge from '@/components/small/InlineHelpBadge.vue';
 import AnalysisPanel from '@/components/analyses/AnalysisPanel.vue';
 import * as d3 from 'd3';
+import { phenotypeCountLink } from './countChartLinks';
 import { addAxisTitle, countAxis, styleAxisText } from './chartAxes';
 
 // Typed API client (W5)
@@ -207,11 +208,7 @@ export default {
         .data(data)
         .enter()
         .append('a')
-        .attr(
-          'xlink:href',
-          (d) =>
-            `/Phenotypes/?sort=entity_id&filter=any(category,Definitive),all(modifier_phenotype_id,${d.phenotype_id})&page_after=0&page_size=10`
-        ) // Add links to the filtered phenotype table to the bars
+        .attr('xlink:href', (d) => phenotypeCountLink(d.phenotype_id)) // Add links to the filtered phenotype table to the bars
         .attr('aria-label', (d) => `Link to phenotypes table for ${d.phenotype_id}`)
         .append('rect')
         .attr('x', (d) => x(d.HPO_term))

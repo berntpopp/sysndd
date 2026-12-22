@@ -44,13 +44,12 @@ svc_user_table_list <- function(req, filter, sort, page_after, page_size, fspec)
       collect()
   }
 
-  if (filter_exprs != "") {
-    user_table <- user_table %>%
-      dplyr::filter(!!!rlang::parse_exprs(filter_exprs))
-  }
-
-  user_table <- user_table %>%
-    arrange(!!!rlang::parse_exprs(sort_exprs))
+  sort_rows <- function(rows) apply_sort_expressions(rows, sort_exprs)
+  all_users <- user_table
+  user_table <- all_users %>%
+    apply_filter_expressions(filter_exprs) %>%
+    sort_rows()
+  page_after <- resolve_page_after(user_table, page_after, "user_id", all_users, sort_rows, page_size)
 
   pagination_info <- generate_cursor_pag_inf_safe(
     user_table,

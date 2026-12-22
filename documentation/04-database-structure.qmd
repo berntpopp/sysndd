@@ -168,6 +168,9 @@ phenotype on an entity has a **modifier**:
 | 4 | rare |
 | 5 | absent |
 
+Phenotype and variant counts include terms recorded as present, variable or rare. Terms recorded
+as uncertain or absent are not counted.
+
 Variation terms allow only present (1) and absent (5). Guidance on which phenotypes to record
 is in the [Re-review instructions](06-re-review-instructions.qmd).
 

@@ -141,6 +141,7 @@ bootstrap_load_modules <- function() {
     "functions/phenotype-endpoint-functions.R",
     "functions/panels-endpoint-functions.R",
     "functions/endpoint-functions.R",
+    "functions/public-statistics-cache.R",
     "functions/comparisons-list.R",
     # Comparisons refresh write-path (durable `comparisons_update` job). These
     # were historically only loaded into the mirai daemon pool via
@@ -186,7 +187,10 @@ bootstrap_load_modules <- function() {
     "functions/analysis-network-functions.R",
     "functions/account-helpers.R",
     "functions/data-helpers.R",
+    "functions/observed-annotations.R",
     "functions/entity-helpers.R",
+    "functions/filter-apply.R",
+    "functions/search-ranking.R",
     "functions/response-helpers.R",
     "functions/response-fields-helpers.R",
     "functions/email-templates.R",
@@ -261,7 +265,6 @@ bootstrap_load_modules <- function() {
     "services/user-service.R",
     "services/status-service.R",
     "services/metadata-vocabulary-service.R",
-    "services/search-service.R",
     "services/entity-service.R",
     "services/entity-creation-service.R",
     "services/entity-rename-service.R",

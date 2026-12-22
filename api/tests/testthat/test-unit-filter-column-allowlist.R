@@ -132,3 +132,19 @@ test_that("multi-column sort rejects when one column is not allowed", {
     regexp = "column|not allowed|invalid", ignore.case = TRUE
   )
 })
+
+test_that("a failed column lookup is retried, a successful one is remembered", {
+  skip_if_not_installed("RSQLite")
+  con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+  withr::defer(DBI::dbDisconnect(con))
+  env <- new.env(parent = globalenv())
+  env$pool <- con
+  source_api_file("functions/response-helpers.R", local = FALSE, envir = env)
+
+  expect_null(env$allowed_columns_for_view("some_view"))
+  DBI::dbWriteTable(con, "some_view", data.frame(symbol = "MECP2", entity_id = 1L))
+  expect_equal(env$allowed_columns_for_view("some_view"), c("symbol", "entity_id", "any", "all"))
+
+  DBI::dbRemoveTable(con, "some_view")
+  expect_equal(env$allowed_columns_for_view("some_view"), c("symbol", "entity_id", "any", "all"))
+})

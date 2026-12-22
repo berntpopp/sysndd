@@ -31,6 +31,7 @@ import DownloadImageButtons from '@/components/small/DownloadImageButtons.vue';
 import InlineHelpBadge from '@/components/small/InlineHelpBadge.vue';
 import AnalysisPanel from '@/components/analyses/AnalysisPanel.vue';
 import * as d3 from 'd3';
+import { variantCountLink } from './countChartLinks';
 import { addAxisTitle, countAxis, styleAxisText } from './chartAxes';
 
 // Typed API client (W5)
@@ -198,11 +199,7 @@ export default {
         .data(data)
         .enter()
         .append('a')
-        .attr(
-          'xlink:href',
-          (d) =>
-            `/Entities/?sort=entity_id&filter=any(category,Definitive),any(vario_id,${d.vario_id})&page_after=0&page_size=10`
-        ) // Link to entities filtered by vario_id
+        .attr('xlink:href', (d) => variantCountLink(d.vario_id)) // Link to entities filtered by vario_id
         .attr('aria-label', (d) => `Link to entities table for variant ${d.vario_id}`)
         .append('rect')
         .attr('x', (d) => x(d.variant_name))

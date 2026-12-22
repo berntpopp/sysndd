@@ -175,6 +175,10 @@ Instead of steps 2 and 3 you can request the `next` URL from the response's `lin
 
 `meta[0].totalItems` tells you how many rows match your filter.
 
+`page_size` must be a positive whole number or `all`. An invalid `page_size`, or a `page_after`
+that is not in the table, gives HTTP 400. If the row named by `page_after` exists but no longer
+matches your filter, you get the page on which it would have been.
+
 ## Filter, sort and choose columns
 
 The list endpoints `/api/entity/`, `/api/gene/` and `/api/panels/browse` share one query
@@ -192,6 +196,26 @@ Combine several filters with commas; a row must match all of them. For example,
 `any(category,Moderate,Limited),equals(ndd_phenotype_word,Yes)` keeps Moderate and Limited
 entities whose disease is a neurodevelopmental disorder. The filter operations are `equals`, `contains`,
 `any`, `all`, `lessThan`, `greaterThan`, `lessOrEqual` and `greaterOrEqual`.
+
+| Operation | Keeps rows where the column |
+| --- | --- |
+| `equals(column,value)` | has exactly this value |
+| `contains(column,text)` | contains the text |
+| `any(column,a,b)` | contains at least one of the texts |
+| `all(column,a,b)` | contains every one of the texts |
+| `lessThan(column,value)` and the like | is below or above a number or a date (`YYYY-MM-DD`) |
+
+How values are read:
+
+- Values are plain text, not patterns. Upper and lower case and accents make no difference.
+- `any` in place of a column name searches all columns. It does not work with the comparisons
+  such as `lessThan`.
+- In `any` and `all` a comma separates two values. Put a value that contains a comma in single
+  quotes: `any(disease_ontology_name,'Epilepsy, early onset','Rett syndrome')`.
+- `and(...)`, `or(...)` and `not(...)` group clauses, for example
+  `or(equals(symbol,CHD8),equals(symbol,MECP2))`. `not` keeps rows that match none of its clauses.
+- A filter that cannot be read, an unknown operation and an unknown column give HTTP 400 with an
+  explanation. No part of a filter is skipped.
 
 The evidence category values are `Definitive`, `Moderate`, `Limited`, `Refuted` and
 `not applicable`. The last one marks entities outside the NDD scope; it is not an evidence
@@ -382,8 +406,10 @@ see [Cite SysNDD and reuse its data](reference-citing.qmd).
   `/api/panels/browse/`.
 - **`/api/gene/CHD8` returns `[]`.** A symbol needs `input_type=symbol`. Without it the endpoint
   expects an HGNC ID such as `HGNC:20153`.
-- **curl reports "URL rejected" or the filter is ignored.** A value contains spaces or special
-  characters. Use `-G` with `--data-urlencode`.
+- **curl reports "URL rejected".** A value contains spaces or special characters. Use `-G` with
+  `--data-urlencode`.
+- **HTTP 400 from a list endpoint.** The `message` says which part of `filter`, `sort`,
+  `page_after` or `page_size` could not be used.
 - **Only 10 rows come back from `/api/entity/` or `/api/gene/`.** That is their default page size.
   Set `page_size` or page through the results.
 - **HTTP 503 with `snapshot_missing` from an `analysis` endpoint.** No precomputed analysis is

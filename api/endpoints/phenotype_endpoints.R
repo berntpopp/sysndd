@@ -123,7 +123,9 @@ function(res,
 #*
 #* # `Details`
 #* Similar approach to the correlation endpoint, but instead of computing
-#* correlation, it simply tallies how many times each phenotype appears.
+#* correlation, it simply tallies how many entities show each phenotype.
+#* Annotations recorded as present, variable or rare are counted. Those
+#* recorded as absent or uncertain are not.
 #*
 #* # `Return`
 #* A data frame with columns "HPO_term", "phenotype_id", and "count".
@@ -145,7 +147,7 @@ function(res,
     collect()
 
   sysndd_db_phenotypes <- phenotype_entities_data %>%
-    mutate(phenotype_id = str_remove(modifier_phenotype_id, "[1-5]-")) %>%
+    keep_observed_annotations("modifier_phenotype_id", "phenotype_id", observed_modifier_ids(pool)) %>%
     dplyr::filter(phenotype_id != "HP:0001249") %>%
     left_join(phenotype_list_tbl, by = c("phenotype_id")) %>%
     dplyr::select(entity_id, phenotype_id, HPO_term)

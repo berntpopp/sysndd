@@ -232,39 +232,6 @@ pubtator_enrichment_status_response <- function(query_fn = db_execute_query) {
   )
 }
 
-#' Collect a lazy table, pushing a user filter down to SQL when possible
-#'
-#' Shared list-endpoint pattern: when a non-empty filter expression is present,
-#' push it to SQL and collect; on a dbplyr translation error fall back to
-#' collect-then-filter in R (emitting one diagnostic). Sorting is intentionally
-#' left to the caller so endpoints can apply custom (e.g. numeric) ordering
-#' after collection.
-#'
-#' @param lazy_tbl A dbplyr lazy table (e.g. `pool %>% dplyr::tbl("publication")`).
-#' @param filter_exprs Character vector from `generate_filter_expressions()`.
-#' @param source_label Short label used in the fallback diagnostic message.
-#' @return A collected tibble (unsorted).
-#' @export
-collect_with_filter_pushdown <- function(lazy_tbl, filter_exprs, source_label) {
-  has_filter <- length(filter_exprs) > 0 && nzchar(filter_exprs[[1]])
-  if (!has_filter) {
-    return(dplyr::collect(lazy_tbl))
-  }
-  tryCatch(
-    lazy_tbl %>%
-      dplyr::filter(!!!rlang::parse_exprs(filter_exprs)) %>%
-      dplyr::collect(),
-    error = function(e) {
-      message(sprintf(
-        "[%s] SQL filter pushdown failed (%s); falling back",
-        source_label, conditionMessage(e)
-      ))
-      dplyr::collect(lazy_tbl) %>%
-        dplyr::filter(!!!rlang::parse_exprs(filter_exprs))
-    }
-  )
-}
-
 #' Build the standard cursor-pagination meta tibble for list endpoints
 #'
 #' @param pag_meta The `meta` tibble from `generate_cursor_pag_inf()`.

@@ -355,7 +355,6 @@ generate_phenotype_correlations <- function(
     NULL
   }
 ) {
-  filter <- URLdecode(if (is.null(filter)) "" else filter)
   filter_exprs <- generate_filter_expressions(filter)
 
   ndd_entity_view_tbl <- pool %>%
@@ -391,7 +390,7 @@ generate_phenotype_correlations <- function(
       modifier_phenotype_id = paste(sort(unique(modifier_phenotype_id)), collapse = ","),
       .groups = "drop"
     ) %>%
-    dplyr::filter(!!!rlang::parse_exprs(filter_exprs))
+    apply_filter_expressions(filter_exprs)
 
   sysndd_db_phenotypes <- entity_phenotype_table %>%
     tidyr::separate_rows(modifier_phenotype_id, sep = ",") %>%
