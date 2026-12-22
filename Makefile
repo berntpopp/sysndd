@@ -328,6 +328,7 @@ test-ci-scripts: ## [quality] Run lightweight bash harnesses for CI helper scrip
 	@bash $(ROOT_DIR)/scripts/tests/test-ci-summary.sh && \
 		printf "$(GREEN)✓ ci-summary harness green$(RESET)\n" || \
 		(printf "$(RED)✗ ci-summary harness failed$(RESET)\n" && exit 1)
+	@bash $(ROOT_DIR)/scripts/tests/test-restore-paths.sh
 	@if docker compose version >/dev/null 2>&1; then \
 		bash $(ROOT_DIR)/scripts/tests/test-compose-commands.sh; \
 	else \
@@ -484,8 +485,12 @@ db-restore-latest: check-docker ## [docker] Restore newest DB dump from sysndd_m
 		'ls -t /data/*.sysndd_db.sql.gz 2>/dev/null | head -1'); \
 		[ -n "$$LATEST" ] || { printf "$(RED)✗ No backups found in sysndd_mysql_backup volume$(RESET)\n"; exit 1; }; \
 		printf "  Using: $$LATEST\n"; \
-		docker run --rm -v sysndd_mysql_backup:/data alpine sh -c "gzip -dc $$LATEST" \
-			| sed -E 's#/\*![0-9]{5} DEFINER=[^*]*\*/##g' \
+		restorable_dump() { \
+			docker run --rm -v sysndd_mysql_backup:/data alpine gzip -dc "$$LATEST" \
+				| LC_ALL=C awk -v definer=strip -f $(ROOT_DIR)/api/functions/backup-restore-filter.awk; \
+		}; \
+		restorable_dump > /dev/null || { printf "$(RED)✗ This dump cannot be restored. The database was not changed.$(RESET)\n"; exit 1; }; \
+		restorable_dump \
 			| docker exec -i sysndd_mysql sh -c 'mysql -u "$$MYSQL_USER" -p"$$MYSQL_PASSWORD" "$$MYSQL_DATABASE"' \
 			2> >(grep -vE "Using a password" >&2 || true); \
 		docker exec -i sysndd_mysql sh -c 'mysql -u "$$MYSQL_USER" -p"$$MYSQL_PASSWORD" "$$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM non_alt_loci_set"' >/dev/null 2>&1 \

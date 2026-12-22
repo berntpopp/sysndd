@@ -8,6 +8,7 @@ library(testthat)
 
 if (!exists("%||%")) `%||%` <- function(a, b) if (is.null(a)) b else a
 
+source_api_file("functions/backup-restore-filter.R", local = FALSE)
 source_api_file("functions/backup-functions.R", local = FALSE)
 
 # Password deliberately contains every option-file metacharacter: '#', space,
@@ -36,7 +37,11 @@ test_that("restore command carries --defaults-extra-file, never the password, an
     expect_false(grepl("-p\"", cmd, fixed = TRUE))
   }
   expect_true(grepl("gunzip -c", cmd_gz, fixed = TRUE))
-  expect_true(grepl(" < ", cmd_sql, fixed = TRUE))
+  expect_false(grepl("gunzip", cmd_sql, fixed = TRUE))
+  for (cmd in list(cmd_gz, cmd_sql)) {
+    expect_true(grepl("set -o pipefail", cmd, fixed = TRUE))
+    expect_true(grepl("backup-restore-filter.awk", cmd, fixed = TRUE))
+  }
 })
 
 test_that("option-file body escapes exactly per MySQL [client] quoting", {

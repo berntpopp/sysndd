@@ -3,6 +3,7 @@
 
 library(testthat)
 
+source_api_file("functions/backup-restore-filter.R", local = FALSE)
 source_api_file("functions/backup-functions.R", local = FALSE)
 `%||%` <- rlang::`%||%`
 
