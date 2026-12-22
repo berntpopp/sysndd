@@ -457,6 +457,45 @@ async_job_repository_fail <- function(
   )
 }
 
+#' Find a completed job whose stored result still answers a request
+#'
+#' Same request and same provenance: the payload's `provenance` names everything
+#' else the result depends on (source data, clustering version, cache identity).
+#' A match is marked as used, so retention keeps it as long as it is served.
+#'
+#' @param job_type Character job type.
+#' @param request_hash Character durable request hash.
+#' @param provenance_json Character JSON, compared with the payload's `provenance`.
+#' @param conn Optional connection or pool for dependency injection.
+#'
+#' @return Character job_id, or NULL when there is none.
+#' @export
+async_job_repository_reuse_completed <- function(job_type, request_hash, provenance_json, conn = NULL) {
+  match <- db_execute_query(
+    paste(
+      "SELECT job_id FROM async_jobs",
+      "WHERE job_type = ? AND request_hash = ? AND status = 'completed'",
+      "AND result_json IS NOT NULL",
+      "AND JSON_EXTRACT(request_payload_json, '$.provenance') = CAST(? AS JSON)",
+      "ORDER BY completed_at DESC LIMIT 1"
+    ),
+    list(job_type, request_hash, provenance_json),
+    conn = conn
+  )
+  if (nrow(match) == 0L) {
+    return(NULL)
+  }
+
+  job_id <- as.character(match$job_id[[1]])
+  # No row affected: the daily cleanup removed it in the meantime.
+  kept <- db_execute_statement(
+    "UPDATE async_jobs SET updated_at = CURRENT_TIMESTAMP(6) WHERE job_id = ? AND status = 'completed'",
+    list(job_id),
+    conn = conn
+  )
+  if (kept > 0L) job_id else NULL
+}
+
 #' Return recent durable async jobs for operator history views
 #'
 #' @param limit Integer row limit.

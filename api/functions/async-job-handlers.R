@@ -211,7 +211,7 @@ if (!exists(
     dplyr::mutate(ndd_phenotype = dplyr::case_when(
       ndd_phenotype == 1 ~ "Yes",
       ndd_phenotype == 0 ~ "No",
-      TRUE ~ ndd_phenotype
+      TRUE ~ as.character(ndd_phenotype)
     )) |>
     dplyr::filter(ndd_phenotype == "Yes") |>
     dplyr::filter(category %in% payload$categories) |>
