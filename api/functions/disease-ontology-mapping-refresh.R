@@ -7,12 +7,12 @@
 # `disease_ontology_mapping_refresh` job each week. The durable worker claims it
 # and runs this orchestrator, which:
 #   1. single-flights via a MySQL advisory lock (GET_LOCK, non-blocking),
-#   2. downloads the MONDO OBO + full SSSOM with a conditional GET (persisting
-#      ETag/Last-Modified validators) — a cheap no-op when both are unchanged AND
-#      the index/mapping tables are already populated,
-#   3. parses OBO + SSSOM, then rebuilds the index + derived mappings inside ONE
-#      DB transaction (mondo_index_write -> disease_mapping_derive ->
-#      disease_mapping_write) so a partial failure rolls back,
+#   2. downloads the full SSSOM and the MONDO OBO. The run ends here when both
+#      are unchanged since the last good run (validators are stored in the meta
+#      row) and every disease already has mappings of that release,
+#   3. parses OBO + SSSOM, derives the mappings, then replaces index and mappings
+#      in ONE DB transaction (mondo_index_write -> disease_mapping_write) so a
+#      partial failure rolls back,
 #   4. writes a `disease_ontology_mapping_meta` provenance row (counts,
 #      durations, validators, status),
 #   5. returns a structured run summary (persisted in the job result_json).
@@ -127,68 +127,43 @@ disease_ontology_mapping_download_obo <- function(output_path = "data/mondo_mapp
   current_date  <- format(Sys.Date(), "%Y-%m-%d")
   output_file   <- file.path(output_path, paste0(file_basename, ".", current_date, ".obo"))
 
-  # Reset the per-request accumulator before each external call (batch job).
-  if (exists("external_proxy_request_reset", mode = "function")) {
-    external_proxy_request_reset()
+  # The MONDO OBO is a large (~50MB) release artifact, hence the generous batch
+  # budget (still operator-tunable via EXTERNAL_PROXY_MONDO_*).
+  has_value <- function(x) !is.null(x) && length(x) == 1 && !is.na(x) && nzchar(x)
+  headers <- list()
+  if (has_value(prior_validators$etag)) headers[["If-None-Match"]] <- prior_validators$etag
+  if (has_value(prior_validators$last_modified)) {
+    headers[["If-Modified-Since"]] <- prior_validators$last_modified
   }
 
-  # The MONDO OBO is a large (~50MB) release artifact, so the per-request public
-  # defaults (6s/10s) are too small for this batch download. Derive from
-  # external_proxy_budget("mondo", ...) with generous batch defaults (still
-  # operator-tunable via EXTERNAL_PROXY_MONDO_* and never a hardcoded
-  # req_timeout/max_seconds literal — enforced by test-unit-external-budget-guard.R).
-  budget <- external_proxy_budget(
-    "mondo",
-    default_timeout = 120,
-    default_max = 300,
-    default_tries = 3L
+  response <- import_download_file(
+    obo_url, output_file,
+    label = "MONDO OBO file", provider = "mondo",
+    validate_fn = disease_ontology_mapping_validate_obo,
+    default_timeout = 120, default_max = 300,
+    headers = headers
   )
-
-  req <- httr2::request(obo_url) |>
-    httr2::req_retry(
-      max_tries    = budget$max_tries,
-      max_seconds  = budget$max_seconds,
-      is_transient = ~ httr2::resp_status(.x) %in% c(429L, 500L, 502L, 503L, 504L)
-    ) |>
-    httr2::req_timeout(budget$timeout_seconds) |>
-    httr2::req_error(is_error = ~FALSE)
-
-  if (!is.null(prior_validators)) {
-    if (!is.null(prior_validators$etag) && nzchar(prior_validators$etag)) {
-      req <- httr2::req_headers(req, `If-None-Match` = prior_validators$etag)
-    }
-    if (!is.null(prior_validators$last_modified) && nzchar(prior_validators$last_modified)) {
-      req <- httr2::req_headers(req, `If-Modified-Since` = prior_validators$last_modified)
-    }
-  }
-
-  response <- httr2::req_perform(req)
-  status   <- httr2::resp_status(response)
-
-  if (identical(status, 304L)) {
-    return(list(
-      path          = NULL,
-      etag          = prior_validators$etag %||% NA_character_,
-      last_modified = prior_validators$last_modified %||% NA_character_,
-      not_modified  = TRUE,
-      status        = status
-    ))
-  }
-
-  if (!identical(status, 200L)) {
-    stop(sprintf("Failed to download MONDO OBO file. HTTP status: %s", status), call. = FALSE)
-  }
-
-  content <- httr2::resp_body_string(response)
-  writeLines(content, output_file)
+  status <- httr2::resp_status(response)
+  not_modified <- identical(as.integer(status), 304L)
 
   list(
-    path          = output_file,
-    etag          = httr2::resp_header(response, "ETag") %||% NA_character_,
-    last_modified = httr2::resp_header(response, "Last-Modified") %||% NA_character_,
-    not_modified  = FALSE,
+    path          = if (not_modified) NULL else output_file,
+    etag          = httr2::resp_header(response, "ETag") %||% prior_validators$etag %||% NA_character_,
+    last_modified = httr2::resp_header(response, "Last-Modified") %||%
+      prior_validators$last_modified %||% NA_character_,
+    not_modified  = not_modified,
     status        = status
   )
+}
+
+#' Stop unless a downloaded file is a complete MONDO OBO release
+#' @param path Downloaded file.
+disease_ontology_mapping_validate_obo <- function(path) {
+  lines <- readLines(path, warn = FALSE)
+  if (!any(startsWith(head(lines, 5), "format-version:"))) {
+    stop("MONDO OBO download is not an OBO file", call. = FALSE)
+  }
+  import_require_rows("mondo_terms", sum(startsWith(lines, "id: MONDO:")))
 }
 
 #' Read a scalar from a parsed job payload list (NULL-safe)
@@ -222,6 +197,50 @@ disease_ontology_mapping_download_obo <- function(output_path = "data/mondo_mapp
     return(FALSE)
   }
   isTRUE(as.integer(rows$term_n[[1]]) > 0L) && isTRUE(as.integer(rows$map_n[[1]]) > 0L)
+}
+
+#' Latest provenance row, if its run left the tables at a known MONDO release.
+#'
+#' A failed run says nothing about what the tables hold, so it yields NULL.
+#' @return One-row data frame with `source_validators` decoded into a list
+#'   column named `validators`, or NULL.
+#' @keywords internal
+.disease_ontology_mapping_last_good_meta <- function(conn) {
+  row <- tryCatch(
+    DBI::dbGetQuery(
+      conn,
+      paste0(
+        "SELECT mondo_release_version, mondo_obo_url, mondo_sssom_url, source_validators, ",
+        "mondo_term_count, mondo_xref_count, mapping_count, disease_covered_count, status ",
+        "FROM disease_ontology_mapping_meta ORDER BY id DESC LIMIT 1"
+      )
+    ),
+    error = function(e) NULL
+  )
+  if (is.null(row) || nrow(row) == 0 || !row$status[[1]] %in% c("success", "skipped")) {
+    return(NULL)
+  }
+  row$validators <- list(tryCatch(
+    jsonlite::fromJSON(as.character(row$source_validators[[1]])),
+    error = function(e) list()
+  ))
+  row
+}
+
+#' Whether every disease already has mappings of the current release.
+#'
+#' An ontology refresh rewrites `disease_ontology_set` and thereby clears the
+#' projected release, so its diseases need a rebuild even when MONDO is unchanged.
+#' @keywords internal
+.disease_ontology_mapping_diseases_current <- function(conn) {
+  missing <- tryCatch(
+    DBI::dbGetQuery(
+      conn,
+      "SELECT 1 AS missing FROM disease_ontology_set WHERE ontology_mapping_release IS NULL LIMIT 1"
+    ),
+    error = function(e) NULL
+  )
+  !is.null(missing) && nrow(missing) == 0
 }
 
 #' Write a provenance row to disease_ontology_mapping_meta.
@@ -332,33 +351,49 @@ disease_ontology_mapping_refresh_run <- function(job, payload = list(), progress
 
   result <- tryCatch(
     {
-      # Step 1: download OBO (conditional GET, budgeted).
-      report("download_obo", "Downloading MONDO OBO...", current = 1, total = 6)
-      obo_dl <- download_obo_fn(obo_url = obo_url)
-
-      # Step 2: download full SSSOM (reset accumulator first — batch job).
-      report("download_sssom", "Downloading MONDO SSSOM...", current = 2, total = 6)
+      # Step 1: download full SSSOM (reset accumulator first — batch job).
+      report("download_sssom", "Downloading MONDO SSSOM...", current = 1, total = 6)
       if (exists("external_proxy_request_reset", mode = "function")) {
         external_proxy_request_reset()
       }
       sssom_path <- download_mondo_sssom_full(force = force, sssom_url = if (is.na(sssom_url)) NULL else sssom_url)
+      sssom_md5 <- unname(tools::md5sum(sssom_path))
 
-      tables_populated <- .disease_ontology_mapping_tables_populated(conn)
+      # Step 2: download OBO (budgeted). The request is conditional only when an
+      # unchanged OBO means there is nothing to do; a 304 carries no file to
+      # rebuild from.
+      report("download_obo", "Downloading MONDO OBO...", current = 2, total = 6)
+      prior <- if (!force) .disease_ontology_mapping_last_good_meta(conn)
+      validators <- prior$validators[[1]]
+      can_skip <- !is.null(prior) &&
+        identical(prior$mondo_obo_url[[1]], obo_url) &&
+        identical(validators$sssom_md5, sssom_md5) &&
+        .disease_ontology_mapping_tables_populated(conn) &&
+        .disease_ontology_mapping_diseases_current(conn)
+      obo_dl <- if (can_skip) {
+        download_obo_fn(
+          obo_url = obo_url,
+          prior_validators = list(etag = validators$obo_etag, last_modified = validators$obo_last_modified)
+        )
+      } else {
+        download_obo_fn(obo_url = obo_url)
+      }
+      new_validators <- list(
+        obo_etag = obo_dl$etag, obo_last_modified = obo_dl$last_modified, sssom_md5 = sssom_md5
+      )
 
-      # Conditional-GET no-op: OBO unchanged AND tables already populated.
-      if (!force && isTRUE(obo_dl$not_modified) && isTRUE(tables_populated)) {
+      if (can_skip && isTRUE(obo_dl$not_modified)) {
         finished_at <- Sys.time()
+        # The tables still hold the prior release, so its counts stay true.
         write_meta_fn(conn, list(
-          mondo_release_version = NA_character_,
+          mondo_release_version = prior$mondo_release_version[[1]],
           mondo_obo_url         = obo_url,
           mondo_sssom_url       = sssom_url,
-          source_validators     = list(
-            obo_etag = obo_dl$etag, obo_last_modified = obo_dl$last_modified
-          ),
-          mondo_term_count      = NA_integer_,
-          mondo_xref_count      = NA_integer_,
-          mapping_count         = NA_integer_,
-          disease_covered_count = NA_integer_,
+          source_validators     = new_validators,
+          mondo_term_count      = prior$mondo_term_count[[1]],
+          mondo_xref_count      = prior$mondo_xref_count[[1]],
+          mapping_count         = prior$mapping_count[[1]],
+          disease_covered_count = prior$disease_covered_count[[1]],
           status                = "skipped",
           build_started_at      = build_started_at,
           build_finished_at     = finished_at,
@@ -368,34 +403,28 @@ disease_ontology_mapping_refresh_run <- function(job, payload = list(), progress
           status  = "skipped",
           success = TRUE,
           reason  = "not_modified",
-          message = "MONDO OBO unchanged and tables populated; skipped rebuild",
-          validators = list(obo_etag = obo_dl$etag, obo_last_modified = obo_dl$last_modified)
+          message = "MONDO unchanged and mappings current; skipped rebuild",
+          validators = new_validators
         ))
       }
 
       # Step 3: parse OBO + SSSOM.
       report("parse", "Parsing MONDO OBO + SSSOM...", current = 3, total = 6)
-      obo_text   <- paste(readLines(obo_dl$path, warn = FALSE), collapse = "\n")
-      parsed_obo <- mondo_obo_parse(obo_text)
+      parsed_obo <- mondo_obo_parse(readLines(obo_dl$path, warn = FALSE))
       sssom_text <- paste(readLines(sssom_path, warn = FALSE), collapse = "\n")
       sssom_tbl  <- mondo_sssom_parse(sssom_text)
 
       release_version <- parsed_obo$version %||% NA_character_
 
-      # Step 4: transactional rebuild — index write + derive + mapping write.
-      # `dbWithTransaction` evaluates the block in this function's frame, so a
-      # `<<-` would skip the function-local binding and assign to the enclosing
-      # env (the derived table would not reach the block's own
-      # disease_mapping_write read). Use a plain `<-` inside the block (read by
-      # the next line in the same frame) and capture the table as the
-      # transaction's return value so it survives for the provenance counts.
-      report("rebuild", "Rebuilding index + derived mappings (transaction)...",
-             current = 4, total = 6)
-      mapping_tbl <- DBI::dbWithTransaction(conn, {
-        mondo_index_write(conn, parsed_obo, sssom_tbl, release_version)
-        derived <- disease_mapping_derive(conn, MONDO_TARGET_ALLOWLIST)
-        disease_mapping_write(conn, derived, release_version)
-        derived
+      # Step 4: derive everything first, so that the transaction only writes.
+      report("rebuild", "Rebuilding index + derived mappings...", current = 4, total = 6)
+      merged_xrefs <- mondo_merge_xrefs(parsed_obo$xrefs, sssom_tbl)
+      mapping_tbl <- disease_mapping_derive(
+        conn, MONDO_TARGET_ALLOWLIST, xrefs = merged_xrefs, release_version = release_version
+      )
+      DBI::dbWithTransaction(conn, {
+        mondo_index_write(conn, parsed_obo, sssom_tbl, release_version, merged_xrefs)
+        disease_mapping_write(conn, mapping_tbl, release_version)
       })
 
       # Step 5: collect counts for provenance.
@@ -417,9 +446,7 @@ disease_ontology_mapping_refresh_run <- function(job, payload = list(), progress
         mondo_release_version = release_version,
         mondo_obo_url         = obo_url,
         mondo_sssom_url       = sssom_url,
-        source_validators     = list(
-          obo_etag = obo_dl$etag, obo_last_modified = obo_dl$last_modified
-        ),
+        source_validators     = new_validators,
         mondo_term_count      = term_count,
         mondo_xref_count      = xref_count,
         mapping_count         = mapping_count,
