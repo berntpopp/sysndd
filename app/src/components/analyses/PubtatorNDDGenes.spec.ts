@@ -25,31 +25,6 @@ vi.mock('@/composables/useToast', () => ({
   default: () => ({ makeToast: makeToastSpy }),
 }));
 
-vi.mock('@/composables/useTableData', async () => {
-  const { ref, computed } = await import('vue');
-  return {
-    default: (opts: { pageSizeInput: number; sortInput: string; pageAfterInput: string }) => ({
-      items: ref([]),
-      totalRows: ref(0),
-      perPage: ref(opts.pageSizeInput),
-      currentPage: ref(1),
-      sortBy: ref([]),
-      sort: ref(opts.sortInput),
-      loading: ref(false),
-      isBusy: ref(false),
-      downloading: ref(false),
-      currentItemID: ref(Number(opts.pageAfterInput) || 0),
-      prevItemID: ref(null),
-      nextItemID: ref(null),
-      lastItemID: ref(null),
-      filter_string: ref(''),
-      pageOptions: ref([10, 25, 50]),
-      removeFiltersButtonTitle: computed(() => 'Remove filters'),
-      removeFiltersButtonVariant: computed(() => 'outline-secondary'),
-    }),
-  };
-});
-
 function makeRouter() {
   return createRouter({
     history: createMemoryHistory(),
