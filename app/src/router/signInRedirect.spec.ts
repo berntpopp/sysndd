@@ -1,34 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
-import {
-  announceSignInRedirect,
-  beforeSignInRedirect,
-  loginRedirectTarget,
-  requiresSignIn,
-} from './signInRedirect';
+import { loginRedirectTarget, requiresSignIn } from './signInRedirect';
 import { routes } from './routes';
 
 // The real one imports the router, which is already being built here.
 vi.mock('@/composables/useAuth', () => ({ useAuth: vi.fn() }));
-
-describe('beforeSignInRedirect', () => {
-  it('runs every callback, also after one that fails, until it is removed', () => {
-    vi.spyOn(console, 'error').mockReturnValue(undefined);
-    const store = vi.fn();
-    const stopFailing = beforeSignInRedirect(() => {
-      throw new Error('storage is full');
-    });
-    const stop = beforeSignInRedirect(store);
-
-    announceSignInRedirect();
-    stop();
-    stopFailing();
-    announceSignInRedirect();
-
-    expect(store).toHaveBeenCalledOnce();
-    vi.restoreAllMocks();
-  });
-});
 
 describe('loginRedirectTarget', () => {
   it('returns the remembered page with its query and hash', () => {

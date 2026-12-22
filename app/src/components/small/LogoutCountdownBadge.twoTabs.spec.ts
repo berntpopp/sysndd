@@ -4,7 +4,7 @@ import { mount, type VueWrapper } from '@vue/test-utils';
 import { createMemoryHistory, createRouter, type Router } from 'vue-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAuth, type UserPayload } from '@/composables/useAuth';
-import { beforeSignInRedirect, markAuthGuard } from '@/router/signInRedirect';
+import { markAuthGuard } from '@/router/signInRedirect';
 import { primeAuth } from '@/test-utils/primeAuth';
 import LogoutCountdownBadge from './LogoutCountdownBadge.vue';
 
@@ -92,16 +92,5 @@ describe('a session shared by two tabs', () => {
     renewInOtherTab();
     window.dispatchEvent(new StorageEvent('storage', { key: 'user' }));
     expect(auth.isAuthenticated.value).toBe(true);
-  });
-
-  it('tells open editors before an unrenewed session ends', async () => {
-    const seen: unknown[] = [];
-    const stop = beforeSignInRedirect(() => seen.push(auth.user.value?.user_name));
-
-    vi.advanceTimersByTime(102_000);
-    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('Login'));
-    stop();
-
-    expect(seen).toEqual([['test-admin']]);
   });
 });

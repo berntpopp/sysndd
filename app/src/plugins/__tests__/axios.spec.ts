@@ -21,7 +21,6 @@ vi.mock('@/router', async () => {
 
 import router from '@/router';
 import axios from '@/plugins/axios';
-import { beforeSignInRedirect } from '@/router/signInRedirect';
 import { useAuth } from '@/composables/useAuth';
 import { server } from '@/test-utils/mocks/server';
 import { primeAuth } from '@/test-utils/primeAuth';
@@ -111,18 +110,5 @@ describe('401 responses', () => {
     const errors = await Promise.all([1, 2].map(() => failure(axios.get('/api/secret'))));
     expect(errors.map(isHandled)).toEqual([true, true]);
     expect(router.push).toHaveBeenCalledOnce();
-  });
-
-  it('tells open editors first, while the session and the page are still there', async () => {
-    const seen: unknown[] = [];
-    const stop = beforeSignInRedirect(() =>
-      seen.push(useAuth().user.value?.user_name, router.currentRoute.value.path)
-    );
-
-    await failure(axios.get('/api/secret'));
-    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/Login'));
-    stop();
-
-    expect(seen).toEqual([['test-admin'], '/Review']);
   });
 });

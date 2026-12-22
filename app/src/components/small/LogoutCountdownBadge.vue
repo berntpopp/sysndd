@@ -9,7 +9,7 @@
 <script>
 import useToast from '@/composables/useToast';
 import { useAuth } from '@/composables/useAuth';
-import { announceSignInRedirect, requiresSignIn } from '@/router/signInRedirect';
+import { requiresSignIn } from '@/router/signInRedirect';
 
 export default {
   name: 'LogoutCountdownBadge',
@@ -46,11 +46,9 @@ export default {
       this.auth.syncFromStorage();
       if (this.auth.user.value?.exp?.[0] > Date.now() / 1000) return;
 
-      const leavesPage = requiresSignIn(this.$route);
-      if (leavesPage) announceSignInRedirect();
       this.auth.logout();
       this.makeToast('Your session has ended. Sign in again to continue.', 'Signed out', 'warning');
-      if (leavesPage) {
+      if (requiresSignIn(this.$route)) {
         this.$router.push({
           name: 'Login',
           query: { reason: 'session-expired', redirect: this.$route.fullPath },
