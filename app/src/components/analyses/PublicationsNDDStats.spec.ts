@@ -60,4 +60,31 @@ describe('PublicationsNDDStats', () => {
     }
     wrapper.unmount();
   });
+
+  it('keeps the counts of the newest filter when an older request ends later', async () => {
+    const wrapper = await mountStats();
+    const { getPublicationStats } = await import('@/api/statistics');
+    const pending: Array<(value: never) => void> = [];
+    const newestLast = () => new Promise<never>((resolve) => pending.push(resolve));
+    vi.mocked(getPublicationStats)
+      .mockImplementationOnce(newestLast)
+      .mockImplementationOnce(newestLast);
+    const journals = (Journal: string) =>
+      ({ publication_date_aggregated: [], journal_counts: [{ Journal, count: 9 }] }) as never;
+
+    wrapper.vm.fetchStats();
+    wrapper.vm.fetchStats();
+    pending[1](journals('Newest <b>filter</b>'));
+    await flushPromises();
+    pending[0](journals('Older filter'));
+    await flushPromises();
+
+    expect(wrapper.text()).not.toContain('Older filter');
+    const bar = wrapper.find('#stats_dataviz svg rect');
+    bar.element.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    const tooltip = wrapper.find('#stats_dataviz .tooltip');
+    expect(tooltip.text()).toContain('Newest <b>filter</b>');
+    expect(tooltip.find('b').exists()).toBe(false);
+    wrapper.unmount();
+  });
 });

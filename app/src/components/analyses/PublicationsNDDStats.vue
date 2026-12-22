@@ -91,6 +91,8 @@ import { formatLongDate } from '@/utils/dateUtils';
 
 // Typed API clients (W5)
 import { getPublicationStats } from '@/api/statistics';
+import { escapeHtml } from '@/utils/escapeHtml';
+import { createTableRequestOwner } from '@/utils/tableRequestCoordinator';
 import { listPublications } from '@/api/publication';
 
 export default {
@@ -98,7 +100,7 @@ export default {
   components: { AnalysisPanel, InlineHelpBadge },
   setup() {
     const { makeToast } = useToast();
-    return { makeToast };
+    return { makeToast, requestOwner: createTableRequestOwner() };
   },
   data() {
     return {
@@ -223,12 +225,16 @@ export default {
     // fetch stats and newest publication date on mount
     await Promise.all([this.fetchStats(), this.fetchNewestPublicationDate()]);
   },
+  beforeUnmount() {
+    this.requestOwner.dispose();
+  },
   methods: {
     /**
      * fetchStats
      * Calls /api/statistics/publication_stats with the user’s selected min counts
      */
     async fetchStats() {
+      const intent = this.requestOwner.beginIntent();
       this.loadingCount = true;
 
       try {
@@ -239,14 +245,17 @@ export default {
           min_keyword_count: this.minCount,
           time_aggregate: 'year',
         });
+        if (!this.requestOwner.isCurrent(intent)) return;
         // store entire object in statsData
         this.statsData = data;
         // once loaded, generate bar chart
         this.generateBarPlot();
       } catch (error) {
-        this.makeToast(error, 'Error fetching publication stats', 'danger');
+        if (this.requestOwner.isCurrent(intent)) {
+          this.makeToast(error, 'Error fetching publication stats', 'danger');
+        }
       } finally {
-        this.loadingCount = false;
+        if (this.requestOwner.isCurrent(intent)) this.loadingCount = false;
       }
     },
 
@@ -417,7 +426,7 @@ export default {
 
         tooltip
           .html(
-            `<strong>${d[xKey]}</strong><br/>` +
+            `<strong>${escapeHtml(d[xKey])}</strong><br/>` +
               `Count: <strong>${d.count.toLocaleString()}</strong>`
           )
           .style('left', `${left}px`)

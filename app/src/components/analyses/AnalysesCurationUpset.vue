@@ -183,7 +183,7 @@
 </template>
 
 <script>
-import { ref } from 'vue';
+import { markRaw, ref } from 'vue';
 import useToast from '@/composables/useToast';
 import { render, extractSets } from '@upsetjs/bundle';
 import DownloadImageButtons from '@/components/small/DownloadImageButtons.vue';
@@ -191,6 +191,7 @@ import InlineHelpBadge from '@/components/small/InlineHelpBadge.vue';
 import EvidenceTierMappingHelp from './EvidenceTierMappingHelp.vue';
 
 import { getComparisonsOptions, getUpsetData } from '@/api/comparisons';
+import { createTableRequestOwner } from '@/utils/tableRequestCoordinator';
 
 import {
   SOURCE_COLORS,
@@ -209,17 +210,17 @@ export default {
   setup() {
     const upsetContainer = ref(null);
     const { makeToast } = useToast();
-    return { upsetContainer, makeToast };
+    return { upsetContainer, makeToast, requestOwner: createTableRequestOwner() };
   },
   data() {
     return {
       elems: [],
       columns_list: [],
       selected_columns: [...DEFAULT_SELECTED_SOURCES],
-      selection: null,
       loadingUpset: true,
       loadError: null,
       resizeObserver: null,
+      renderedWidth: 0,
       definitiveOnly: false,
       highlightSysNDD: true,
       highlightCoreOverlap: true,
@@ -231,7 +232,6 @@ export default {
     };
   },
   computed: {
-    sets() { return extractSets(this.elems); },
     availableSources() {
       if (!this.columns_list) return [];
       return this.normalizeSelectOptions(this.columns_list).filter(
@@ -244,15 +244,15 @@ export default {
     definitiveOnly() { setTimeout(() => this.loadComparisonsUpsetData(), 0); },
     highlightSysNDD() { this.$nextTick(() => this.renderUpset()); },
     highlightCoreOverlap() { this.$nextTick(() => this.renderUpset()); },
-    sets: { handler() { this.$nextTick(() => this.renderUpset()); }, deep: true },
+    // Each load replaces the chart element, so follow it.
+    upsetContainer(el) { this.observeContainer(el); },
   },
   mounted() {
     this.loadOptionsData();
-    this.$nextTick(() => this.attachResizeObserver());
   },
   beforeUnmount() {
-    if (this.resizeObserver) { this.resizeObserver.disconnect(); this.resizeObserver = null; }
-    window.removeEventListener('resize', this.renderUpset);
+    this.requestOwner.dispose();
+    this.resizeObserver?.disconnect();
   },
   methods: {
     async loadOptionsData() {
@@ -267,6 +267,10 @@ export default {
       }
     },
     async loadComparisonsUpsetData() {
+      if (this.requestOwner.isDisposed()) return;
+      // Only the latest selection may draw: the core overlap is computed from the
+      // selected sources, which must be the ones the genes were loaded for.
+      const intent = this.requestOwner.beginIntent();
       this.loadingUpset = true;
       this.loadError = null;
       try {
@@ -274,13 +278,18 @@ export default {
           fields: this.selected_columns.join(),
           definitive_only: this.definitiveOnly.toString(),
         });
-        this.elems = data;
+        if (!this.requestOwner.isCurrent(intent)) return;
+        // Replaced as a whole and never edited, so it needs no deep reactivity.
+        this.elems = markRaw(data ?? []);
       } catch (e) {
+        if (!this.requestOwner.isCurrent(intent)) return;
         this.loadError = e.message || 'Failed to load UpSet plot data.';
         this.makeToast(e, 'Error', 'danger');
       } finally {
-        this.loadingUpset = false;
-        this.$nextTick(() => this.renderUpset());
+        if (this.requestOwner.isCurrent(intent)) {
+          this.loadingUpset = false;
+          this.$nextTick(() => this.renderUpset());
+        }
       }
     },
     retryLoad() {
@@ -332,11 +341,12 @@ export default {
         }
       }
 
-      render(this.upsetContainer, {
+      this.renderedWidth = this.upsetContainer.clientWidth;
+      const container = this.upsetContainer;
+      const props = {
         sets,
         width: dimensions.width,
         height: clampedHeight,
-        selection: this.selection,
         theme: 'vega',
         setColors,
         queries: queries.length > 0 ? queries : undefined,
@@ -345,23 +355,26 @@ export default {
         setName: 'Genes in source',
         barPadding: 0.3,
         dotPadding: 0.7,
-        onHover: (s) => { this.selection = s; },
-      });
+      };
+      // upsetjs highlights the hovered set only when it is drawn again with it.
+      const draw = (selection) => render(container, { ...props, selection, onHover: draw });
+      draw(null);
     },
     getPlotDimensions() {
       const cw = this.upsetContainer?.clientWidth || this.upsetContainer?.offsetWidth;
       const vw = typeof window !== 'undefined' ? Math.max(window.innerWidth - 64, 300) : 1400;
       return computeUpsetPlotDimensions(cw, vw);
     },
-    attachResizeObserver() {
-      if (!this.upsetContainer || typeof ResizeObserver === 'undefined') {
-        window.addEventListener('resize', this.renderUpset);
-        return;
-      }
-      this.resizeObserver = new ResizeObserver(() => this.renderUpset());
-      this.resizeObserver.observe(this.upsetContainer);
+    observeContainer(el) {
+      this.resizeObserver?.disconnect();
+      this.resizeObserver = null;
+      if (!el || typeof ResizeObserver === 'undefined') return;
+      // Drawing changes the height; only a new width needs a new drawing.
+      this.resizeObserver = markRaw(new ResizeObserver(() => {
+        if (el.clientWidth !== this.renderedWidth) this.renderUpset();
+      }));
+      this.resizeObserver.observe(el);
     },
-    hover(s) { this.selection = s; },
     normalizeSelectOptions(options) { return normalizeUpsetSelectOptions(options); },
     toggleSource(source) {
       if (this.selected_columns.includes(source)) {
