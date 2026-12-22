@@ -262,7 +262,7 @@ mcp_readonly_canonical_view_hashes <- function() {
     mcp_public_analysis_manifest = "daf5d311338e979c5970cd547f4cf9615ae45635d6f29e6b99afee2162322e1d",
     mcp_public_analysis_network_edge = "45b2c219da158450bcdff204591cb57b3da712c08a2502c1207c5c8af0d4f640",
     mcp_public_analysis_network_node = "38294db942b51382336302c8aa1d43b5ff5a9434d0f069e348e5bb3fad096c25",
-    mcp_public_analysis_source_version = "376a60bcd3a61422cd8609fe8943f498869d83684d518e969713269f74ccfb92",
+    mcp_public_analysis_source_version = "548987356202dd95d59bce3d061a3b3d1d794703fd0d8175278869446885c087",
     mcp_public_comparison = "9d6096f779f12c7e486cc405d6152483f0a84aa6d583314fc9b67ab2a31b96e8",
     mcp_public_comparison_metadata = "9d0398d0ac250b386970e26400ba6948b5acfcd8ab582fe4e812ea1a8fb91070",
     mcp_public_disease = "5122a87d4e5dd70433ca063ea6e553464245addbd1cd704a7de0af0eec4b21e1",
