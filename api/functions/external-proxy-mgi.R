@@ -48,6 +48,7 @@ fetch_mgi_phenotypes <- function(gene_symbol) {
         if (!validate_gene_symbol(gene_symbol)) {
           return(list(
             error = TRUE,
+            status = 400L,
             source = "mgi",
             message = paste("Invalid gene symbol format:", gene_symbol)
           ))

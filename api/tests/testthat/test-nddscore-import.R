@@ -219,6 +219,29 @@ describe("nddscore_load_tsvs", {
     expect_true("ndd_score" %in% names(frames$gene))
     expect_true("probability" %in% names(frames$hpo))
   })
+
+  it("reads values that only appear far down a column", {
+    rel_dir <- nddscore_extract_and_verify(fixture_archive())
+    path <- file.path(rel_dir, "nddscore_gene_predictions.tsv")
+    frame <- readr::read_tsv(path, col_types = readr::cols(.default = "c"))
+    rows <- frame[rep(1, 1200), ]
+    rows$prediction_note <- NA
+    rows$prediction_note[1200] <- "late note"
+    rows$known_sysndd_gene[1200] <- "0"
+    readr::write_tsv(rows, path, na = "")
+    gene <- nddscore_load_tsvs(rel_dir)$gene
+    expect_equal(gene$prediction_note[1200], "late note")
+    expect_equal(gene$known_sysndd_gene[c(1, 1200)], c(1L, 0L))
+    expect_type(gene$ndd_score, "double")
+  })
+
+  it("rejects values that do not fit their column", {
+    rel_dir <- nddscore_extract_and_verify(fixture_archive())
+    path <- file.path(rel_dir, "nddscore_hpo_terms.tsv")
+    lines <- readLines(path)
+    writeLines(sub("0.8200000", "high", lines), path)
+    expect_error(suppressWarnings(nddscore_load_tsvs(rel_dir)))
+  })
 })
 
 describe("nddscore_validate", {

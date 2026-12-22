@@ -100,10 +100,9 @@ svc_publication_pubtator_search <- function(req, res, current_page = 1,
   # nolint start: line_length_linter
   query <- '("intellectual disability" OR "mental retardation" OR "autism" OR "epilepsy" OR "neurodevelopmental disorder" OR "neurodevelopmental disease" OR "epileptic encephalopathy") AND (gene OR syndrome) AND (variant OR mutation)'
   # nolint end
-  max_pages <- 1
   current_page <- as.numeric(current_page)
 
-  res_pt <- search_fn(query, current_page, max_pages)
+  res_pt <- search_fn(query, current_page)
   if (isTRUE(res_pt$error)) {
     res$status <- res_pt$status %||% 503L
     return(list(error = "PubTator is temporarily unavailable.", source = "pubtator"))

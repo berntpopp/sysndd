@@ -62,43 +62,43 @@ PUBTATOR_NDD_CORPUS_QUERY <- "@DISEASE_Neurodevelopmental_Disorders"
 #' raw fetcher; wrap with `memoise_external_success_only()` for caching (see
 #' `pubtator_total_count_mem` below).
 #'
+#' Waits `PUBTATOR_RATE_LIMIT_DELAY` after every upstream call. Cached answers
+#' never reach this function, so only real requests are paced.
+#'
 #' @param query Character search string already in PubTator syntax, e.g.
 #'   "@GENE_GRIN2B" or "@DISEASE_neurodevelopmental".
-#' @param api_base_url PubTator3 API base URL.
-#' @param endpoint_search Search endpoint path.
 #'
 #' @return On success, `list(error = FALSE, query = query, count = <integer>)`.
 #'   On a transient/upstream failure, `list(error = TRUE, query = query,
 #'   status = <int>, message = <chr>)` -- this shape is detected by
-#'   `external_proxy_is_error()` and must not be cached.
+#'   `external_proxy_is_error()` and must not be cached. PubTator answers an
+#'   unknown gene with `count = 0`; a response without a count is a failure.
 #' @export
-pubtator_fetch_total_count <- function(query,
-                                       api_base_url = "https://www.ncbi.nlm.nih.gov/research/pubtator3-api/",
-                                       endpoint_search = "search/") {
+pubtator_fetch_total_count <- function(query) {
   if (is.null(query) || !nzchar(query)) {
     return(list(error = TRUE, query = query, status = 400L,
                 message = "empty query"))
   }
 
-  url_search <- paste0(api_base_url, endpoint_search, "?text=", query, "&page=1")
-
-  tryCatch(
+  result <- tryCatch(
     {
-      response <- jsonlite::fromJSON(URLencode(url_search), flatten = TRUE)
-      raw_count <- response$count
-      if (is.null(raw_count) || length(raw_count) == 0 || is.na(raw_count[[1]])) {
-        # A valid "no results" answer is still a successful, cacheable response.
-        return(list(error = FALSE, query = query, count = 0L))
+      response <- jsonlite::fromJSON(pubtator_get_text(pubtator_search_url(query, 1)), flatten = TRUE)
+      count <- suppressWarnings(as.integer(response$count))
+      if (length(count) != 1 || is.na(count)) {
+        stop("PubTator search response carries no count", call. = FALSE)
       }
-      list(error = FALSE, query = query, count = as.integer(raw_count[[1]]))
+      list(error = FALSE, query = query, count = count)
     },
     error = function(e) {
       log_warn(skip_formatter(paste(
-        "PubTator total-count fetch failed for query", query, ":", e$message
+        "PubTator total-count fetch failed for query", query, ":", conditionMessage(e)
       )))
-      list(error = TRUE, query = query, status = 503L, message = e$message)
+      status <- if (inherits(e, "pubtator_http_error")) e$status else 503L
+      list(error = TRUE, query = query, status = status, message = conditionMessage(e))
     }
   )
+  Sys.sleep(PUBTATOR_RATE_LIMIT_DELAY)
+  result
 }
 
 #' Memoised total-count fetcher (7-day cache, errors not cached)
@@ -154,22 +154,51 @@ pubtator_collect_corpus_sizes <- function(fetch_fn = pubtator_total_count_mem) {
   )
 }
 
+#' Smallest share of genes with a background count that may replace a snapshot
+#'
+#' Env `PUBTATOR_ENRICHMENT_MIN_COVERAGE` (0 to 1), default 0.95.
+#' @export
+pubtator_enrichment_min_coverage <- function() {
+  value <- suppressWarnings(as.numeric(Sys.getenv("PUBTATOR_ENRICHMENT_MIN_COVERAGE", "0.95")))
+  if (is.na(value) || value < 0 || value > 1) 0.95 else value
+}
+
+# Retry policy of one background collection: brief waits per gene, then long
+# ones (outlasting the circuit breaker cooldown), limited for the whole run.
+PUBTATOR_BACKGROUND_SHORT_WAITS <- c(2, 5)
+PUBTATOR_BACKGROUND_MAX_LONG_WAITS <- 5L
+
+.pubtator_background_long_wait <- function() {
+  if (exists(".external_proxy_cb_get_config", mode = "function")) {
+    .external_proxy_cb_get_config("pubtator")$cooldown_seconds + 5
+  } else {
+    65
+  }
+}
+
 #' Collect background (total) publication counts for a set of genes
+#'
+#' A failed gene is retried after a wait. Long waits are limited for the whole
+#' run: once they are used up the outage is not short-lived, and the remaining
+#' genes are left without a count.
 #'
 #' @param gene_symbols Character vector of HGNC gene symbols.
 #' @param fetch_fn Total-count fetcher (injectable for tests).
 #' @param progress_fn Optional progress reporter `function(step, message,
 #'   current, total)`.
+#' @param sleep_fn Wait function (injectable for tests).
 #'
 #' @return Data frame `gene_symbol`, `background_count` (NA when the per-gene
 #'   fetch failed so the gene can be skipped rather than mis-ranked).
 #' @export
 pubtator_collect_background_counts <- function(gene_symbols,
                                                fetch_fn = pubtator_total_count_mem,
-                                               progress_fn = NULL) {
+                                               progress_fn = NULL,
+                                               sleep_fn = Sys.sleep) {
   gene_symbols <- unique(gene_symbols[!is.na(gene_symbols) & nzchar(gene_symbols)])
   total <- length(gene_symbols)
   background <- rep(NA_integer_, total)
+  long_waits_left <- PUBTATOR_BACKGROUND_MAX_LONG_WAITS
 
   report <- function(step, message, current = NULL, total = NULL) {
     if (!is.null(progress_fn) && is.function(progress_fn)) {
@@ -179,14 +208,36 @@ pubtator_collect_background_counts <- function(gene_symbols,
   }
 
   for (i in seq_len(total)) {
-    sym <- gene_symbols[[i]]
-    # Per-call reset: each gene's background fetch gets its own fresh external
-    # budget so this legitimate multi-minute batch is not capped by the
-    # per-request external-time ceiling (#344). See corpus-sizes note above.
-    .pubtatornidd_reset_external_budget()
-    res <- fetch_fn(paste0("@GENE_", sym))
-    if (!isTRUE(res$error) && !is.null(res$count) && !is.na(res$count)) {
-      background[[i]] <- as.integer(res$count)
+    failures <- 0L
+    repeat {
+      # Per-call reset: each gene's background fetch gets its own fresh external
+      # budget so this legitimate multi-minute batch is not capped by the
+      # per-request external-time ceiling (#344). See corpus-sizes note above.
+      .pubtatornidd_reset_external_budget()
+      res <- fetch_fn(paste0("@GENE_", gene_symbols[[i]]))
+      if (!isTRUE(res$error) && !is.null(res$count) && !is.na(res$count)) {
+        background[[i]] <- as.integer(res$count)
+        break
+      }
+      # PubTator rejecting this one query is final; anything else may recover.
+      if ((res$status %||% 503L) %in% c(400L, 404L)) {
+        break
+      }
+      failures <- failures + 1L
+      if (failures <= length(PUBTATOR_BACKGROUND_SHORT_WAITS) && !isTRUE(res$circuit_breaker_open)) {
+        sleep_fn(PUBTATOR_BACKGROUND_SHORT_WAITS[[failures]])
+        next
+      }
+      if (long_waits_left == 0L) {
+        log_warn("PubTator background collection stopped at gene {i} of {total}")
+        return(data.frame(
+          gene_symbol = gene_symbols, background_count = background, stringsAsFactors = FALSE
+        ))
+      }
+      long_waits_left <- long_waits_left - 1L
+      report("collect", sprintf("PubTator unavailable at gene %d/%d, waiting...", i, total),
+             current = i, total = total)
+      sleep_fn(.pubtator_background_long_wait())
     }
     if (i %% 25 == 0 || i == total) {
       report("collect", sprintf("Fetched background counts %d/%d", i, total),
@@ -214,18 +265,19 @@ pubtator_read_observed_counts <- function(conn) {
   rows <- db_execute_query(
     "SELECT nal.hgnc_id AS hgnc_id,
             nal.symbol  AS gene_symbol,
-            COUNT(DISTINCT s.pmid) AS observed
-     FROM pubtator_search_cache s
-     JOIN pubtator_annotation_cache a ON s.search_id = a.search_id
-     JOIN non_alt_loci_set nal ON nal.entrez_id = a.normalized_id
-     WHERE a.type = 'Gene'
-       AND EXISTS (
-         SELECT 1 FROM pubtator_annotation_cache x
-         WHERE x.search_id = s.search_id
-           AND x.type = 'Species'
-           AND x.normalized_id = '9606'
-       )
-     GROUP BY nal.hgnc_id, nal.symbol",
+            counts.observed
+     FROM (
+       SELECT a.normalized_id, COUNT(DISTINCT s.pmid) AS observed
+       FROM (
+         SELECT DISTINCT search_id FROM pubtator_annotation_cache
+         WHERE type = 'Species' AND normalized_id = '9606'
+       ) human
+       JOIN pubtator_search_cache s ON s.search_id = human.search_id
+       JOIN pubtator_annotation_cache a ON a.search_id = human.search_id AND a.type = 'Gene'
+       GROUP BY a.normalized_id
+     ) counts
+     JOIN non_alt_loci_set nal
+       ON nal.entrez_id = CONVERT(counts.normalized_id USING utf8mb3) COLLATE utf8mb3_general_ci",
     list(),
     conn = conn
   )
@@ -278,6 +330,22 @@ pubtator_enrichment_refresh_run <- function(conn,
   background_df <- pubtator_collect_background_counts(
     observed_df$gene_symbol, fetch_fn = fetch_fn, progress_fn = progress_fn
   )
+
+  # The previous snapshot stays current unless this one covers nearly all genes.
+  # Counts fetched so far are cached, so the next run continues from here.
+  coverage <- mean(!is.na(background_df$background_count))
+  if (!isTRUE(coverage >= pubtator_enrichment_min_coverage())) {
+    return(list(
+      success = FALSE, genes_scored = 0L,
+      message = sprintf(
+        paste(
+          "Only %.1f%% of %d genes have a PubTator background count (%.1f%% required);",
+          "the previous enrichment snapshot was kept"
+        ),
+        100 * coverage, nrow(background_df), 100 * pubtator_enrichment_min_coverage()
+      )
+    ))
+  }
 
   merged <- dplyr::inner_join(observed_df, background_df, by = "gene_symbol")
 
@@ -349,26 +417,19 @@ pubtator_enrichment_persist <- function(conn, scored, corpus, refreshed_by = NUL
       db_execute_statement(
         "DELETE FROM pubtator_gene_enrichment", list(), conn = conn
       )
-      for (i in seq_len(nrow(scored))) {
-        db_execute_statement(
-          "INSERT INTO pubtator_gene_enrichment
-             (corpus_stats_id, hgnc_id, gene_symbol, observed, background_count,
-              enrichment_ratio, npmi, fisher_p, fdr_bh)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-          unname(list(
-            as.integer(corpus_stats_id),
-            scored$hgnc_id[[i]],
-            scored$gene_symbol[[i]],
-            as.integer(scored$observed[[i]]),
-            .pubtator_na_int(scored$background_count[[i]]),
-            .pubtator_na_num(scored$enrichment_ratio[[i]]),
-            .pubtator_na_num(scored$npmi[[i]]),
-            .pubtator_na_num(scored$fisher_p[[i]]),
-            .pubtator_na_num(scored$fdr_bh[[i]])
-          )),
-          conn = conn
-        )
-      }
+      finite_or_na <- function(x) ifelse(is.finite(x), as.numeric(x), NA_real_)
+      db_bulk_insert(conn, "pubtator_gene_enrichment", data.frame(
+        corpus_stats_id = rep(as.integer(corpus_stats_id), nrow(scored)),
+        hgnc_id = scored$hgnc_id,
+        gene_symbol = scored$gene_symbol,
+        observed = as.integer(scored$observed),
+        background_count = as.integer(scored$background_count),
+        enrichment_ratio = finite_or_na(scored$enrichment_ratio),
+        npmi = finite_or_na(scored$npmi),
+        fisher_p = finite_or_na(scored$fisher_p),
+        fdr_bh = finite_or_na(scored$fdr_bh),
+        stringsAsFactors = FALSE
+      ))
       DBI::dbCommit(conn)
       corpus_stats_id
     },
@@ -429,18 +490,4 @@ pubtator_enrichment_job_run <- function(job, progress_reporter_fn) {
     corpus_stats_id = result$corpus_stats_id,
     message = result$message
   )
-}
-
-#' @noRd
-.pubtator_na_int <- function(x) {
-  if (is.null(x) || length(x) == 0 || is.na(x)) NA_integer_ else as.integer(x)
-}
-
-#' @noRd
-.pubtator_na_num <- function(x) {
-  if (is.null(x) || length(x) == 0 || is.na(x) || !is.finite(x)) {
-    NA_real_
-  } else {
-    as.numeric(x)
-  }
 }

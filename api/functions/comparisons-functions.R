@@ -55,12 +55,15 @@ if (!exists("standardize_comparison_data", mode = "function")) {
 #'
 #' @param source_config A single-row tibble with source_name, source_url, file_format
 #' @param temp_dir Directory to save downloaded files
-#' @param timeout_seconds Download timeout in seconds (default: 300)
+#' @param timeout_seconds Download timeout in seconds
 #'
 #' @return Path to downloaded file, or NULL on failure
 #'
 #' @export
-download_source_data <- function(source_config, temp_dir, timeout_seconds = 300) {
+download_source_data <- function(source_config, temp_dir,
+                                 timeout_seconds = external_proxy_budget(
+                                   "comparisons", default_timeout = 300
+                                 )$timeout_seconds) {
   source_name <- source_config$source_name
   url <- source_config$source_url
   format <- source_config$file_format
@@ -105,7 +108,7 @@ download_source_data <- function(source_config, temp_dir, timeout_seconds = 300)
 #' Handles current symbols, previous symbols, and alias symbols with priority ordering.
 #'
 #' PERFORMANCE: Uses indexed temp table JOIN instead of O(n*m) nested loops.
-#' Requires migration 008_hgnc_symbol_lookup to create the lookup table.
+#' Requires migration 018_hgnc_symbol_lookup to create the lookup table.
 #'
 #' @param symbols Character vector of gene symbols to resolve
 #' @param conn Database connection
@@ -126,11 +129,12 @@ resolve_hgnc_symbols <- function(symbols, conn) {
   message(sprintf("[HGNC Resolution] Resolving %d unique symbols...", n_symbols))
   start_time <- Sys.time()
 
-  # Check if optimized lookup table exists
-  lookup_exists <- tryCatch({
-    DBI::dbGetQuery(conn, "SELECT 1 FROM hgnc_symbol_lookup LIMIT 1")
-    TRUE
-  }, error = function(e) FALSE)
+  # An empty lookup resolves nothing: treat it like a missing one. It is filled
+  # by the next HGNC update (hgnc_rebuild_symbol_lookup()).
+  lookup_exists <- tryCatch(
+    nrow(DBI::dbGetQuery(conn, "SELECT 1 FROM hgnc_symbol_lookup LIMIT 1")) > 0,
+    error = function(e) FALSE
+  )
 
   if (lookup_exists) {
     # OPTIMIZED PATH: Use normalized lookup table with temp table JOIN
@@ -205,8 +209,7 @@ resolve_hgnc_symbols <- function(symbols, conn) {
 
   } else {
     # FALLBACK PATH: Direct lookup without normalized table (slower but works)
-    # This path is used if migration 008 hasn't been run
-    message("[HGNC Resolution] Warning: hgnc_symbol_lookup table not found, using slower fallback")
+    message("[HGNC Resolution] Warning: hgnc_symbol_lookup is missing or empty; resolving current symbols only")
 
     # Direct symbol lookup using indexed column
     placeholders <- paste(rep("?", n_symbols), collapse = ",")
@@ -364,9 +367,9 @@ comparisons_update_async <- function(params) {
         NULL
       })
 
-      if (is.null(parsed_data)) {
+      if (is.null(parsed_data) || nrow(parsed_data) == 0) {
         failed_sources <- c(failed_sources, source_name)
-      } else if (nrow(parsed_data) > 0) {
+      } else {
         # Standardize the data
         standardized <- standardize_comparison_data(parsed_data, source_name, import_date)
         all_parsed_data[[source_name]] <- standardized
@@ -386,7 +389,7 @@ comparisons_update_async <- function(params) {
       # the db-prep script and the /comparisons/sources provenance (#502).
       parsed <- adapt_genemap2_for_comparisons(genemap2_data, ptg_path,
                                                seed_term = omim_ndd_seed_term())
-      standardize_comparison_data(parsed, "omim_genemap2", import_date)
+      standardize_comparison_data(parsed, "omim_ndd", import_date)
     }, error = function(e) {
       # Resilient refresh: OMIM needs OMIM_DOWNLOAD_KEY + external egress. If it
       # is unavailable, keep the previous omim_ndd rows instead of aborting the
@@ -455,7 +458,20 @@ comparisons_update_async <- function(params) {
         by = "hgnc_id"  # Both already have "HGNC:" prefix
       ) %>%
       mutate(symbol = coalesce(resolved_symbol, symbol)) %>%
-      dplyr::select(-resolved_symbol) %>%
+      dplyr::select(-resolved_symbol)
+
+    # Rows without a gene cannot be stored; report them instead of dropping
+    # them silently.
+    has_hgnc_id <- !is.na(merged_data$hgnc_id) & merged_data$hgnc_id != "HGNC:NA"
+    unresolved_symbols <- unique(merged_data$symbol[!has_hgnc_id])
+    if (length(unresolved_symbols) > 0) {
+      message(sprintf(
+        "[%s] [job:%s] Dropping %d rows of %d symbols without an HGNC ID: %s",
+        Sys.time(), job_id, sum(!has_hgnc_id), length(unresolved_symbols),
+        paste(head(unresolved_symbols, 50), collapse = ", ")
+      ))
+    }
+    merged_data <- merged_data %>%
       # Filter out rows without HGNC ID. (comparison_id is AUTO_INCREMENT and is
       # intentionally NOT assigned here so the per-list replace below never
       # collides with rows retained from sources that were not refreshed.)
@@ -529,6 +545,8 @@ comparisons_update_async <- function(params) {
       sources_failed = length(unique(failed_sources)),
       failed_sources = unique(failed_sources),
       rows_written = nrow(merged_data),
+      rows_unresolved = sum(!has_hgnc_id),
+      symbols_unresolved = length(unresolved_symbols),
       message = if (identical(outcome$status, "partial")) {
         sprintf("Updated %d rows from %d source(s); %s",
                 nrow(merged_data), length(all_parsed_data), outcome$error)

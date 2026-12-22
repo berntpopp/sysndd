@@ -202,3 +202,30 @@ test_that("mondo_merge_xrefs handles empty inputs", {
   )
   expect_equal(nrow(mondo_merge_xrefs(empty_obo, empty_sssom)), 0L)
 })
+
+test_that("mondo_obo_parse assigns lines to their own stanza", {
+  parsed <- mondo_obo_parse(paste(c(
+    "format-version: 1.2",
+    "data-version: releases/2026-01-02",
+    "xref: OMIM:1 {source=\"MONDO:equivalentTo\"}",
+    "", "[Term]", "id: MONDO:0000001", "name: first", "def: \"About [x] it.\" [PMID:1, PMID:2]",
+    "xref: OMIM:100001 {source=\"MONDO:equivalentTo\", source=\"X\"}", "xref: SCTID:9",
+    "", "[Term]", "id: HP:0000001", "xref: OMIM:100002",
+    "", "[Term]", "id: MONDO:0000002", "is_obsolete: true", "replaced_by: MONDO:0000001",
+    "", "[Typedef]", "id: MONDO:0000003", "name: not a term", "xref: OMIM:100003"
+  ), collapse = "\n"))
+  expect_equal(parsed$version, "2026-01-02")
+  expect_equal(parsed$terms$mondo_id, c("MONDO:0000001", "MONDO:0000002"))
+  expect_equal(parsed$terms$label, c("first", NA))
+  expect_equal(parsed$terms$definition, c("About [x] it.", NA))
+  expect_equal(parsed$terms$is_obsolete, 0:1)
+  expect_equal(parsed$terms$replaced_by, c(NA, "MONDO:0000001"))
+  expect_equal(parsed$xrefs$target_id, "OMIM:100001")
+  expect_equal(parsed$xrefs$predicate, "equivalentTo")
+})
+
+test_that("curie helpers work on whole columns", {
+  expect_equal(mondo_curie_prefix(c("ORPHANET:1", "ZFIN:2", "plain", NA)), c("Orphanet", "ZFIN", NA, NA))
+  expect_equal(mondo_normalize_curie(c(" mim:1 ", "plain", NA)), c("OMIM:1", NA, NA))
+  expect_identical(mondo_normalize_curie(character()), character())
+})

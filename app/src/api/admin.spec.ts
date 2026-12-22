@@ -92,14 +92,14 @@ describe('api/admin — forceApplyOntology', () => {
 });
 
 describe('api/admin — updateHgncData', () => {
-  it('returns success envelope on 200', async () => {
+  it('returns the accepted job on 202', async () => {
     server.use(
       http.put('/api/admin/update_hgnc_data', () =>
-        HttpResponse.json({ status: 'Success', message: 'HGNC data update process completed.' })
+        HttpResponse.json({ job_id: 'hgnc-1', status: 'accepted' }, { status: 202 })
       )
     );
     const result = await updateHgncData();
-    expect(result.status).toBe('Success');
+    expect(result.job_id).toBe('hgnc-1');
   });
 });
 

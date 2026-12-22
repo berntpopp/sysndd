@@ -64,6 +64,7 @@ bootstrap_load_modules <- function() {
     # only DBI.
     "functions/db-transaction-scope.R",
     "functions/db-helpers.R",
+    "functions/db-bulk-insert.R",
     "functions/db-version.R",
     "functions/metadata-refresh.R",
     "functions/ontology-status-service.R",
@@ -157,6 +158,7 @@ bootstrap_load_modules <- function() {
     # durable System B job, so the async worker (which loads via this list) must
     # define comparisons_update_async() and its helpers too. Order: sources +
     # parsers + omim before comparisons-functions.R (which uses them).
+    "functions/import-guards.R",
     "functions/omim-functions.R",
     "functions/comparisons-sources.R",
     "functions/comparisons-parsers.R",
@@ -220,6 +222,7 @@ bootstrap_load_modules <- function() {
     "functions/file-functions.R",
     "functions/hpo-functions.R",
     "functions/hgnc-functions.R",
+    "functions/hgnc-store.R",
     "functions/hgnc-enrichment-gnomad.R",
     "functions/llm-summary-config.R",
     "functions/llm-cache-repository.R",
@@ -243,7 +246,9 @@ bootstrap_load_modules <- function() {
     "functions/ontology-functions.R",
     "functions/ontology-object.R",
     "functions/pubtator-client.R",
+    "functions/pubtator-page-walk.R",
     "functions/pubtator-parser.R",
+    "functions/pubtator-store.R",
     "functions/pubtator-functions.R",
     "functions/pubtator-enrichment-metrics.R",
     "functions/pubtator-enrichment-collector.R",
@@ -254,7 +259,6 @@ bootstrap_load_modules <- function() {
     "functions/async-job-progress.R",
     "functions/job-progress.R",
     "functions/backup-functions.R",
-    "functions/ols-functions.R",
     "functions/openapi-helpers.R",
     "functions/migration-manifest.R",
     "functions/migration-runner.R",

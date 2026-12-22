@@ -1,228 +1,5 @@
-# funcctions/hgnc-functions.R
-#### This file holds analyses functions for the hgnc standardization
-
-#' Retrieve HGNC ID from previous symbol
-#'
-#' This function retrieves the HGNC ID corresponding to a given previous symbol.
-#'
-#' @param symbol_input The previous symbol for which to retrieve the HGNC ID.
-#'
-#' @return An integer representing the HGNC ID corresponding to the input previous symbol.
-#'
-#' @examples
-#' hgnc_id_from_prevsymbol("lysine (K)-specific methyltransferase 2B")
-#'
-#' @export
-hgnc_id_from_prevsymbol <- function(symbol_input) {
-  symbol_request <- fromJSON(paste0(
-    "http://rest.genenames.org/search/prev_symbol/",
-    utils::URLencode(symbol_input, reserved = TRUE)
-  ))
-
-  hgnc_id_from_symbol <- as_tibble(symbol_request$response$docs)
-
-  hgnc_id_from_symbol <- hgnc_id_from_symbol %>%
-    mutate(hgnc_id = if (exists("hgnc_id", where = hgnc_id_from_symbol)) hgnc_id else NA) %>%
-    mutate(symbol = if (exists("symbol", where = hgnc_id_from_symbol)) symbol else "") %>%
-    mutate(score = if (exists("score", where = hgnc_id_from_symbol)) score else 0) %>%
-    arrange(desc(score)) %>%
-    mutate(hgnc_id = as.integer(str_split_fixed(hgnc_id, ":", 2)[, 2]))
-
-  return(as.integer(hgnc_id_from_symbol$hgnc_id[1]))
-}
-
-
-#' Retrieve HGNC ID from alias symbol
-#'
-#' This function retrieves the HGNC ID corresponding to a given alias symbol.
-#'
-#' @param symbol_input The alias symbol for which to retrieve the HGNC ID.
-#'
-#' @return An integer representing the HGNC ID corresponding to the input alias symbol.
-#'
-#' @examples
-#' hgnc_id_from_aliassymbol("MLL2")
-#'
-#' @export
-hgnc_id_from_aliassymbol <- function(symbol_input) {
-  symbol_request <- fromJSON(paste0(
-    "http://rest.genenames.org/search/alias_symbol/",
-    utils::URLencode(symbol_input, reserved = TRUE)
-  ))
-
-  hgnc_id_from_symbol <- as_tibble(symbol_request$response$docs)
-
-  hgnc_id_from_symbol <- hgnc_id_from_symbol %>%
-    mutate(hgnc_id = if (exists("hgnc_id", where = hgnc_id_from_symbol)) hgnc_id else NA) %>%
-    mutate(symbol = if (exists("symbol", where = hgnc_id_from_symbol)) symbol else "") %>%
-    mutate(score = if (exists("score", where = hgnc_id_from_symbol)) score else 0) %>%
-    arrange(desc(score)) %>%
-    mutate(hgnc_id = as.integer(str_split_fixed(hgnc_id, ":", 2)[, 2]))
-
-  return(as.integer(hgnc_id_from_symbol$hgnc_id[1]))
-}
-
-
-#' Retrieve HGNC ID from symbol
-#'
-#' This function retrieves the HGNC ID corresponding to a given symbol or symbols.
-#'
-#' @param symbol_tibble A tibble containing the symbol(s) for which to retrieve the HGNC ID.
-#'
-#' @return A tibble with the HGNC ID(s) corresponding to the input symbol(s).
-#'
-#' @examples
-#' symbol_tibble <- tibble(value = c("symbol1", "symbol2", "symbol3"))
-#' hgnc_id_from_symbol(symbol_tibble)
-#'
-#' @export
-hgnc_id_from_symbol <- function(symbol_tibble) {
-  symbol_list_tibble <- as_tibble(symbol_tibble) %>%
-    dplyr::select(symbol = value) %>%
-    mutate(symbol = toupper(symbol))
-
-  # nolint start: line_length_linter
-  symbol_request <- fromJSON(paste0("http://rest.genenames.org/search/symbol/", str_c(vapply(symbol_list_tibble$symbol, utils::URLencode, character(1), reserved = TRUE), collapse = "+OR+")))
-  # nolint end
-
-  hgnc_id_from_symbol <- as_tibble(symbol_request$response$docs)
-
-  hgnc_id_from_symbol <- hgnc_id_from_symbol %>%
-    mutate(hgnc_id = if (exists("hgnc_id", where = hgnc_id_from_symbol)) hgnc_id else NA) %>%
-    mutate(symbol = if (exists("symbol", where = hgnc_id_from_symbol)) toupper(symbol) else "") %>%
-    mutate(hgnc_id = as.integer(str_split_fixed(hgnc_id, ":", 2)[, 2]))
-
-  return_tibble <- symbol_list_tibble %>%
-    left_join(hgnc_id_from_symbol, by = "symbol") %>%
-    dplyr::select(hgnc_id)
-
-  return(return_tibble)
-}
-
-
-#' Parallelized function to retrieve HGNC ID from symbol
-#'
-#' This function retrieves the HGNC ID corresponding to symbols in parallel using
-#' grouped requests. It supports parallel processing by dividing the input into
-#' smaller groups and processing them concurrently.
-#'
-#' @param input_tibble A tibble containing the symbols for which to retrieve the HGNC ID.
-#' @param request_max Maximum number of symbols to include in each grouped request (default: 150).
-#'
-#' @return A vector of HGNC ID(s) corresponding to the input symbols.
-#'
-#' @examples
-#' input_tibble <- tibble(value = c("ARID1B", "GRIN2B", "NAA10"))
-#' hgnc_id_from_symbol_grouped(input_tibble)
-#'
-#' @export
-hgnc_id_from_symbol_grouped <- function(input_tibble, request_max = 150) {
-  input_tibble <- as_tibble(input_tibble)
-
-  row_number <- nrow(input_tibble)
-  groups_number <- ceiling(row_number / request_max)
-
-  input_tibble_request <- input_tibble %>%
-    mutate(group = sample(1:groups_number, row_number, replace = TRUE)) %>%
-    group_by(group) %>%
-    mutate(response = hgnc_id_from_symbol(value)$hgnc_id) %>%
-    ungroup()
-
-  input_tibble_request_repair <- input_tibble_request %>%
-    dplyr::filter(is.na(response)) %>%
-    dplyr::select(value) %>%
-    unique() %>%
-    {
-      # Guard rowwise operations against empty tibble
-      if (nrow(.) > 0) {
-        rowwise(.) %>%
-          mutate(response = hgnc_id_from_prevsymbol(value)) %>%
-          mutate(response = case_when(
-            !is.na(response) ~ response,
-            is.na(response) ~ hgnc_id_from_aliassymbol(value)
-          )) %>%
-          ungroup()
-      } else {
-        mutate(., response = integer())
-      }
-    }
-
-  input_tibble_request <- input_tibble_request %>%
-    left_join(input_tibble_request_repair, by = "value") %>%
-    mutate(response = case_when(!is.na(response.x) ~ response.x, is.na(response.x) ~ response.y))
-
-  return(input_tibble_request$response)
-}
-
-
-#' Retrieve symbol from HGNC ID
-#'
-#' This function retrieves the symbol corresponding to a given HGNC ID or IDs.
-#'
-#' @param hgnc_id_tibble A tibble containing the HGNC ID(s) for which to retrieve the symbol.
-#'
-#' @return A tibble with the symbol(s) corresponding to the input HGNC ID(s).
-#'
-#' @examples
-#' hgnc_id_tibble <- tibble(value = c(123, 456, 789))
-#' symbol_from_hgnc_id(hgnc_id_tibble)
-#'
-#' @export
-symbol_from_hgnc_id <- function(hgnc_id_tibble) {
-  hgnc_id_list_tibble <- as_tibble(hgnc_id_tibble) %>%
-    dplyr::select(hgnc_id = value) %>%
-    mutate(hgnc_id = as.integer(hgnc_id))
-
-  # nolint start: line_length_linter
-  hgnc_id_request <- fromJSON(paste0("http://rest.genenames.org/search/hgnc_id/", str_c(vapply(hgnc_id_list_tibble$hgnc_id, utils::URLencode, character(1), reserved = TRUE), collapse = "+OR+")))
-  # nolint end
-
-  hgnc_id_from_hgnc_id <- as_tibble(hgnc_id_request$response$docs)
-
-  hgnc_id_from_hgnc_id <- hgnc_id_from_hgnc_id %>%
-    mutate(hgnc_id = if (exists("hgnc_id", where = hgnc_id_from_hgnc_id)) hgnc_id else NA) %>%
-    mutate(hgnc_id = if (exists("hgnc_id", where = hgnc_id_from_hgnc_id)) toupper(hgnc_id) else "") %>%
-    mutate(hgnc_id = as.integer(str_split_fixed(hgnc_id, ":", 2)[, 2]))
-
-  return_tibble <- hgnc_id_list_tibble %>%
-    left_join(hgnc_id_from_hgnc_id, by = "hgnc_id") %>%
-    dplyr::select(symbol)
-
-  return(return_tibble)
-}
-
-
-#' Parallelized function to retrieve symbol from HGNC ID
-#'
-#' This function retrieves the symbol corresponding to HGNC IDs in parallel using
-#' grouped requests. It supports parallel processing by dividing the input into
-#' smaller groups and processing them concurrently.
-#'
-#' @param input_tibble A tibble containing the HGNC ID(s) for which to retrieve the symbol.
-#' @param request_max Maximum number of HGNC IDs to include in each grouped request (default: 150).
-#'
-#' @return A vector of symbol(s) corresponding to the input HGNC ID(s).e
-#'
-#' @examples
-#' input_tibble <- tibble(value = c(123, 456, 789))
-#' symbol_from_hgnc_id_grouped(input_tibble)
-#'
-#' @export
-symbol_from_hgnc_id_grouped <- function(input_tibble, request_max = 150) {
-  input_tibble <- as_tibble(input_tibble)
-
-  row_number <- nrow(input_tibble)
-  groups_number <- ceiling(row_number / request_max)
-
-  input_tibble_request <- input_tibble %>%
-    mutate(group = sample(1:groups_number, row_number, replace = TRUE)) %>%
-    group_by(group) %>%
-    mutate(response = symbol_from_hgnc_id(value)$symbol) %>%
-    ungroup()
-
-  return(input_tibble_request$response)
-}
-
+# functions/hgnc-functions.R
+#### Download and enrichment of the HGNC gene set (stored by hgnc-store.R)
 
 #' Update and Process HGNC Data
 #'
@@ -274,12 +51,22 @@ update_process_hgnc_data <- function(hgnc_link = "https://storage.googleapis.com
       ".txt"
     )
 
-    download.file(hgnc_link, hgnc_file, mode = "wb", quiet = TRUE)
+    import_download_file(
+      hgnc_link, hgnc_file,
+      label = "HGNC gene set", provider = "hgnc",
+      validate_fn = function(path) {
+        import_validate_table_file(path, "hgnc", min_columns = 40L, pattern = "^hgnc_id\tsymbol\t")
+      }
+    )
   }
 
-  # Load the downloaded HGNC file
-  non_alt_loci_set <- suppressWarnings(read_delim(hgnc_file, "\t", col_names = TRUE, show_col_types = FALSE) %>%
-                                         mutate(update_date = current_date))
+  # All columns are text. Guessed types turn sparse columns, which are empty in
+  # the first rows, into logical and lose their values.
+  non_alt_loci_set <- read_delim(
+    hgnc_file, "\t",
+    col_types = readr::cols(.default = readr::col_character()), show_col_types = FALSE
+  ) %>%
+    mutate(update_date = current_date)
 
   ## Step 2/9: STRINGdb mapping
   report("stringdb", "STRINGdb mapping...", current = 2, total = 9)
@@ -383,18 +170,6 @@ update_process_hgnc_data <- function(hgnc_link = "https://storage.googleapis.com
   message("[HGNC update] Starting AlphaFold ID enrichment...")
   non_alt_loci_set_enriched <- enrich_alphafold_ids(non_alt_loci_set_enriched)
 
-  ## Step 9/9: Data type cleanup for database compatibility
-  # Convert logical columns to character (HGNC has some logical columns that
-
-  # need to be stored as VARCHAR in MySQL)
-  non_alt_loci_set_final <- non_alt_loci_set_enriched %>%
-    mutate(across(where(is.logical), ~ as.character(.x)))
-
-  # Convert Date columns to character for MySQL timestamp compatibility
-  # Use inherits() for base R compatibility (is.Date is from lubridate)
-  non_alt_loci_set_final <- non_alt_loci_set_final %>%
-    mutate(across(where(~ inherits(.x, "Date")), ~ as.character(.x)))
-
   # Return the tibble (DB write is reported by the executor)
-  return(non_alt_loci_set_final)
+  return(non_alt_loci_set_enriched)
 }

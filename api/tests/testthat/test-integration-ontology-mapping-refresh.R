@@ -34,6 +34,7 @@
 library(testthat)
 library(tibble)
 
+source_api_file("functions/import-guards.R", local = FALSE)
 source_api_file("functions/disease-ontology-mapping-refresh.R", local = FALSE)
 source_api_file("functions/mondo-index-builder.R", local = FALSE)
 source_api_file("functions/disease-ontology-mapping-builder.R", local = FALSE)
@@ -62,7 +63,9 @@ source_api_file("functions/disease-ontology-mapping-builder.R", local = FALSE)
 }
 
 # Stub: fake download_obo_fn returning a 304 (not-modified) result.
-.stub_obo_304 <- function(obo_url = NULL) {
+.stub_obo_304 <- function(obo_url = NULL, prior_validators = NULL) {
+  # A server answers 304 only to a conditional request.
+  expect_equal(prior_validators$etag, "\"mini-etag-v1\"")
   list(
     path          = NULL,
     etag          = "\"mini-etag-v1\"",
@@ -207,6 +210,8 @@ test_that("full refresh run populates tables and writes a success meta row", {
   }
 
   withr::defer(.cleanup_mapping_tables(conn))
+  .cleanup_mapping_tables(conn)
+  withr::local_envvar(IMPORT_MIN_ROWS_MONDO_TERMS = "1")
 
   # Override download_mondo_sssom_full for the duration of this test.
   .override_global_fn(
@@ -309,6 +314,8 @@ test_that("second run with 304 OBO and populated tables skips rebuild", {
   }
 
   withr::defer(.cleanup_mapping_tables(conn))
+  .cleanup_mapping_tables(conn)
+  withr::local_envvar(IMPORT_MIN_ROWS_MONDO_TERMS = "1")
 
   .override_global_fn(
     "download_mondo_sssom_full",
@@ -392,6 +399,120 @@ test_that("second run with 304 OBO and populated tables skips rebuild", {
   )
   expect_equal(nrow(skip_row), 1L,
     label = "A meta row with status='skipped' must exist after 304 run")
+})
+
+# ---------------------------------------------------------------------------
+# Scenario 2b: when a conditional request must NOT be sent, and refused releases
+# ---------------------------------------------------------------------------
+
+.run_refresh <- function(conn, download_obo_fn, force = FALSE) {
+  disease_ontology_mapping_refresh_run(
+    job             = list(job_id = "test-refresh"),
+    payload         = list(force = force),
+    pool_obj        = conn,
+    checkout_fn     = function(p) p,
+    return_fn       = function(conn) invisible(NULL),
+    try_lock_fn     = function(conn) TRUE,
+    release_lock_fn = function(conn) TRUE,
+    download_obo_fn = download_obo_fn
+  )
+}
+
+test_that("changed mappings, uncovered diseases and failed runs force a full download", {
+  conn <- .get_direct_test_conn()
+  withr::defer(DBI::dbDisconnect(conn))
+  withr::defer(.cleanup_mapping_tables(conn))
+  .cleanup_mapping_tables(conn)
+  withr::local_envvar(IMPORT_MIN_ROWS_MONDO_TERMS = "1")
+  sssom <- withr::local_tempfile(fileext = ".tsv")
+  file.copy(.fixture_sssom_path(), sssom)
+  .override_global_fn("download_mondo_sssom_full", function(...) sssom)
+  seeded <- .seed_disease_ontology_set_omim(conn)
+  withr::defer(.unseed_disease_ontology_set_omim(conn, seeded))
+
+  # .stub_obo_200 has no `prior_validators` argument: a conditional call fails.
+  expect_equal(.run_refresh(conn, .stub_obo_200)$status, "success")
+  expect_equal(.run_refresh(conn, .stub_obo_304)$status, "skipped")
+  # The skipped run carries validators and release forward.
+  expect_equal(.run_refresh(conn, .stub_obo_304)$status, "skipped")
+  last <- DBI::dbGetQuery(conn, "SELECT * FROM disease_ontology_mapping_meta ORDER BY id DESC LIMIT 1")
+  expect_equal(last$mondo_release_version, "2026-05-05")
+  expect_gte(last$mondo_term_count, 1)
+
+  cat("\n", file = sssom, append = TRUE)
+  expect_equal(.run_refresh(conn, .stub_obo_200)$status, "success")
+
+  DBI::dbExecute(conn, "UPDATE disease_ontology_set SET ontology_mapping_release = NULL
+                        WHERE disease_ontology_id_version = 'OMIM:618524_1'")
+  expect_equal(.run_refresh(conn, .stub_obo_200)$status, "success")
+
+  expect_error(.run_refresh(conn, function(...) stop("upstream down")), "upstream down")
+  expect_equal(.run_refresh(conn, .stub_obo_200)$status, "success")
+})
+
+test_that("a release with too few terms leaves index and mappings untouched", {
+  conn <- .get_direct_test_conn()
+  withr::defer(DBI::dbDisconnect(conn))
+  withr::defer(.cleanup_mapping_tables(conn))
+  .cleanup_mapping_tables(conn)
+  .override_global_fn("download_mondo_sssom_full", function(...) .fixture_sssom_path())
+  seeded <- .seed_disease_ontology_set_omim(conn)
+  withr::defer(.unseed_disease_ontology_set_omim(conn, seeded))
+  withr::with_envvar(c(IMPORT_MIN_ROWS_MONDO_TERMS = "1"), .run_refresh(conn, .stub_obo_200))
+
+  counts <- function() {
+    DBI::dbGetQuery(conn, "SELECT (SELECT COUNT(*) FROM mondo_term) AS terms,
+      (SELECT COUNT(*) FROM mondo_xref) AS xrefs, (SELECT COUNT(*) FROM disease_ontology_mapping) AS mappings")
+  }
+  before <- counts()
+  html <- withr::local_tempfile()
+  writeLines("<html>maintenance</html>", html)
+  answer <- .stub_obo_200()
+  answer$path <- html
+  expect_error(.run_refresh(conn, function(...) answer, force = TRUE), "Nothing was replaced")
+  expect_equal(counts(), before)
+})
+
+# ---------------------------------------------------------------------------
+# Deprecated OMIM ids: what the MONDO index knows about them
+# ---------------------------------------------------------------------------
+
+test_that("deprecated OMIM ids are described from the MONDO index", {
+  source_api_file("functions/disease-ontology-mapping-repository.R", local = FALSE)
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    term <- function(id, label, definition = NA, obsolete = 0, replaced_by = NA) {
+      DBI::dbExecute(
+        conn,
+        "INSERT INTO mondo_term (mondo_id, label, definition, is_obsolete, replaced_by) VALUES (?, ?, ?, ?, ?)",
+        params = list(id, label, as.character(definition), obsolete, as.character(replaced_by))
+      )
+    }
+    xref <- function(id, omim, predicate) {
+      DBI::dbExecute(
+        conn,
+        "INSERT INTO mondo_xref (mondo_id, target_prefix, target_id, target_id_upper, predicate, origin)
+         VALUES (?, 'OMIM', ?, ?, ?, 'obo_xref')",
+        params = list(id, omim, omim, predicate)
+      )
+    }
+    term("MONDO:9900001", "obsolete one", "OBSOLETE. Merged.", 1, "MONDO:9900002")
+    term("MONDO:9900002", "replacement", "A disease.")
+    term("MONDO:9900003", "obsolete two", obsolete = 1)
+    xref("MONDO:9900001", "OMIM:990001", "equivalentTo")
+    xref("MONDO:9900002", "OMIM:990001", "xref")
+    xref("MONDO:9900002", "OMIM:990002", "equivalentTo")
+    xref("MONDO:9900003", "OMIM:990003", "xref")
+
+    info <- disease_mapping_deprecated_omim_info(conn, c("OMIM:990001", "OMIM:990003", "OMIM:990004", NA))
+    expect_equal(info$disease_ontology_id, c("OMIM:990001", "OMIM:990003"))
+    expect_equal(info$mondo_label, c("obsolete one", "obsolete two"))
+    expect_equal(info$deprecation_reason, c("OBSOLETE. Merged.", "Obsolete in MONDO"))
+    expect_equal(info$replacement_mondo_id, c("MONDO:9900002", NA))
+    # MIN over the replacement's OMIM ids.
+    expect_equal(info$replacement_omim_id, c("OMIM:990001", NA))
+    expect_equal(nrow(disease_mapping_deprecated_omim_info(conn, character())), 0)
+  })
 })
 
 # ---------------------------------------------------------------------------

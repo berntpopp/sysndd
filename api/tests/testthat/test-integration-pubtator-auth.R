@@ -24,7 +24,6 @@ test_that("unauthenticated PubTator mutation POSTs are rejected before side effe
   skip_if_no_api()
   paths <- c(
     "/publication/pubtator/backfill-genes",
-    "/publication/pubtator/update",
     "/publication/pubtator/update/submit",
     "/publication/pubtator/clear-cache"
   )

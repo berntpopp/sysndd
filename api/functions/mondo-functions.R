@@ -69,43 +69,15 @@ download_mondo_sssom <- function(output_path = "data/mondo_mappings/",
   current_date <- format(Sys.Date(), "%Y-%m-%d")
   output_file <- file.path(output_path, paste0(file_basename, ".", current_date, ".sssom.tsv"))
 
-  tryCatch(
-    {
-      # Derive timeout/retry from the tunable mondo budget so a stalled upstream
-      # cannot hang the worker indefinitely (LOW-6; the old call had req_retry
-      # but no req_timeout). Mirrors download_mondo_sssom_full's generous
-      # batch defaults; never a hardcoded req_timeout literal.
-      budget <- external_proxy_budget(
-        "mondo",
-        default_timeout = 180,
-        default_max = 360,
-        default_tries = 3L
-      )
-      response <- httr2::request(sssom_url) %>%
-        httr2::req_timeout(budget$timeout_seconds) %>%
-        httr2::req_retry(
-          max_tries = budget$max_tries,
-          max_seconds = budget$max_seconds,
-          backoff = ~2
-        ) %>%
-        httr2::req_error(is_error = ~FALSE) %>%
-        httr2::req_perform()
-
-      if (httr2::resp_status(response) == 200) {
-        content <- httr2::resp_body_string(response)
-        writeLines(content, output_file)
-        return(output_file)
-      } else {
-        stop(paste(
-          "Failed to download MONDO SSSOM file. HTTP status:",
-          httr2::resp_status(response)
-        ))
-      }
+  import_download_file(
+    sssom_url, output_file,
+    label = "MONDO SSSOM file", provider = "mondo",
+    validate_fn = function(path) {
+      import_validate_table_file(path, "mondo_sssom", min_columns = 3L, pattern = "\tOMIM:[0-9]+\t")
     },
-    error = function(e) {
-      stop(paste("Error downloading MONDO SSSOM file:", e$message))
-    }
+    default_timeout = 180, default_max = 360
   )
+  output_file
 }
 
 
@@ -146,10 +118,12 @@ parse_mondo_sssom <- function(file_path) {
     stop(paste("SSSOM file not found:", file_path))
   }
 
-  # Read TSV with comment="#" to skip SSSOM metadata header
+  # The metadata header is a block of "#" lines. readr's `comment` would also
+  # cut data lines at a "#" inside a field, so drop whole lines instead.
+  sssom_lines <- readr::read_lines(file_path, progress = FALSE)
+  sssom_lines <- sssom_lines[!startsWith(sssom_lines, "#")]
   sssom_data <- readr::read_tsv(
-    file_path,
-    comment = "#",
+    I(paste0(sssom_lines, "\n", collapse = "")),
     col_types = readr::cols(.default = "c"),
     show_col_types = FALSE
   )
@@ -378,42 +352,15 @@ download_mondo_sssom_full <- function(output_path = "data/mondo_mappings/",
     paste0(file_basename, ".", current_date, ".sssom.tsv")
   )
 
-  # The full MONDO SSSOM is a large (~80MB) release artifact, so the per-request
-  # public defaults (6s/10s) are too small for this batch download. Derive from
-  # external_proxy_budget("mondo", ...) with generous batch defaults (still
-  # operator-tunable via EXTERNAL_PROXY_MONDO_* and never a hardcoded
-  # req_timeout/max_seconds literal — enforced by test-unit-external-budget-guard.R).
-  budget <- external_proxy_budget(
-    "mondo",
-    default_timeout = 180,
-    default_max = 360,
-    default_tries = 3L
-  )
-
-  tryCatch(
-    {
-      response <- httr2::request(sssom_url) |>
-        httr2::req_retry(
-          max_tries    = budget$max_tries,
-          max_seconds  = budget$max_seconds,
-          is_transient = ~ httr2::resp_status(.x) %in% c(429L, 500L, 502L, 503L, 504L)
-        ) |>
-        httr2::req_timeout(budget$timeout_seconds) |>
-        httr2::req_perform()
-
-      if (httr2::resp_status(response) == 200L) {
-        content <- httr2::resp_body_string(response)
-        writeLines(content, output_file)
-        return(output_file)
-      } else {
-        stop(paste(
-          "Failed to download full MONDO SSSOM file. HTTP status:",
-          httr2::resp_status(response)
-        ))
-      }
+  # The full MONDO SSSOM is a large (~80MB) release artifact, hence the generous
+  # batch budget (still operator-tunable via EXTERNAL_PROXY_MONDO_*).
+  import_download_file(
+    sssom_url, output_file,
+    label = "full MONDO SSSOM file", provider = "mondo",
+    validate_fn = function(path) {
+      import_validate_table_file(path, "mondo_sssom_full", min_columns = 3L, pattern = "^subject_id\t")
     },
-    error = function(e) {
-      stop(paste("Error downloading full MONDO SSSOM file:", e$message))
-    }
+    default_timeout = 180, default_max = 360
   )
+  output_file
 }

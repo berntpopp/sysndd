@@ -105,7 +105,7 @@ httptest2::stop_capturing()
 
 | Fixture file | Recorded | Request | Purpose |
 |---|---|---|---|
-| `www.ncbi.nlm.nih.gov/research/pubtator3-api/search-c90ee9.R` | 2026-04-11 | `GET search/?text=BRCA1&page=1` | Happy-path search returning `total_pages > 0`. Used by `pubtator_v3_total_pages_from_query()` / `pubtator_v3_pmids_from_request()`. |
+| `www.ncbi.nlm.nih.gov/research/pubtator3-api/search-c90ee9.R` | 2026-04-11 | `GET search/?text=BRCA1&page=1` | Happy-path search returning `total_pages > 0`. Used by `pubtator_v3_total_pages_from_query()` / `pubtator_fetch_search_page()`. |
 | `www.ncbi.nlm.nih.gov/research/pubtator3-api/search-a64585.R` | 2026-04-11 | `GET search/?text=xyzzy12345nonexistent98765&page=1` | Empty-result search path (`total_pages = 0`, `count = 0`). |
 | `www.ncbi.nlm.nih.gov/research/pubtator3-api/publications/export/biocjson-93f9ce.R` | 2026-04-11 | `GET publications/export/biocjson?pmids=33054928` | Full annotated BioCJSON document for PMID 33054928. Used by `pubtator_parse_biocjson()`. |
 

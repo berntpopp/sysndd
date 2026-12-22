@@ -2,6 +2,7 @@
 # Unit tests for external-proxy-gnomad-batch.R
 
 source_api_file("functions/external-proxy-functions.R", local = FALSE)
+source_api_file("functions/external-proxy-gnomad.R", local = FALSE)
 source_api_file("functions/external-proxy-gnomad-batch.R", local = FALSE)
 
 describe(".build_aliased_constraint_query", {

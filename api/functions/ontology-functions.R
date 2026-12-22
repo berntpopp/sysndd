@@ -26,190 +26,94 @@ if (file.exists(mondo_functions_path)) source(mondo_functions_path)
 
 #' Identify Critical Ontology Changes
 #'
-#' Compares the updated ontology set with the current one, focusing on terms
-#' referenced by entities. Returns a structured list with auto-fixable
-#' remappings and truly critical changes that require manual review.
+#' Compares the disease rows that entities reference with the updated ontology
+#' set. A reference is affected when its version id is gone, when the id now
+#' stands for another gene or inheritance, or when the disease was renamed. The
+#' first two need a new version id: it is looked up by disease, gene and
+#' inheritance, then by name, gene and inheritance, and used only when the answer
+#' is unambiguous.
 #'
 #' @param disease_ontology_set_update Updated disease ontology dataset.
 #' @param disease_ontology_set Current disease ontology dataset.
-#' @param ndd_entity_view_ontology_set Ontology dataset used in entities
-#'   (must contain disease_ontology_id_version column).
-#' @return A list with three elements:
+#' @param entity_ontology_set References of ALL entities, approved or not
+#'   (column disease_ontology_id_version).
+#' @param blocking_versions Version ids whose loss needs a curator, i.e. those of
+#'   publicly visible entities. NULL means every referenced version.
+#' @return A list with:
 #'   \describe{
-#'     \item{auto_fixes}{Tibble of auto-fixable remappings with columns
-#'       old_version, new_version, fix_type ("id_fingerprint" or "name_fingerprint").}
-#'     \item{critical}{Tibble of truly unfixable entity-referenced changes
-#'       (version disappeared, no fingerprint or name match).}
-#'     \item{summary}{List with total_affected, auto_fixable, truly_critical counts.}
+#'     \item{auto_fixes}{Tibble of remappings with columns old_version,
+#'       new_version, fix_type ("id_fingerprint" or "name_fingerprint").}
+#'     \item{critical}{Current rows without a successor that block the update.}
+#'     \item{retained}{Current rows without a successor that only hidden entities
+#'       use; `refresh_disease_ontology_set()` keeps them as inactive rows.}
+#'     \item{summary}{List with total_affected, auto_fixable, truly_critical and
+#'       retained counts.}
 #'   }
-#'
-#' @examples
-#' \dontrun{
-#'   result <- identify_critical_ontology_changes(
-#'     disease_ontology_set_update,
-#'     disease_ontology_set,
-#'     ndd_entity_view_ontology_set
-#'   )
-#'   # result$auto_fixes — tibble of old_version → new_version
-#'   # result$critical   — tibble of unfixable changes
-#'   # result$summary    — list(total_affected, auto_fixable, truly_critical)
-#' }
-#'
 #' @export
-# nolint start: line_length_linter
-identify_critical_ontology_changes <- function(disease_ontology_set_update, disease_ontology_set, ndd_entity_view_ontology_set) {
-# nolint end
-  # Add columns for logic checks in the updated set
-  disease_ontology_set_update_extra <- disease_ontology_set_update %>%
-    dplyr::select(disease_ontology_id_version, disease_ontology_id, hgnc_id, hpo_mode_of_inheritance_term, disease_ontology_name) %>% # nolint: line_length_linter
-    dplyr::mutate(
-      id_hgnc_hpo = paste0(disease_ontology_id, "_", hgnc_id, "_", hpo_mode_of_inheritance_term),
-      name_hgnc_hpo = paste0(disease_ontology_name, "_", hgnc_id, "_", hpo_mode_of_inheritance_term),
-      has_id_version = str_detect(disease_ontology_id_version, "_")
-    ) %>%
-    dplyr::group_by(disease_ontology_id) %>%
-    dplyr::mutate(id_same_name = length(unique(disease_ontology_name))) %>%
-    dplyr::ungroup()
-
-  # Add columns for logic checks in the current set
-  disease_ontology_set_current <- disease_ontology_set %>%
-    dplyr::mutate(
-      id_hgnc_hpo = paste0(disease_ontology_id, "_", hgnc_id, "_", hpo_mode_of_inheritance_term),
-      name_hgnc_hpo = paste0(disease_ontology_name, "_", hgnc_id, "_", hpo_mode_of_inheritance_term),
-      has_id_version = str_detect(disease_ontology_id_version, "_")
-    ) %>%
-    dplyr::group_by(disease_ontology_id) %>%
-    dplyr::mutate(id_same_name = length(unique(disease_ontology_name))) %>%
-    dplyr::ungroup()
-
-  # Filter current ontology list for terms used in entities
-  disease_ontology_set_current_used <- disease_ontology_set_current %>%
-    dplyr::mutate(used_in_entity = disease_ontology_id_version %in% ndd_entity_view_ontology_set$disease_ontology_id_version) %>% # nolint: line_length_linter
-    dplyr::filter(used_in_entity) %>%
-    dplyr::select(-used_in_entity)
-
-  # Check for ontology changes that affect existing entities
-  # Columns check for:
-  # - check_ontology_id_version: exact version match exists in update
-  # - check_ontology_name: disease name still exists in update
-  # - check_id_fingerprint: (id + hgnc + inheritance) fingerprint match
-  # - check_name_fingerprint: (name + hgnc + inheritance) fingerprint match
-  disease_ontology_set_current_used_check <- disease_ontology_set_current_used %>%
-    dplyr::mutate(
-      check_ontology_id_version = disease_ontology_id_version %in% disease_ontology_set_update_extra$disease_ontology_id_version, # nolint: line_length_linter
-      check_ontology_name = disease_ontology_name %in% disease_ontology_set_update_extra$disease_ontology_name,
-      check_id_fingerprint = id_hgnc_hpo %in% disease_ontology_set_update_extra$id_hgnc_hpo,
-      check_name_fingerprint = name_hgnc_hpo %in% disease_ontology_set_update_extra$name_hgnc_hpo
+identify_critical_ontology_changes <- function(disease_ontology_set_update,
+                                               disease_ontology_set,
+                                               entity_ontology_set,
+                                               blocking_versions = NULL) {
+  update <- disease_ontology_set_update
+  used <- disease_ontology_set %>%
+    dplyr::filter(
+      disease_ontology_id_version %in% entity_ontology_set$disease_ontology_id_version
     )
 
-  disease_ontology_set_current_used_check_filter <- disease_ontology_set_current_used_check %>%
-    dplyr::filter(!check_ontology_id_version | !check_ontology_name)
-
-  # Classify each affected row
-  classified <- disease_ontology_set_current_used_check_filter %>%
-    dplyr::mutate(
-      is_non_critical = dplyr::case_when(
-        !has_id_version & check_ontology_id_version & !check_ontology_name ~ TRUE,
-        has_id_version & check_ontology_id_version & !check_ontology_name & id_same_name == 1 ~ TRUE,
-        TRUE ~ FALSE
-      ),
-      automatic_assignment_version = !check_ontology_id_version & !check_ontology_name & check_id_fingerprint, # nolint: line_length_linter
-      automatic_assignment_name = !check_ontology_id_version & check_ontology_name & check_name_fingerprint # nolint: line_length_linter
-    )
-
-  # Build auto-fixes: rows where version disappeared but we can find the new version
-  # via ID fingerprint or name fingerprint
-  auto_fix_rows <- classified %>%
-    dplyr::filter(!is_non_critical & (automatic_assignment_version | automatic_assignment_name))
-
-  # For each auto-fix row, look up the new disease_ontology_id_version in the update set
-  auto_fixes <- tibble::tibble(
-    old_version = character(0),
-    new_version = character(0),
-    fix_type = character(0),
-    disease_ontology_name = character(0),
-    hgnc_id = character(0),
-    hpo_mode_of_inheritance_term = character(0)
+  position <- match(used$disease_ontology_id_version, update$disease_ontology_id_version)
+  gone <- is.na(position)
+  repurposed <- !gone & !ontology_same_meaning(
+    used$hgnc_id, used$hpo_mode_of_inheritance_term,
+    update$hgnc_id[position], update$hpo_mode_of_inheritance_term[position]
   )
+  renamed <- !gone & !(used$disease_ontology_name %in% update$disease_ontology_name)
 
-  if (nrow(auto_fix_rows) > 0) {
-    # ID fingerprint fixes: join on id_hgnc_hpo
-    id_fixes <- auto_fix_rows %>%
-      dplyr::filter(automatic_assignment_version) %>%
-      dplyr::inner_join(
-        disease_ontology_set_update_extra %>%
-          dplyr::select(new_version = disease_ontology_id_version, id_hgnc_hpo),
-        by = "id_hgnc_hpo",
-        relationship = "many-to-many"
-      ) %>%
-      dplyr::group_by(disease_ontology_id_version) %>%
-      dplyr::slice_head(n = 1) %>%
-      dplyr::ungroup() %>%
-      dplyr::transmute(
-        old_version = disease_ontology_id_version,
-        new_version = new_version,
-        fix_type = "id_fingerprint",
-        disease_ontology_name = disease_ontology_name,
-        hgnc_id = hgnc_id,
-        hpo_mode_of_inheritance_term = hpo_mode_of_inheritance_term
-      )
-
-    # Name fingerprint fixes: rows not already ID-fixed
-    name_fix_candidates <- auto_fix_rows %>%
-      dplyr::filter(automatic_assignment_name & !automatic_assignment_version)
-
-    name_fixes <- tibble::tibble(
-      old_version = character(0),
-      new_version = character(0),
-      fix_type = character(0),
-      disease_ontology_name = character(0),
-      hgnc_id = character(0),
-      hpo_mode_of_inheritance_term = character(0)
-    )
-
-    if (nrow(name_fix_candidates) > 0) {
-      name_fixes <- name_fix_candidates %>%
-        dplyr::inner_join(
-          disease_ontology_set_update_extra %>%
-            dplyr::select(new_version = disease_ontology_id_version, name_hgnc_hpo),
-          by = "name_hgnc_hpo",
-          relationship = "many-to-many"
-        ) %>%
-        dplyr::group_by(disease_ontology_id_version) %>%
-        dplyr::slice_head(n = 1) %>%
-        dplyr::ungroup() %>%
-        dplyr::transmute(
-          old_version = disease_ontology_id_version,
-          new_version = new_version,
-          fix_type = "name_fingerprint",
-          disease_ontology_name = disease_ontology_name,
-          hgnc_id = hgnc_id,
-          hpo_mode_of_inheritance_term = hpo_mode_of_inheritance_term
-        )
-    }
-
-    auto_fixes <- dplyr::bind_rows(id_fixes, name_fixes) %>%
-      dplyr::distinct(old_version, .keep_all = TRUE)
+  fingerprint <- function(rows, column) {
+    paste(rows[[column]], rows$hgnc_id, rows$hpo_mode_of_inheritance_term, sep = "\r")
   }
+  lost <- used[gone | repurposed, , drop = FALSE]
+  # The version id of the one updated row with the same fingerprint. Among rows
+  # that differ only in name, the unchanged name decides.
+  successor <- function(column) {
+    update_keys <- fingerprint(update, column)
+    vapply(seq_len(nrow(lost)), function(i) {
+      hits <- which(update_keys == fingerprint(lost[i, ], column))
+      if (length(hits) > 1) {
+        hits <- hits[update$disease_ontology_name[hits] %in% lost$disease_ontology_name[i]]
+      }
+      if (length(hits) == 1) as.character(update$disease_ontology_id_version[hits]) else NA_character_
+    }, character(1))
+  }
+  by_id <- successor("disease_ontology_id")
+  by_name <- successor("disease_ontology_name")
 
-  # Truly critical: rows that are neither non-critical nor auto-fixable
-  truly_critical <- classified %>%
-    dplyr::filter(!is_non_critical & !automatic_assignment_version & !automatic_assignment_name)
+  auto_fixes <- tibble::tibble(
+    old_version = as.character(lost$disease_ontology_id_version),
+    new_version = dplyr::coalesce(by_id, by_name),
+    fix_type = ifelse(is.na(by_id), "name_fingerprint", "id_fingerprint"),
+    disease_ontology_name = lost$disease_ontology_name,
+    hgnc_id = lost$hgnc_id,
+    hpo_mode_of_inheritance_term = lost$hpo_mode_of_inheritance_term
+  )
+  fixable <- !is.na(auto_fixes$new_version)
+  auto_fixes <- auto_fixes[fixable, ]
+  unresolved <- tibble::as_tibble(lost[!fixable, , drop = FALSE])
+  blocking <- is.null(blocking_versions) |
+    unresolved$disease_ontology_id_version %in% blocking_versions
+  critical <- unresolved[blocking, ]
+  retained <- unresolved[!blocking, ]
 
-  # Build summary
-  total_affected <- nrow(disease_ontology_set_current_used_check_filter)
-  auto_fixable <- nrow(auto_fixes)
-  n_truly_critical <- nrow(truly_critical)
-
-  return(list(
+  list(
     auto_fixes = auto_fixes,
-    critical = truly_critical,
+    critical = critical,
+    retained = retained,
     summary = list(
-      total_affected = total_affected,
-      auto_fixable = auto_fixable,
-      truly_critical = n_truly_critical
+      total_affected = sum(gone | repurposed | renamed),
+      auto_fixable = nrow(auto_fixes),
+      truly_critical = nrow(critical),
+      retained = nrow(retained)
     )
-  ))
+  )
 }
 
 
@@ -254,6 +158,8 @@ extract_additive_ontology_terms <- function(disease_ontology_set_update,
 #' @param output_path String, the path where the output CSV file will be stored.
 #' @param progress_callback Optional function for async progress reporting.
 #'   Called with (step, message, current, total) parameters.
+#' @param existing_versions Current disease_ontology_set rows, so that rows that
+#'   exist already keep their version id.
 #' @return A tibble containing the combined ontology dataset.
 #'
 #' @examples
@@ -272,9 +178,9 @@ extract_additive_ontology_terms <- function(disease_ontology_set_update,
 #' }
 #'
 #' @export
-# nolint start: line_length_linter
-process_combine_ontology <- function(hgnc_list, mode_of_inheritance_list, max_file_age = 3, output_path = "data/", progress_callback = NULL) {
-# nolint end
+process_combine_ontology <- function(hgnc_list, mode_of_inheritance_list, max_file_age = 3,
+                                     output_path = "data/", progress_callback = NULL,
+                                     existing_versions = NULL) {
   csv_file_name <- paste0(output_path, "disease_ontology_set.", format(Sys.Date(), "%Y-%m-%d"), ".csv")
 
   # Check if file exists and is not too old. max_file_age = 0 is the manual
@@ -286,7 +192,10 @@ process_combine_ontology <- function(hgnc_list, mode_of_inheritance_list, max_fi
     mondo_terms <- process_mondo_ontology()
 
     # Process OMIM ontology using new mim2gene + JAX API workflow
-    omim_terms <- process_omim_ontology(hgnc_list, mode_of_inheritance_list, max_file_age, progress_callback)
+    omim_terms <- process_omim_ontology(
+      hgnc_list, mode_of_inheritance_list, max_file_age, progress_callback,
+      existing_versions = existing_versions
+    )
 
     # Get ontology mappings from MONDO OBO file
     config_vars <- list(
@@ -482,7 +391,8 @@ process_mondo_ontology <- function(mondo_file = "data/mondo_terms/mondo_terms.tx
 #' }
 #'
 #' @export
-process_omim_ontology <- function(hgnc_list, moi_list, max_file_age = 3, progress_callback = NULL) {
+process_omim_ontology <- function(hgnc_list, moi_list, max_file_age = 3,
+                                  progress_callback = NULL, existing_versions = NULL) {
   # Step 1: Download genemap2.txt (Phase 76 shared infrastructure)
   if (!is.null(progress_callback)) {
     progress_callback(
@@ -514,7 +424,7 @@ process_omim_ontology <- function(hgnc_list, moi_list, max_file_age = 3, progres
       total = 4
     )
   }
-  omim_terms <- build_omim_from_genemap2(genemap2_parsed, hgnc_list, moi_list)
+  omim_terms <- build_omim_from_genemap2(genemap2_parsed, hgnc_list, moi_list, existing_versions)
 
   # Step 4: Download mim2gene.txt for deprecation tracking (ONTO-06)
   # mim2gene.txt is free/public (no auth needed) and tracks moved/removed entries
