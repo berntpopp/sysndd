@@ -124,6 +124,8 @@ dialog warns: "Other pending reviews for this entity will be automatically dismi
 the other review holds something worth keeping, copy it into the one you approve with
 **Edit review** first.
 
+A submitted re-review whose review or status is dismissed this way is closed.
+
 ## Approve all pending reviews
 
 ::: {.steps}
@@ -207,6 +209,9 @@ What to do depends on why removal was suggested:
   time.
 - **A row is still in the queue after approval.** Select the refresh button at the top of
   the table.
+- **"The review (...) was already approved" or "already dismissed".** Somebody decided on this
+  row after your page was loaded. Nothing was changed. Reload the page. To use a dismissed
+  review or status anyway, save it again, which returns it to the queue, and approve it.
 - **You approved too much with Approve all.** There is no undo. Correct each entity in
   [Modify an entity](curator-modify-entity.qmd); your corrections go through the queues
   again.

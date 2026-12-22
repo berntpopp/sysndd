@@ -227,7 +227,7 @@ Some entities carry machine-derived terms. The field then shows up to two groups
 - **Confirmed**: terms a person has already confirmed.
 - **Needs confirmation**: machine-derived terms. Select **Confirm** if the source supports the term, or **Remove** if it does not. Saving without a choice leaves the term in place, unconfirmed.
 
-Apply the source-based workflow above to every decision. Confirm a term only when your source states the variant class or mechanism.
+Apply the source-based workflow above to every decision. Confirm a term only when your source states the variant class or mechanism. A confirmation takes effect when you save the review, before a Curator approves it: the public page then shows the term as "Confirmed by a curator".
 
 [Curator]{.role}s and [Administrator]{.role}s may also see a third group, **Suggested — not in the entity**, with candidate terms to accept or dismiss. [GeneReviews and variation suggestions](curator-genereviews-variation.qmd#review-variation-suggestions) describes it.
 

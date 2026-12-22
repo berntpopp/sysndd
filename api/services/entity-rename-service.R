@@ -140,6 +140,34 @@ svc_entity_rename_full <- function(rename_data, user_id, pool) {
     ))
   }
 
+  # The rename copies only the live review and status. A draft would stay behind
+  # on the deactivated entity, where nobody works on it any more, so the Curator
+  # decides on it first.
+  pending_review <- pool %>%
+    dplyr::tbl("ndd_entity_review") %>%
+    dplyr::filter(
+      entity_id == !!old_entity_id, review_approved == 0, is.na(approving_user_id),
+      dplyr::coalesce(is_primary, 0L) == 0
+    ) %>%
+    dplyr::collect()
+  pending_status <- pool %>%
+    dplyr::tbl("ndd_entity_status") %>%
+    dplyr::filter(
+      entity_id == !!old_entity_id, status_approved == 0, is.na(approving_user_id),
+      dplyr::coalesce(is_active, 0L) == 0
+    ) %>%
+    dplyr::collect()
+  drafts <- c("review", "status")[c(nrow(pending_review) > 0, nrow(pending_status) > 0)]
+  if (length(drafts) > 0L) {
+    return(list(
+      status = 409,
+      message = paste0(
+        "Conflict. This entity has a pending ", paste(drafts, collapse = " and a pending "),
+        ". Approve or dismiss it before renaming; the rename would leave it behind."
+      )
+    ))
+  }
+
   logger::log_warn(
     "Disease rename bypassing approval workflow",
     old_entity_id = old_entity_id,

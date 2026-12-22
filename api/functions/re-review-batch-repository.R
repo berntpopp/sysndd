@@ -13,7 +13,8 @@
 #' The batch number is the next one unused in both tables. Two Curators creating
 #' a batch at the same moment compute the same number; the primary key of
 #' re_review_batch_info lets only one of them continue, so their entities are
-#' never merged into one batch.
+#' never merged into one batch. Call it inside re_review_batch_transaction(),
+#' which gives the other one a second try.
 #'
 #' @param entities Data frame with entity_id, status_id and review_id.
 #' @param batch_name Batch name; NULL or "" stores a generated one.
@@ -48,6 +49,39 @@ re_review_batch_insert <- function(entities, batch_name, user_id, conn) {
     )
   }
   batch_id
+}
+
+#' Run a batch creation, trying again when its number was taken
+#'
+#' The second try starts from scratch: it sees the other batch, so it computes a
+#' new number and selects its entities anew.
+#'
+#' @param fn Function(conn) that calls re_review_batch_insert().
+#' @param pool Database connection pool.
+#' @return Whatever `fn` returns, or list(status = 409, message) when the number
+#'   was taken twice in a row.
+#' @export
+re_review_batch_transaction <- function(fn, pool) {
+  for (attempt in 1:2) {
+    taken <- FALSE
+    result <- tryCatch(
+      db_with_transaction(function(txn_conn) fn(txn_conn), pool_obj = pool),
+      error = function(error) {
+        # db_with_transaction() flattens the error class, the message survives.
+        taken <<- grepl(
+          "Duplicate entry .* for key '(re_review_batch_info\\.)?PRIMARY'", conditionMessage(error)
+        )
+        if (!taken) stop(error)
+      }
+    )
+    if (!taken) {
+      return(result)
+    }
+  }
+  list(
+    status = 409,
+    message = "Other batches are being created right now. Nothing was created; please try again."
+  )
 }
 
 #' Add untouched entity rows to a batch
@@ -131,6 +165,31 @@ re_review_next_open_batch <- function(conn) {
     conn = conn
   )
   as.integer(result$next_batch[[1L]])
+}
+
+#' Batches nobody is assigned to that still have something to do
+#'
+#' Not archived, and with at least one entity that is not approved. It also lists
+#' a batch whose entities are all submitted: unlike re_review_next_open_batch()
+#' it does not offer work to a Reviewer, it shows Curators what needs an owner.
+#'
+#' @param conn Pool or connection.
+#' @return Tibble(re_review_batch, batch_name).
+#' @export
+re_review_unassigned_batches <- function(conn) {
+  db_execute_query(
+    paste(
+      "SELECT c.re_review_batch, MAX(i.batch_name) AS batch_name",
+      "FROM re_review_entity_connect c",
+      "LEFT JOIN re_review_batch_info i ON i.re_review_batch = c.re_review_batch",
+      "WHERE COALESCE(c.re_review_approved, 0) = 0 AND i.archived_at IS NULL",
+      "AND c.re_review_batch IS NOT NULL",
+      "AND NOT EXISTS (SELECT 1 FROM re_review_assignment a",
+      "WHERE a.re_review_batch = c.re_review_batch)",
+      "GROUP BY c.re_review_batch"
+    ),
+    conn = conn
+  )
 }
 
 #' Remove a batch's assignment and mark it as archived

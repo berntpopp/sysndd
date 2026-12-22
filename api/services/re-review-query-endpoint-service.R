@@ -69,11 +69,14 @@ svc_re_review_table_query <- function(filter, curate, refused, requesting_user_i
       )
     }
 
-  re_review_assignment <- pool %>%
+  # The assignment only decides which batches show up. A batch can have more than
+  # one, so join its number once: one row per re-review entity.
+  assigned_batches <- pool %>%
     tbl("re_review_assignment") %>%
     {
       if (scope_to_user) dplyr::filter(., user_id == requesting_user_id) else .
-    }
+    } %>%
+    dplyr::distinct(re_review_batch)
 
   ndd_entity_view <- pool %>%
     tbl("ndd_entity_view")
@@ -125,7 +128,7 @@ svc_re_review_table_query <- function(filter, curate, refused, requesting_user_i
     )
 
   re_review_user_list_lazy <- re_review_entity_connect %>%
-    inner_join(re_review_assignment, by = c("re_review_batch")) %>%
+    inner_join(assigned_batches, by = c("re_review_batch")) %>%
     dplyr::select(
       re_review_entity_id,
       entity_id,
@@ -192,7 +195,8 @@ svc_re_review_assignment_entity_summary <- function(pool) {
 }
 
 #' `re_review_assignment` left-joined to `user` and the batch name, collected
-#' (the assignee side of `GET assignment_table`).
+#' (the assignee side of `GET assignment_table`), followed by the batches that
+#' wait without an assignment. Those have no assignment_id, user_id and user_name.
 svc_re_review_assignment_user_table <- function(pool) {
   re_review_assignment_table <- pool %>%
     tbl("re_review_assignment")
@@ -208,7 +212,8 @@ svc_re_review_assignment_user_table <- function(pool) {
   re_review_assignment_table %>%
     left_join(user_table, by = c("user_id")) %>%
     left_join(batch_name_table, by = c("re_review_batch")) %>%
-    collect()
+    collect() %>%
+    dplyr::bind_rows(re_review_unassigned_batches(pool))
 }
 
 #' Combine the two already-collected `GET assignment_table` halves into
@@ -234,7 +239,7 @@ svc_re_review_assignment_table_combine <- function(assignment_user_df, entity_co
       re_review_approved,
       entity_count
     ) %>%
-    arrange(user_id)
+    arrange(user_id, re_review_batch)
 }
 
 #' Full `GET assignment_table` body: fetch both halves and combine.

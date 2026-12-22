@@ -14,10 +14,15 @@
 #' @param status_ids Integer vector of status IDs being approved (optional)
 #' @param approving_user_id Integer user ID performing the approval
 #' @param conn Database connection (pool or transaction connection)
+#' @param entity_ids Integer vector of the entities that own these rows. Always
+#'   pass it when it is known: review_id and status_id have no index, so without
+#'   it the UPDATE locks every re-review row, and two approvals of different
+#'   entities can deadlock.
 #'
 #' @return invisible(NULL)
 #' @keywords internal
-sync_rereview_approval <- function(review_ids = NULL, status_ids = NULL, approving_user_id, conn = NULL) {
+sync_rereview_approval <- function(review_ids = NULL, status_ids = NULL, approving_user_id,
+                                   conn = NULL, entity_ids = NULL) {
   # Return silently if no IDs provided
   if (is.null(review_ids) && is.null(status_ids)) {
     return(invisible(NULL))
@@ -55,6 +60,14 @@ sync_rereview_approval <- function(review_ids = NULL, status_ids = NULL, approvi
     "AND re_review_submitted = 1 ",
     "AND re_review_approved = 0"
   )
+
+  if (length(entity_ids) > 0) {
+    entity_ids <- unique(as.integer(entity_ids))
+    sql <- paste0(
+      sql, " AND entity_id IN (", paste(rep("?", length(entity_ids)), collapse = ", "), ")"
+    )
+    params <- c(params, as.list(entity_ids))
+  }
 
   # Prepend approving_user_id to params
   params <- c(list(approving_user_id), params)

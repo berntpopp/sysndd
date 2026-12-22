@@ -270,11 +270,15 @@ review_write_mutate <- function(prepared, txn_conn, re_review,
   # submitted, on the SAME transaction connection as the curated writes above,
   # so a later failure rolls the state transitions back with everything else.
   #
-  # Every save reconciles: assertions are entity-scoped, not review-scoped, and
-  # the laundering this fixes happens specifically when a NEW review is created
-  # for an entity.
+  # Assertions are entity-scoped and public: a transition here is visible at
+  # once, also when the review itself stays a draft. So only a Curator, or the
+  # Reviewer working on an open re-review of this entity, may cause one. For
+  # anybody else the draft is stored and the assertions stay as they are; the
+  # approval of that draft reconciles them
+  # (variation_provenance_reconcile_on_approval()).
   #
-  # CONFIRMATIONS always apply. REJECTIONS apply only when this save determines
+  # CONFIRMATIONS apply on every such save, drafts included. REJECTIONS apply
+  # only when this save determines
   # the served term set, so a Reviewer's draft omission cannot suppress
   # provenance for terms the approved review is still serving. The predicate is
   # evaluated HERE (not inside the planner, which stays pure) and after the
@@ -283,16 +287,18 @@ review_write_mutate <- function(prepared, txn_conn, re_review,
   # Deliberately NOT exists()-guarded. A missing module must fail loudly rather
   # than silently skip reconciliation, which would silently restore the #608
   # laundering bug; the registration is locked by a static test guard.
-  variation_provenance_reconcile_for_review(
-    entity_id = entity_id,
-    submitted = prepared$variation_ontology,
-    actions = prepared$variation_provenance_actions,
-    review_user_id = review_user_id,
-    conn = txn_conn,
-    apply_rejections = review_write_save_determines_served_set(
-      review_id, direct_approval, txn_conn
+  if (curation_is_curator(user_role) || !is.null(link)) {
+    variation_provenance_reconcile_for_review(
+      entity_id = entity_id,
+      submitted = prepared$variation_ontology,
+      actions = prepared$variation_provenance_actions,
+      review_user_id = review_user_id,
+      conn = txn_conn,
+      apply_rejections = review_write_save_determines_served_set(
+        review_id, direct_approval, txn_conn
+      )
     )
-  )
+  }
 
   if (!is.null(link)) {
     re_review_link_saved_row("review", link$re_review_entity_id, review_id, txn_conn)

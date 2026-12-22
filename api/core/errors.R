@@ -86,6 +86,26 @@ error_not_found <- function(message, detail = NULL) {
   cond
 }
 
+#' Create a 409 Conflict error condition
+#'
+#' For a well-formed request that the current state of the record rules out, for
+#' example deciding on a draft somebody else has decided on meanwhile.
+#'
+#' @param message Error message describing the conflict and what to do about it
+#' @param detail Optional additional detail for the error response
+#' @return RFC 9457 compliant error condition with class "error_409"
+#' @examples
+#' error_conflict("This review was already approved.")
+error_conflict <- function(message, detail = NULL) {
+  err <- http_problem(status = 409L, detail = detail %||% message)
+  # Create a proper condition so class is preserved through stop()
+  cond <- simpleError(message)
+  cond$http_problem <- err
+  cond$status <- 409
+  class(cond) <- c("error_409", "http_problem_error", class(cond))
+  cond
+}
+
 #' Create a 500 Internal Server Error condition
 #'
 #' For unexpected server-side errors. The message returned to clients
@@ -171,4 +191,17 @@ stop_for_forbidden <- function(message = "Insufficient permissions", detail = NU
 #' }
 stop_for_not_found <- function(message, detail = NULL) {
   stop(error_not_found(message, detail))
+}
+
+#' Stop execution with a 409 Conflict error
+#'
+#' Convenience wrapper that signals a conflict error condition.
+#'
+#' @inheritParams error_conflict
+#' @examples
+#' \dontrun{
+#' stop_for_conflict("This review was already approved.")
+#' }
+stop_for_conflict <- function(message, detail = NULL) {
+  stop(error_conflict(message, detail))
 }

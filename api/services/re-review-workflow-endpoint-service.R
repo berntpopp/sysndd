@@ -107,6 +107,9 @@ svc_re_review_refuse_clear <- function(re_review_id) {
 #' switch means "not decided here", never "take the live record down". Drafts are
 #' dismissed on the approval pages, which say so.
 #'
+#' A ticked part whose draft a Curator has already dismissed gives a 409 and
+#' changes nothing, like everywhere else (.curation_require_pending()).
+#'
 #' Both parts, their provenance and the re-review flag commit together.
 svc_re_review_approve <- function(re_review_id, status_ok, review_ok, user_id, res, pool) {
   status_ok <- isTRUE(as.logical(status_ok))
@@ -130,7 +133,7 @@ svc_re_review_approve <- function(re_review_id, status_ok, review_ok, user_id, r
     return(list(error = "Re-review record not found"))
   }
 
-  approved <- db_write_transaction(pool, "re_review_approve", fn = function(conn) {
+  db_write_transaction(pool, "re_review_approve", fn = function(conn) {
     curation_lock_entities(found$entity_id, conn)
     row <- db_execute_query(
       paste(
@@ -143,7 +146,7 @@ svc_re_review_approve <- function(re_review_id, status_ok, review_ok, user_id, r
     # A finished re-review must not be replayed: its review or status may have
     # been replaced by newer curation since.
     if (nrow(row) == 0L || isTRUE(as.integer(row$re_review_approved[[1L]]) == 1L)) {
-      return(FALSE)
+      stop_for_conflict("This re-review has already been approved.")
     }
 
     # Through the approval SERVICES, not the repositories (#612): approving a
@@ -152,15 +155,16 @@ svc_re_review_approve <- function(re_review_id, status_ok, review_ok, user_id, r
     #
     # A part the Reviewer did not change is still linked to the row that was live
     # when the batch was created. Newer curation may have replaced that row since,
-    # so approving it again would silently bring the old one back. It only closes
-    # the re-review.
+    # so it must not go live again. It only closes the re-review.
     approve_part <- function(kind, approve_fn) {
       row_id <- row[[paste0(kind, "_id")]][[1L]]
       if (is.na(row_id)) {
         stop_for_bad_request(paste0("This re-review has no ", kind, " to approve."))
       }
       if (curation_is_approved(kind, row_id, conn)) {
-        sync_args <- list(approving_user_id = user_id, conn = conn)
+        sync_args <- list(
+          approving_user_id = user_id, conn = conn, entity_ids = found$entity_id
+        )
         sync_args[[paste0(kind, "_ids")]] <- row_id
         do.call(sync_rereview_approval, sync_args)
       } else {
@@ -169,13 +173,7 @@ svc_re_review_approve <- function(re_review_id, status_ok, review_ok, user_id, r
     }
     if (status_ok) approve_part("status", svc_approval_status_approve)
     if (review_ok) approve_part("review", svc_approval_review_approve)
-    TRUE
   })
-
-  if (!approved) {
-    res$status <- 409L
-    return(list(error = "This re-review has already been approved."))
-  }
 
   parts <- c("review", "status")[c(review_ok, status_ok)]
   list(

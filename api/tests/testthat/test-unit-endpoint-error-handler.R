@@ -79,6 +79,17 @@ test_that("errorHandler maps an invalid JSON request body to 400 problem+json", 
   }
 })
 
+test_that("errorHandler maps stop_for_conflict() to 409 problem+json with its message", {
+  res <- new.env(parent = emptyenv())
+  err <- tryCatch(stop_for_conflict("Already decided."), error = function(e) e)
+  expect_s3_class(err, c("error_409", "http_problem_error"), exact = FALSE)
+  out <- suppressMessages(errorHandler(list(REQUEST_METHOD = "PUT", PATH_INFO = "/x"), res, err))
+  expect_equal(res$status, 409)
+  expect_equal(out[c("title", "status", "detail")], list(
+    title = "Conflict", status = 409, detail = "Already decided."
+  ))
+})
+
 test_that("errorHandler maps invalid JSON sent without a content type to 400", {
   # plumber picks its JSON parser for a body starting with { or [ when no type is set.
   expect_equal(call_error_handler("{bad", content_type = NULL)$status, 400)
