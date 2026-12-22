@@ -198,6 +198,8 @@ generate_initials <- function(first_name, family_name) {
 #'   so a slow mail server cannot stall the API (see mail-transport.R).
 #' @param on_failure Function called with a reason when a background delivery
 #'   fails.
+#' @param dry_run Logical, background only: compose the mail but do not send it,
+#'   so that the time taken does not show whether there was a recipient.
 #'
 #' @return
 #' A character string indicating that the email has been sent (or queued).
@@ -216,8 +218,12 @@ send_noreply_email <- function(
   email_blind_copy = NULL,
   html_content = FALSE,
   background = FALSE,
-  on_failure = function(reason) logger::log_error("Email delivery failed: {reason}")
+  on_failure = function(reason) logger::log_error("Email delivery failed: {reason}"),
+  dry_run = FALSE
 ) {
+  if (isTRUE(dry_run) && !isTRUE(background)) {
+    stop("send_noreply_email: dry_run needs background = TRUE", call. = FALSE)
+  }
   # Defense-in-depth: this is the single choke point every outbound account email
   # passes through, so validate the transport headers here before the message is sent.
   # is_valid_email() is scalar-only, NA-safe, control-char-free and anchored, so
@@ -282,7 +288,7 @@ send_noreply_email <- function(
     )
   )
   if (isTRUE(background)) {
-    do.call(mail_send_background, c(message_args, list(on_failure = on_failure)))
+    do.call(mail_send_background, c(message_args, list(on_failure = on_failure, dry_run = dry_run)))
   } else {
     do.call(mail_send_blocking, message_args)
   }

@@ -80,6 +80,10 @@ password_reset_fingerprint <- function(password, dw) {
 #' Behaviour (see `test-unit-password-reset-request.R`):
 #' - Syntactically invalid email -> `400` (a client input error, not enumeration).
 #' - Any other outcome -> `password_reset_generic_response()`.
+#' - An address without an account goes through the same steps for a placeholder
+#'   account that no row matches, and its mail is composed but not sent. The API
+#'   is one process, so work that is only done for real accounts would show in
+#'   the waiting time of the next request.
 #' - Email delivery is BEST-EFFORT: a send failure (most commonly an SMTP
 #'   outage) is logged loudly and swallowed, mirroring signup (#470).
 #'
@@ -118,14 +122,17 @@ process_password_reset_request <- function(
     dplyr::filter(.data$email_lower == stringr::str_to_lower(email_request)) %>%
     dplyr::slice(1L)
 
-  if (nrow(matched) == 0L) {
-    return(generic_ok) # unknown email: identical generic response
+  known <- nrow(matched) > 0L
+  account <- if (known) {
+    matched
+  } else {
+    list(user_id = 0L, user_name = "placeholder", email = email_request, password = NA_character_)
   }
 
   log_failure <- function(reason) {
     msg <- sprintf(
       "[password-reset] token processed but delivery FAILED for user_id=%s: %s",
-      matched$user_id, reason
+      account$user_id, reason
     )
     if (requireNamespace("logger", quietly = TRUE)) {
       logger::log_error(logger::skip_formatter(msg))
@@ -134,8 +141,7 @@ process_password_reset_request <- function(
     }
   }
 
-  # Known account: mint the reset token, stamp the reset date, and email the
-  # link. The whole block is best-effort — any failure (SMTP outage, transient
+  # Mint the reset token, stamp the reset date, and email the link. The whole block is best-effort — any failure (SMTP outage, transient
   # DB error) is logged and swallowed.
   tryCatch(
     {
@@ -144,13 +150,13 @@ process_password_reset_request <- function(
         if (is.list(dw$secret)) as.character(dw$secret[[1]]) else as.character(dw$secret)
       )
 
-      update_reset_date(matched$user_id, ts)
+      update_reset_date(account$user_id, ts)
 
       claim <- jose::jwt_claim(
-        user_id = matched$user_id,
-        user_name = matched$user_name,
-        email = matched$email,
-        hash = password_reset_fingerprint(matched$password, dw),
+        user_id = account$user_id,
+        user_name = account$user_name,
+        email = account$email,
+        hash = password_reset_fingerprint(account$password, dw),
         # Not a session: require_auth() refuses any token with a purpose.
         purpose = JWT_PURPOSE_PASSWORD_RESET,
         iat = as.integer(ts),
@@ -161,17 +167,18 @@ process_password_reset_request <- function(
 
       email_html <- email_password_reset(
         reset_url = reset_url,
-        user_name = matched$user_name,
+        user_name = account$user_name,
         expiry_minutes = round(dw$refresh / 60)
       )
 
       send_email(
         email_body = email_html,
         email_subject = "Reset Your SysNDD Password",
-        email_recipient = matched$email,
+        email_recipient = account$email,
         html_content = TRUE,
         background = TRUE,
-        on_failure = log_failure
+        on_failure = log_failure,
+        dry_run = !known
       )
     },
     error = function(e) log_failure(conditionMessage(e))
