@@ -167,6 +167,31 @@ re_review_next_open_batch <- function(conn) {
   as.integer(result$next_batch[[1L]])
 }
 
+#' Batches nobody is assigned to that still have something to do
+#'
+#' Not archived, and with at least one entity that is not approved. It also lists
+#' a batch whose entities are all submitted: unlike re_review_next_open_batch()
+#' it does not offer work to a Reviewer, it shows Curators what needs an owner.
+#'
+#' @param conn Pool or connection.
+#' @return Tibble(re_review_batch, batch_name).
+#' @export
+re_review_unassigned_batches <- function(conn) {
+  db_execute_query(
+    paste(
+      "SELECT c.re_review_batch, MAX(i.batch_name) AS batch_name",
+      "FROM re_review_entity_connect c",
+      "LEFT JOIN re_review_batch_info i ON i.re_review_batch = c.re_review_batch",
+      "WHERE COALESCE(c.re_review_approved, 0) = 0 AND i.archived_at IS NULL",
+      "AND c.re_review_batch IS NOT NULL",
+      "AND NOT EXISTS (SELECT 1 FROM re_review_assignment a",
+      "WHERE a.re_review_batch = c.re_review_batch)",
+      "GROUP BY c.re_review_batch"
+    ),
+    conn = conn
+  )
+}
+
 #' Remove a batch's assignment and mark it as archived
 #'
 #' The entity rows stay for audit. Archiving twice keeps the first date.

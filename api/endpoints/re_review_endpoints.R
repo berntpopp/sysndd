@@ -202,14 +202,15 @@ function(req, res, re_review_batch) {
 
 #* Get Re-Review Assignment Table
 #*
-#* Returns summary statistics of all re-review batch assignments - entities
-#* reviewed, etc.
+#* Returns one row per batch assignment with the progress of its batch, and one
+#* row for every batch that waits without an assignment. In those, assignment_id,
+#* user_id and user_name are null. Archived batches are left out.
 #*
 #* # `Return`
 #* Summary table of re-review batch assignments, or an error if not admin/curator.
 #*
 #* @tag re_review
-#* @serializer json list(na="string")
+#* @serializer json list(na="null")
 #*
 #* @param limit:int Maximum number of items per page (default: 50, max: 500)
 #* @param offset:int Number of items to skip (default: 0)

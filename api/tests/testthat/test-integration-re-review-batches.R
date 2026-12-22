@@ -159,6 +159,44 @@ test_that("a batch with two Reviewers lists each entity once", {
   })
 })
 
+test_that("the batch overview also lists batches that wait for an assignment", {
+  skip_if_missing_curation_schema()
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    ids <- seed_entities(conn)
+    create <- function(id, name, user = NULL) {
+      batch_create(by_ids(id), user, name, conn)$entry$batch_id
+    }
+    waiting <- create(ids[[1L]], "Waiting")
+    archived <- create(ids[[2L]], "Archived")
+    batch_archive(archived, 880001L, conn)
+    assigned <- create(ids[[2L]], "Assigned", 880002L)
+    finished <- create(ids[[3L]], "Finished")
+    DBI::dbExecute(
+      conn, "UPDATE re_review_entity_connect SET re_review_approved = 1 WHERE re_review_batch = ?",
+      params = list(finished)
+    )
+
+    overview <- svc_re_review_assignment_table_endpoint(conn)
+    expect_named(overview, c(
+      "assignment_id", "user_id", "user_name", "re_review_batch", "batch_name",
+      "re_review_review_saved", "re_review_status_saved", "re_review_submitted",
+      "re_review_approved", "entity_count"
+    ))
+    # The unassigned ones come last.
+    expect_equal(overview$re_review_batch, c(assigned, waiting))
+    expect_equal(overview$user_id, c(880002L, NA))
+    expect_equal(overview$batch_name, c("Assigned", "Waiting"))
+    expect_equal(as.integer(overview$entity_count), c(1L, 1L))
+
+    # The route must send null, not the text "NA", for the missing user.
+    source_lines <- readLines(file.path(get_api_dir(), "endpoints", "re_review_endpoints.R"))
+    route <- grep("@get assignment_table", source_lines, fixed = TRUE)
+    serializers <- grep("@serializer", source_lines, fixed = TRUE)
+    expect_match(source_lines[max(serializers[serializers < route])], 'na="null"', fixed = TRUE)
+  })
+})
+
 test_that("an archived batch is never handed out, reassigned or recalculated", {
   skip_if_missing_curation_schema()
   with_test_db_transaction({
