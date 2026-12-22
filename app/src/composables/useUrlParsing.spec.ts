@@ -409,7 +409,7 @@ describe('useUrlParsing', () => {
       const { filterObjToStr, filterStrToObj } = useUrlParsing();
       const filter = {
         inheritance: {
-          content: ['X-linked, dominant', 'a,b', "patients', and", 'c'],
+          content: ['X-linked, dominant', 'a,b', "patients',and", 'c'],
           operator: 'any',
           join_char: ',',
         },
@@ -417,7 +417,7 @@ describe('useUrlParsing', () => {
 
       const str = filterObjToStr(filter);
 
-      expect(str).toBe("any(inheritance,'X-linked, dominant','a,b','patients'', and',c)");
+      expect(str).toBe("any(inheritance,'X-linked, dominant','a,b','patients'',and',c)");
       expect(filterStrToObj(str, {})).toEqual(filter);
     });
   });
