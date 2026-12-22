@@ -126,8 +126,6 @@ import { loginRedirectTarget } from '@/router/signInRedirect';
  * with a plain string ("User or password wrong.") and others with a problem body.
  */
 function describeAuthError(err, fallback = 'Authentication failed.') {
-  const body = err?.response?.data;
-  if (typeof body === 'string' && body.length > 0) return body;
   return extractApiErrorMessage(err, fallback) || fallback;
 }
 
