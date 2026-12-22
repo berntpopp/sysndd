@@ -130,20 +130,6 @@ curation_is_approved <- function(kind, row_id, conn) {
   !is.null(row) && .curation_row_is_approved(row, curation_row_spec(kind))
 }
 
-#' Has a Curator dismissed this draft?
-#'
-#' Saving a dismissed draft again clears the decision and returns it to the
-#' approval queue.
-#'
-#' @inheritParams .curation_read_row
-#' @return TRUE when the row exists, is not approved, and was decided on.
-#' @export
-curation_is_dismissed <- function(kind, row_id, conn) {
-  row <- .curation_read_row(kind, row_id, conn)
-  !is.null(row) && !.curation_row_is_approved(row, curation_row_spec(kind)) &&
-    !is.na(row$approving_user_id[[1L]])
-}
-
 #' Decide where an edit goes: update a draft or fork an approved row
 #'
 #' Must run on the write's transaction, after curation_lock_entities().

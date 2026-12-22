@@ -177,6 +177,37 @@ curation_live_and_newest <- function(kind, entity_ids, conn = NULL) {
   out
 }
 
+#' Refuse a decision on rows somebody has already decided on
+#'
+#' A request from a page loaded a while ago can name a row that is no longer
+#' pending. Dismissing the live row would take the entity off the public site,
+#' and approving an old row would replace newer curation. A live row is only ever
+#' replaced, by approving another one; to use a dismissed draft, save it again.
+#'
+#' @inheritParams curation_row_spec
+#' @param rows Data frame(id, approved, approving_user_id), read under the entity
+#'   lock.
+#' @return invisible(NULL); raises a 409 otherwise.
+#' @keywords internal
+.curation_require_pending <- function(kind, rows) {
+  approved <- rows$id[rows$approved %in% 1L]
+  dismissed <- rows$id[!rows$approved %in% 1L & !is.na(rows$approving_user_id)]
+  if (length(approved) > 0L) {
+    stop_for_conflict(paste0(
+      "The ", kind, " (", paste(approved, collapse = ", "), ") was already approved. ",
+      "Nothing was changed. Reload the page to see the current state."
+    ))
+  }
+  if (length(dismissed) > 0L) {
+    stop_for_conflict(paste0(
+      "The ", kind, " (", paste(dismissed, collapse = ", "), ") was already dismissed, for ",
+      "example because another edit of this entity was approved. Nothing was changed. ",
+      "To use it anyway, open it, save it again and then approve it."
+    ))
+  }
+  invisible(NULL)
+}
+
 #' Approve or dismiss review/status rows on an open transaction
 #'
 #' @inheritParams curation_row_spec
@@ -204,22 +235,24 @@ curation_live_and_newest <- function(kind, entity_ids, conn = NULL) {
 
   curation_lock_entities(entities, conn)
 
+  # Read by entity alone and write by primary key. With more conditions the
+  # database may pick an index that locks rows of other entities. FOR UPDATE
+  # reads the current rows even when the caller's transaction took its snapshot
+  # earlier.
+  current <- db_execute_query(
+    paste0(
+      "SELECT ", spec$id, " AS id, ", spec$live, " AS live, ", spec$approved,
+      " AS approved, approving_user_id FROM ", spec$table,
+      " WHERE entity_id IN (", .curation_placeholders(entities), ") FOR UPDATE"
+    ),
+    as.list(entities),
+    conn = conn
+  )
+  .curation_require_pending(kind, current[current$id %in% rows$id, , drop = FALSE])
+
   lost <- integer()
   if (approved) {
-    # Find the other rows by entity alone and write by primary key. With more
-    # conditions the database may pick an index that locks rows of other
-    # entities. FOR UPDATE reads the current rows even when the caller's
-    # transaction took its snapshot earlier.
-    others <- db_execute_query(
-      paste0(
-        "SELECT ", spec$id, " AS id, ", spec$live, " AS live, ", spec$approved,
-        " AS approved, approving_user_id FROM ", spec$table,
-        " WHERE entity_id IN (", .curation_placeholders(entities), ") FOR UPDATE"
-      ),
-      as.list(entities),
-      conn = conn
-    )
-    others <- others[!others$id %in% rows$id, , drop = FALSE]
+    others <- current[!current$id %in% rows$id, , drop = FALSE]
     lost <- as.integer(others$id[others$approved %in% 0L & is.na(others$approving_user_id)])
 
     # Demote the predecessor before promoting, see the file header.
@@ -248,7 +281,8 @@ curation_live_and_newest <- function(kind, entity_ids, conn = NULL) {
 #' Approve or dismiss review/status rows
 #'
 #' At most one row per entity can be live, so approving two rows of the same
-#' entity in one call is refused instead of letting the last one win.
+#' entity in one call is refused instead of letting the last one win. Every row
+#' must still be pending, see .curation_require_pending().
 #'
 #' @inheritParams curation_row_spec
 #' @param ids Integer vector of review or status ids.

@@ -220,6 +220,10 @@ errorHandler <- function(req, res, err) {
     return(make_problem_response("Not Found", 404, err_msg))
   }
 
+  if (inherits(err, "error_409")) {
+    return(make_problem_response("Conflict", 409, err_msg))
+  }
+
   # Plumber parses a JSON body before any handler runs, so invalid JSON arrives
   # here as a bare parse error: that is the client's fault, not ours.
   body_raw <- tryCatch(req$bodyRaw, error = function(e) NULL)
