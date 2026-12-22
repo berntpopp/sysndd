@@ -212,7 +212,7 @@ test_that("mounted auth routes suppress credential logging and pre-handler parsi
   expect_false(grepl("real-password", logged_post_body, fixed = TRUE))
 
   sanitized_admitted <- sanitize_request(admitted_req)
-  expect_equal(sanitized_admitted$body, "[AUTH_REQUEST_BODY]")
+  expect_null(sanitized_admitted$body)
   expect_null(sanitized_admitted$argsBody)
   expect_false(grepl(
     "real-password", paste(unlist(sanitized_admitted), collapse = " "),
@@ -305,7 +305,7 @@ test_that("mounted auth exceptions never send credentials to error logging", {
 
   response <- root$call(req)
   expect_equal(response$status, 500L)
-  expect_equal(captured_error_log$request$body, "[AUTH_REQUEST_BODY]")
+  expect_null(captured_error_log$request$body)
   expect_null(captured_error_log$request$argsBody)
   expect_false(grepl(
     "exception-secret", paste(unlist(captured_error_log), collapse = " "),

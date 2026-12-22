@@ -61,11 +61,12 @@ sanitize_object <- function(obj) {
 
 #' Sanitize Plumber request object for safe logging
 #'
-#' Extracts safe fields from Plumber request and sanitizes potentially
-#' sensitive data like headers, args, and body.
+#' Safe fields retained: PATH_INFO, REQUEST_METHOD, REMOTE_ADDR
+#' Sanitized: query string, headers (especially Authorization)
 #'
-#' Safe fields retained: PATH_INFO, REQUEST_METHOD, QUERY_STRING, REMOTE_ADDR
-#' Sanitized: headers (especially Authorization), args, body
+#' Leaves out the arguments and the body: they hold what people typed, and the
+#' container log is no place for that. The sanitized body is in the request's
+#' `logging` row.
 #'
 #' @param req Plumber request object
 #' @return Sanitized request object safe for logging
@@ -108,31 +109,6 @@ sanitize_request <- function(req) {
   # Also check HTTP_ prefixed headers (Plumber convention)
   if (!is.null(req$HTTP_AUTHORIZATION)) {
     req_safe$HTTP_AUTHORIZATION <- "[REDACTED]"
-  }
-
-  auth_sensitive_body <- tryCatch(
-    isTRUE(req$.auth_sensitive_body_log),
-    error = function(e) FALSE
-  )
-  if (auth_sensitive_body) {
-    # Raw-parser routes can leave reconstructable credential bytes in all three
-    # fields. Never pass them to the exception logger, even unnamed/malformed.
-    req_safe$body <- "[AUTH_REQUEST_BODY]"
-  } else {
-    # Sanitize args (query parameters and path parameters)
-    if (!is.null(req$args)) {
-      req_safe$args <- sanitize_object(req$args)
-    }
-
-    # Sanitize body (POST/PUT request body)
-    if (!is.null(req$body)) {
-      req_safe$body <- sanitize_object(req$body)
-    }
-
-    # Sanitize argsBody (alternative body accessor in Plumber)
-    if (!is.null(req$argsBody)) {
-      req_safe$argsBody <- sanitize_object(req$argsBody)
-    }
   }
 
   return(req_safe)
