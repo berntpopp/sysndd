@@ -453,6 +453,8 @@ kill "$(cat /tmp/test-api/pid)"
 
 The nightly workflow runs the same script and tests. The script leaves `api/config.yml` alone, and it raises
 `AUTH_ENDPOINT_PER_CALLER_MAX` because the tests send more than five account requests per minute.
+The API queues its startup jobs in the test database. Reload it with `make test-db-schema` before you run the other
+tests again.
 `API_URL` is the origin without `/api`. `TEST_SECRET` must equal `secret` in the config of the API when the test
 settings come from `MYSQL_*` variables. No worker is needed.
 
