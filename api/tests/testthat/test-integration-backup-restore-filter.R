@@ -65,7 +65,8 @@ test_that("a dump that cannot be converted is refused before the client starts",
   virtual <- withr::local_tempfile(fileext = ".sql")
   writeLines(sub("[)] STORED,$", ") VIRTUAL,", dump), virtual)
   cut <- withr::local_tempfile(fileext = ".sql")
-  writeLines(utils::head(dump, grep("^CREATE TABLE", dump) + 2L), cut)
+  # Keep the closing line, or the completeness check refuses the file first.
+  writeLines(c(utils::head(dump, grep("^CREATE TABLE", dump) + 2L), "-- Dump completed"), cut)
 
   db <- list(dbname = "db", host = "h", user = "u", password = "p", port = 3306L)
   for (path in c(virtual, cut)) {
