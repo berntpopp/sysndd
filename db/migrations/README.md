@@ -88,7 +88,8 @@ Filenames must match `<NNN>_<short_description>.sql`, e.g.
 The only state the runner persists is the filename, so once a migration is
 recorded in `schema_version` its **contents are frozen**. Editing an
 already-applied file will not re-run it and will desync envs. Write a new
-migration instead.
+migration instead. The one allowed edit is a guard that makes a file startable
+again (see §4) without changing the schema it ends in.
 
 Current high-level additions include `020_add_mcp_http_transport_artifacts.sql`
 for MCP HTTP transport support, `023_add_nddscore_prediction_release.sql`
@@ -119,18 +120,32 @@ public analysis-snapshot release tables (`analysis_snapshot_release`,
 canonical-JSON copies of the active coherent public snapshots with per-file SHA-256
 checksums and dependency lineage for issue #573.
 
+`062_curation_uniqueness_guard.sql` lets MySQL enforce one active approved status
+and one primary approved review per entity (unique keys on the invisible generated
+columns `active_approved_entity_id` and `primary_approved_entity_id`). Where
+duplicates exist it keeps the row with the highest primary key, clears only the
+flag of the older ones, and records them in `curation_uniqueness_repair_log`.
+Writers must clear the old row before they set the new one.
+`063_mcp_public_entity_direct_review_join.sql` removes the aggregate from
+`mcp_public_entity` and is correct only while the review key of 062 exists.
+`064_connect_index_and_key_type_cleanup.sql` drops five redundant indexes, indexes
+the review connect tables by `entity_id`, and turns two `DOUBLE` keys into `INT`.
+
 ## 4. Adding a new migration
 
 1. Pick the next unused prefix: `ls db/migrations/ | sort | tail -1`, add
    one.
-2. Drop a new `NNN_short_name.sql` file in this directory. The migration
-   should be idempotent where practical (`CREATE TABLE IF NOT EXISTS`,
-   guarded `INSERT IGNORE`, etc.) — it makes local recovery easier even
-   though the runner itself uses `schema_version` for at-most-once
-   semantics. Note: on MySQL 8 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`
-   is a syntax error (that syntax is MariaDB-only); use plain
-   `ALTER TABLE ... ADD COLUMN` and rely on the runner's once-only ledger
-   to prevent re-application.
+2. Drop a new `NNN_short_name.sql` file in this directory. **It must be
+   startable again after a crash at any statement.** MySQL commits each DDL
+   statement on its own and the runner records a file only after its last
+   statement, so an API that stops halfway runs the same file from the top on
+   the next start. Use `CREATE TABLE IF NOT EXISTS`, `INSERT ... WHERE NOT
+   EXISTS`, `CREATE OR REPLACE VIEW`, and guard every `ALTER TABLE` with an
+   `information_schema` check plus `PREPARE` (see `062` or `064`; MySQL has no
+   `ADD COLUMN IF NOT EXISTS`). Never end a comment line with `;`: the runner
+   splits there. `api/scripts/ci-check-migration-rerun.R` proves all of this in
+   CI. Run it locally from `api/` with `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`
+   and `MYSQL_PASSWORD` of an account that may create databases.
 3. Restart the API (`docker compose restart api`, or redeploy). The new
    file is picked up automatically on the next start and applied under
    the advisory lock.
@@ -172,8 +187,10 @@ has already been applied in any environment:
 For an in-flight migration that crashed the API mid-file: MySQL DDL
 auto-commits on each statement, so the schema may be partially applied and
 the `schema_version` row **will not** have been inserted (the error short-
-circuits `record_migration`). Inspect the actual schema, edit the failing
-migration to be safe to re-run from its current state, and restart. Do
+circuits `record_migration`). Every migration can be started again, so after a
+crash (container killed, server restart, lost connection) restarting the API is
+enough. If the same statement fails again, the cause is in the data or the
+schema: read the error, fix that cause, and restart. Do
 **not** hand-insert a `schema_version` row to "mark it applied" — that
 hides the drift from the next environment.
 

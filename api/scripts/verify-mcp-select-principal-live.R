@@ -98,18 +98,24 @@ expect_reader_login_denied <- function(password, label) {
   invisible(error)
 }
 
-apply_projection_migration <- function(conn) {
-  migration <- required_env("MCP_MIGRATION_PATH")
-  statements <- split_sql_statements(paste(readLines(migration, warn = FALSE), collapse = "\n"))
-  for (statement in statements) DBI::dbExecute(conn, statement, immediate = TRUE)
+projection_migration_statements <- function() {
+  paths <- mcp_readonly_projection_migration_paths(required_env("MCP_MIGRATION_PATH"))
+  unlist(lapply(paths, function(path) {
+    split_sql_statements(paste(readLines(path, warn = FALSE), collapse = "\n"))
+  }), use.names = FALSE)
+}
+
+apply_projection_migrations <- function(conn) {
+  for (statement in projection_migration_statements()) {
+    DBI::dbExecute(conn, statement, immediate = TRUE)
+  }
 }
 
 projection_statement <- function(view) {
-  sql <- paste(readLines(required_env("MCP_MIGRATION_PATH"), warn = FALSE), collapse = "\n")
-  statements <- split_sql_statements(sql)
+  statements <- projection_migration_statements()
   selected <- statements[grepl(paste0("VIEW `", view, "` AS"), statements, fixed = TRUE)]
-  if (length(selected) != 1L) stop("Could not isolate projection fixture", call. = FALSE)
-  selected[[1]]
+  if (!length(selected)) stop("Could not isolate projection fixture", call. = FALSE)
+  selected[[length(selected)]]
 }
 
 reconcile <- function(conn, expected_definer, execute_fn = mcp_verify_exec) {
@@ -118,7 +124,7 @@ reconcile <- function(conn, expected_definer, execute_fn = mcp_verify_exec) {
     database = required_env("MCP_DB_NAME"),
     password_output_path = required_env("MCP_DB_PASSWORD_OUTPUT_FILE"),
     expected_definer = expected_definer,
-    migration_path = required_env("MCP_MIGRATION_PATH"),
+    migration_path = mcp_readonly_projection_migration_paths(required_env("MCP_MIGRATION_PATH")),
     serialized = TRUE,
     query_fn = mcp_verify_query,
     execute_fn = execute_fn,
@@ -196,7 +202,7 @@ run_bootstrap <- function() {
     verbose = TRUE
   )
   if (result$total_applied != EXPECTED_MIGRATION_COUNT) {
-    stop("Normal migration bootstrap did not apply 000-046", call. = FALSE)
+    stop("Normal migration bootstrap did not apply every migration", call. = FALSE)
   }
   expected_definer <- mcp_verify_query(conn, "SELECT CURRENT_USER() AS identity")$identity[[1]]
   if (!grepl("^[^@]+@[^@]+$", expected_definer)) stop("Invalid migrator identity", call. = FALSE)
@@ -228,7 +234,7 @@ run_bootstrap <- function() {
     "view attestation",
     "same-shape malicious view"
   )
-  apply_projection_migration(conn)
+  apply_projection_migrations(conn)
 
   wrong_definer <- "mcp_wrong_definer"
   mcp_verify_exec(conn, "DROP USER IF EXISTS 'mcp_wrong_definer'@'%'")
@@ -245,7 +251,7 @@ run_bootstrap <- function() {
     "view attestation",
     "wrong definer"
   )
-  apply_projection_migration(conn)
+  apply_projection_migrations(conn)
 
   hostile_passwords <- seed_hostile_authority(
     conn,

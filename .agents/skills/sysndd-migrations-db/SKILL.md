@@ -13,9 +13,15 @@ A failing migration is supposed to crash boot. **Do not weaken startup checks to
 
 ## Adding a Migration
 
-1. Name it `NNN_snake_case.sql`, contiguous with the current latest (currently `041_add_analysis_reproducibility.sql`). `make lint-api` checks the prefix.
+1. Name it `NNN_snake_case.sql`, contiguous with the current latest (`ls db/migrations | tail -1`). `make lint-api` checks the prefix.
 2. **Bump the manifest** in `api/functions/migration-manifest.R`: `EXPECTED_LATEST_MIGRATION` must equal the new sorted-latest filename, and keep `EXPECTED_MIGRATION_COUNT` in sync. Startup validates the manifest *before* the fast path (`validate_migration_manifest`): the dir must exist, contain SQL files, have the expected latest, and meet the minimum count — all fatal if not.
-3. Migrations are idempotent-friendly where they re-assert schema (e.g. `039` re-asserts columns/types after a drifted restore). Prefer `CREATE TABLE IF NOT EXISTS` / guarded `ALTER` for re-assertable DDL.
+3. **Every migration must be startable again from any statement.** MySQL commits each DDL statement on its own, and the runner records a file only after its last statement. Guard with `IF NOT EXISTS`, `WHERE NOT EXISTS`, or an `information_schema` check plus `PREPARE` (pattern: `062`, `064`). `api/scripts/ci-check-migration-rerun.R` replays every file with a crash after each statement in CI and compares the resulting schema and row counts.
+4. No comment line may end with `;` — the runner splits the file there.
+5. A migration that redefines an `mcp_public_*` view must be added to `mcp_readonly_projection_migration_files()` and its hash re-pinned — see `sysndd-mcp-readonly`.
+
+## Curation Uniqueness Keys (062)
+
+MySQL rejects a second active approved status or a second primary approved review of an entity (`uq_entity_status_active_approved`, `uq_entity_review_primary_approved`). Clear the old row before you set the new one, in the same transaction. Pending rows and history are not restricted. Do not drop these keys: `mcp_public_entity` (063) would list an entity once per duplicate.
 
 ## Views Are Mirrored — Change Both Places
 

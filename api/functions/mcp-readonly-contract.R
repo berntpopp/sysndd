@@ -199,13 +199,39 @@ mcp_readonly_normalize_view_sql <- function(sql, schema = NULL) {
   gsub("count\\*", "count0", sql, perl = TRUE)
 }
 
-mcp_readonly_trusted_view_definitions <- function(migration_path) {
+# Migrations that define mcp_public_* views, oldest first. A later file replaces
+# the views it names, so the last definition of a view is the one in force. Add
+# every new migration that touches one of these views here, in the same change
+# that re-pins its canonical hash below.
+mcp_readonly_projection_migration_files <- function() {
+  c(
+    "044_mcp_public_read_projections.sql",
+    "054_mcp_llm_summary_drop_syndromicity.sql",
+    "063_mcp_public_entity_direct_review_join.sql"
+  )
+}
+
+#' Locate every projection migration next to the configured one.
+#'
+#' `MCP_MIGRATION_PATH` names migration 044. The later ones live in the same
+#' read-only directory.
+mcp_readonly_projection_migration_paths <- function(migration_path) {
   if (!is.character(migration_path) || length(migration_path) != 1L ||
-    is.na(migration_path) || !file.exists(migration_path)) {
+    is.na(migration_path) || !nzchar(migration_path)) {
+    stop("Trusted MCP projection migration is unavailable", call. = FALSE)
+  }
+  file.path(dirname(migration_path), mcp_readonly_projection_migration_files())
+}
+
+mcp_readonly_trusted_view_definitions <- function(migration_path) {
+  if (!is.character(migration_path) || length(migration_path) < 1L ||
+    anyNA(migration_path) || !all(file.exists(migration_path))) {
     stop("Trusted MCP projection migration is unavailable", call. = FALSE)
   }
 
-  sql <- paste(readLines(migration_path, warn = FALSE), collapse = "\n")
+  # Comment lines go first: a semicolon in prose is not a statement end.
+  sql <- unlist(lapply(migration_path, readLines, warn = FALSE), use.names = FALSE)
+  sql <- paste(sql[!grepl("^\\s*--", sql, perl = TRUE)], collapse = "\n")
   statements <- trimws(unlist(strsplit(sql, ";", fixed = TRUE), use.names = FALSE))
   statements <- statements[grepl("CREATE\\s+OR\\s+REPLACE", statements,
     perl = TRUE, ignore.case = TRUE
@@ -228,6 +254,7 @@ mcp_readonly_trusted_view_definitions <- function(migration_path) {
     vapply(parsed, `[[`, character(1), "definition"),
     vapply(parsed, `[[`, character(1), "name")
   )
+  definitions <- definitions[!duplicated(names(definitions), fromLast = TRUE)]
 
   expected <- mcp_readonly_projection_names()
   if (!setequal(names(definitions), expected)) {
@@ -266,7 +293,7 @@ mcp_readonly_canonical_view_hashes <- function() {
     mcp_public_comparison = "9d6096f779f12c7e486cc405d6152483f0a84aa6d583314fc9b67ab2a31b96e8",
     mcp_public_comparison_metadata = "9d0398d0ac250b386970e26400ba6948b5acfcd8ab582fe4e812ea1a8fb91070",
     mcp_public_disease = "5122a87d4e5dd70433ca063ea6e553464245addbd1cd704a7de0af0eec4b21e1",
-    mcp_public_entity = "3bb1727c4b96e22bfca80515e27cbf05ab740e2f932315d123ceb182022dcfdd",
+    mcp_public_entity = "cd9bf9eeb31eedec3e3cb522d73c365acc595bfdc81a78beec6446093d7e6a13",
     mcp_public_gene = "815c29add03b5df33aee541f5e307c6b5651ed635cc952267a8680e0d7eda2bb",
     mcp_public_hgnc_symbol = "53e707bf34951a9aa55cd027597735f36081853142f3c59f0f51cb5f533a3d35",
     mcp_public_llm_cluster_summary = "bfdfdbd0c9fa6a2cd09c31c01e3c3787256317cce143ec9544c70d0b0f9138fd",

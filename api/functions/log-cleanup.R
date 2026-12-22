@@ -4,7 +4,7 @@
 #### bootstraps config + the connection pool and delegates to `run_log_cleanup()`.
 ####
 #### Scope: the high-volume operational request log table `logging`
-#### (DATETIME `timestamp` column, indexed by `idx_logging_timestamp`). This is
+#### (DATETIME `timestamp` column, indexed by `idx_logging_timestamp_status`). This is
 #### the table the Plumber `postroute` hook writes one row per request to via
 #### `log_message_to_db()`. Other low-volume audit tables (e.g.
 #### `llm_generation_log`, `async_job_events`) are intentionally NOT pruned here;
