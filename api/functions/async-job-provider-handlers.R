@@ -267,7 +267,7 @@
 
     progress("blocked", "Critical ontology changes require manual review", 5, 5)
 
-    return(list(
+    return(c(list(
       status = "blocked",
       message = paste0(
         "Ontology update blocked: ", safeguard$summary$truly_critical,
@@ -284,7 +284,8 @@
           disease_ontology_id_version,
           disease_ontology_name,
           hgnc_id,
-          hpo_mode_of_inheritance_term
+          hpo_mode_of_inheritance_term,
+          reason
         ) |>
         as.list() |>
         purrr::transpose(),
@@ -295,7 +296,7 @@
       } else {
         list()
       }
-    ))
+    ), .async_job_ontology_review_fields(safeguard$accepted)))
   }
 
   progress("write", "Writing ontology update to the database...", 5, 5)
@@ -304,13 +305,13 @@
     safeguard = safeguard
   )
 
-  list(
+  c(list(
     status = "success",
     rows_written = nrow(disease_ontology_set_update),
     auto_fixes_applied = refresh_result$auto_fixes_applied,
     compatibility_rows = refresh_result$compatibility_rows,
     total_affected = safeguard$summary$total_affected
-  )
+  ), .async_job_ontology_review_fields(safeguard$accepted))
 }
 
 # Force-apply payload-shape helpers (.async_job_force_apply_table /

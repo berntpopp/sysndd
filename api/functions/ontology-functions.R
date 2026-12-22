@@ -24,6 +24,40 @@ mondo_functions_path <- if (file.exists("functions/mondo-functions.R")) {
 if (file.exists(mondo_functions_path)) source(mondo_functions_path)
 
 
+#' Remappings that would violate the unique key of ndd_entity
+#'
+#' Two entities can differ only in the disease version. When both versions become
+#' one, the second UPDATE would fail and take the whole refresh with it.
+#'
+#' @param fixes Tibble with old_version and new_version.
+#' @param entities All entities: disease_ontology_id_version, hgnc_id,
+#'   hpo_mode_of_inheritance_term, ndd_phenotype.
+#' @return Character vector of old_version values that cannot be applied.
+#' @keywords internal
+ontology_colliding_fixes <- function(fixes, entities) {
+  key_columns <- c("hgnc_id", "hpo_mode_of_inheritance_term", "ndd_phenotype")
+  colliding <- character()
+  if (!all(key_columns %in% names(entities))) {
+    return(colliding)
+  }
+  # The key ignores rows with a NULL.
+  entities <- entities[stats::complete.cases(entities[c(key_columns, "disease_ontology_id_version")]), ]
+  current <- as.character(entities$disease_ontology_id_version)
+  # An entity that stays where it is can be in the way of another one: repeat.
+  repeat {
+    moves <- current %in% fixes$old_version
+    target <- ifelse(moves, fixes$new_version[match(current, fixes$old_version)], current)
+    key <- do.call(paste, c(entities[key_columns], list(target, sep = "\r")))
+    blocked <- unique(current[moves & (duplicated(key) | duplicated(key, fromLast = TRUE))])
+    if (length(blocked) == 0) {
+      return(colliding)
+    }
+    colliding <- c(colliding, blocked)
+    fixes <- fixes[!fixes$old_version %in% blocked, ]
+  }
+}
+
+
 #' Identify Critical Ontology Changes
 #'
 #' Compares the disease rows that entities reference with the updated ontology
@@ -36,18 +70,24 @@ if (file.exists(mondo_functions_path)) source(mondo_functions_path)
 #' @param disease_ontology_set_update Updated disease ontology dataset.
 #' @param disease_ontology_set Current disease ontology dataset.
 #' @param entity_ontology_set References of ALL entities, approved or not
-#'   (column disease_ontology_id_version).
+#'   (column disease_ontology_id_version). With the columns hgnc_id,
+#'   hpo_mode_of_inheritance_term and ndd_phenotype, remappings that would create
+#'   a duplicate entity are found as well.
 #' @param blocking_versions Version ids whose loss needs a curator, i.e. those of
 #'   publicly visible entities. NULL means every referenced version.
 #' @return A list with:
 #'   \describe{
 #'     \item{auto_fixes}{Tibble of remappings with columns old_version,
 #'       new_version, fix_type ("id_fingerprint" or "name_fingerprint").}
-#'     \item{critical}{Current rows without a successor that block the update.}
+#'     \item{critical}{Current rows that block the update, with a column reason:
+#'       "no_successor", or "duplicate_entity" when moving the entity to the
+#'       successor would make it equal to another entity.}
+#'     \item{accepted}{Like critical, but the row is inactive already: an earlier
+#'       Force Apply kept it. Still open for a curator, no reason to block again.}
 #'     \item{retained}{Current rows without a successor that only hidden entities
 #'       use; `refresh_disease_ontology_set()` keeps them as inactive rows.}
-#'     \item{summary}{List with total_affected, auto_fixable, truly_critical and
-#'       retained counts.}
+#'     \item{summary}{List with total_affected, auto_fixable, truly_critical, accepted
+#'       and retained counts.}
 #'   }
 #' @export
 identify_critical_ontology_changes <- function(disease_ontology_set_update,
@@ -95,22 +135,33 @@ identify_critical_ontology_changes <- function(disease_ontology_set_update,
     hgnc_id = lost$hgnc_id,
     hpo_mode_of_inheritance_term = lost$hpo_mode_of_inheritance_term
   )
-  fixable <- !is.na(auto_fixes$new_version)
+  has_successor <- !is.na(auto_fixes$new_version)
+  fixable <- has_successor & !auto_fixes$old_version %in% ontology_colliding_fixes(
+    auto_fixes[has_successor, ], entity_ontology_set
+  )
   auto_fixes <- auto_fixes[fixable, ]
-  unresolved <- tibble::as_tibble(lost[!fixable, , drop = FALSE])
-  blocking <- is.null(blocking_versions) |
+  unresolved <- tibble::as_tibble(lost) |>
+    dplyr::mutate(reason = ifelse(has_successor, "duplicate_entity", "no_successor")) |>
+    dplyr::filter(!fixable)
+  visible <- is.null(blocking_versions) |
     unresolved$disease_ontology_id_version %in% blocking_versions
-  critical <- unresolved[blocking, ]
-  retained <- unresolved[!blocking, ]
+  # Only a row that is gone can stay as it is; one with a new meaning cannot.
+  kept_before <- (unresolved[["is_active"]] %||% rep(1, nrow(unresolved))) %in% 0 &
+    !unresolved$disease_ontology_id_version %in% update$disease_ontology_id_version
+  critical <- unresolved[visible & !kept_before, ]
+  accepted <- unresolved[visible & kept_before, ]
+  retained <- unresolved[!visible, ]
 
   list(
     auto_fixes = auto_fixes,
     critical = critical,
+    accepted = accepted,
     retained = retained,
     summary = list(
       total_affected = sum(gone | repurposed | renamed),
       auto_fixable = nrow(auto_fixes),
       truly_critical = nrow(critical),
+      accepted = nrow(accepted),
       retained = nrow(retained)
     )
   )

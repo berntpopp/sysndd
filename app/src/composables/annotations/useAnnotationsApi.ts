@@ -222,7 +222,7 @@ export async function submitPublicationRefresh(
 
 export type OntologyJobResult =
   | { kind: 'blocked'; state: OntologyBlockedState }
-  | { kind: 'ok'; autoFixesApplied: number }
+  | { kind: 'ok'; autoFixesApplied: number; conflictingEntities: number }
   | null;
 
 export async function fetchOntologyJobResult(jobId: string): Promise<OntologyJobResult> {
@@ -237,6 +237,7 @@ export async function fetchOntologyJobResult(jobId: string): Promise<OntologyJob
   const result = statusData?.result;
   if (!result) return null;
   const resultStatus = unwrapValue(result?.status);
+  const conflicts = Number(unwrapValue(result.conflicting_entity_count)) || 0;
 
   if (resultStatus === 'blocked') {
     const unwrapRows = (rows: Array<Record<string, unknown>> = []) =>
@@ -259,6 +260,8 @@ export async function fetchOntologyJobResult(jobId: string): Promise<OntologyJob
         critical_count: (unwrapValue(result.critical_count) as number) || 0,
         auto_fixable_count: (unwrapValue(result.auto_fixable_count) as number) || 0,
         total_affected: (unwrapValue(result.total_affected) as number) || 0,
+        accepted_open_count: Number(unwrapValue(result.accepted_open_count)) || 0,
+        conflicting_entity_count: conflicts,
         critical_entities: unwrapRows(
           (result.critical_entities as Array<Record<string, unknown>>) || []
         ),
@@ -268,7 +271,7 @@ export async function fetchOntologyJobResult(jobId: string): Promise<OntologyJob
   }
 
   const applied = Number(unwrapValue(result?.auto_fixes_applied)) || 0;
-  return { kind: 'ok', autoFixesApplied: applied };
+  return { kind: 'ok', autoFixesApplied: applied, conflictingEntities: conflicts };
 }
 
 export interface OntologyDictionaryStatus {

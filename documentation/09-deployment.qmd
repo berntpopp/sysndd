@@ -271,7 +271,19 @@ If a source really shrank, set the variable named in the error message in `.env`
 
 The HGNC update prepares the new genes in temporary tables (about 15 seconds) and then swaps the gene table and the symbol lookup in one transaction. Saving an entity waits for that swap, about two seconds. Genes that HGNC withdrew stay in the table while an entity uses them, and a known coordinate is kept when Ensembl does not answer.
 
-An OMIM update keeps the version id of every existing disease row. Rows that entities still use but OMIM no longer lists stay as inactive records. The first update after this release may be blocked for review more often than usual: it also reports ids whose gene or inheritance changed in earlier updates.
+An OMIM update keeps the version id of every existing disease row. Rows that entities still use but OMIM no longer lists stay as inactive records. A gene or inheritance that OMIM leaves blank keeps its last known value.
+
+An update is blocked when an entity's disease has no successor, or when the successor would make two entities equal. Rows that an administrator accepted with Force Apply are listed in later results as `accepted_open_entities` and do not block again.
+
+Updates before this release numbered the rows of a disease by position, so an id could change to another gene or inheritance while entities used it. The update cannot tell this from the ids alone. It therefore lists every active entity whose own gene or inheritance differs from its disease row, in the job result as `conflicting_entities` (`GET /api/jobs/<job_id>/status?result_mode=full`), with a suggested version when exactly one row of the disease has the entity's gene and inheritance. It never changes these entities. To check and correct them:
+
+```bash
+docker exec sysndd-api-1 Rscript /app/scripts/repair-entity-disease-versions.R --report=/tmp/conflicts.csv   # dry run
+docker exec sysndd-api-1 Rscript /app/scripts/repair-entity-disease-versions.R --apply --only=12,345         # after a backup
+make cache-clear
+```
+
+Read the report before using `--apply`. A curator may have chosen another inheritance than OMIM on purpose; leave such entities out with `--exclude`. A conflict in the gene is almost always an error.
 
 Download budgets follow the per-source pattern above: `EXTERNAL_PROXY_HGNC_*`, `EXTERNAL_PROXY_OMIM_*`, `EXTERNAL_PROXY_HPO_*`, `EXTERNAL_PROXY_MONDO_*`, `EXTERNAL_PROXY_COMPARISONS_*`, `EXTERNAL_PROXY_ZENODO_*` and `EXTERNAL_PROXY_GNOMAD_TSV_*` (gnomAD constraint table). Their defaults are minutes, not seconds. The global `EXTERNAL_PROXY_TIMEOUT_SECONDS`, `EXTERNAL_PROXY_MAX_SECONDS` and `EXTERNAL_PROXY_MAX_TRIES` do not change them; only the per-source variables do.
 
