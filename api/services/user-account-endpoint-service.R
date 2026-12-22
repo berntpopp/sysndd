@@ -75,7 +75,10 @@ svc_user_approval_apply <- function(req, res, user_table, user_id_approval, stat
 
   # Sanitize the stored user_name before logging: a legacy row predating the
   # signup control-char guard could otherwise forge log lines (#535 S8).
-  log_info("User approved: user_id={user_id_approval}, user_name={sanitize_log_value(user_table$user_name)}, by={req$user_id}")
+  log_info(
+    "User approved",
+    user_id = user_id_approval, user_name = sanitize_log_value(user_table$user_name), by = req$user_id
+  )
 
   email_result <- svc_user_send_approval_email(approval)
 
