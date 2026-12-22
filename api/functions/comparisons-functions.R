@@ -130,7 +130,7 @@ resolve_hgnc_symbols <- function(symbols, conn) {
   start_time <- Sys.time()
 
   # An empty lookup resolves nothing: treat it like a missing one. It is filled
-  # by the next HGNC update (hgnc_rebuild_symbol_lookup()).
+  # by the next HGNC update (hgnc_replace_gene_table()).
   lookup_exists <- tryCatch(
     nrow(DBI::dbGetQuery(conn, "SELECT 1 FROM hgnc_symbol_lookup LIMIT 1")) > 0,
     error = function(e) FALSE

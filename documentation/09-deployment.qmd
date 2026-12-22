@@ -269,7 +269,7 @@ If a source really shrank, set the variable named in the error message in `.env`
 - `IMPORT_MIN_ROWS_MONDO_TERMS`, `IMPORT_MIN_ROWS_MONDO_SSSOM`, `IMPORT_MIN_ROWS_MONDO_SSSOM_FULL`
 - `IMPORT_MIN_ROWS_DISEASE_ONTOLOGY_SET`
 
-The HGNC update writes the gene table and the symbol lookup in one transaction, which takes about a minute. Genes that HGNC withdrew stay in the table while an entity uses them, and a known coordinate is kept when Ensembl does not answer.
+The HGNC update prepares the new genes in temporary tables (about 15 seconds) and then swaps the gene table and the symbol lookup in one transaction. Saving an entity waits for that swap, about two seconds. Genes that HGNC withdrew stay in the table while an entity uses them, and a known coordinate is kept when Ensembl does not answer.
 
 An OMIM update keeps the version id of every existing disease row. Rows that entities still use but OMIM no longer lists stay as inactive records. The first update after this release may be blocked for review more often than usual: it also reports ids whose gene or inheritance changed in earlier updates.
 
