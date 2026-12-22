@@ -42,6 +42,8 @@ if (!is.null(dw$workdir)) {
   setwd(dw$workdir)
 }
 
+log_formatter(log_formatter_fields)
+
 pool <- bootstrap_create_pool(dw)
 on.exit(pool::poolClose(pool), add = TRUE)
 

@@ -4,7 +4,6 @@
 # Usage:
 #   source("core/logging_sanitizer.R")
 #   log_info("Request received", request = sanitize_request(req))
-#   log_debug("User data", user = sanitize_user(user_table))
 
 # Define sensitive field names that should be redacted in logs
 # Case-insensitive matching is used when sanitizing
@@ -81,7 +80,7 @@ sanitize_request <- function(req) {
 
   # Build safe request object with only safe fields
   req_safe <- list(
-    PATH_INFO = req$PATH_INFO %||% NA_character_,
+    PATH_INFO = req$.full_path %||% req$PATH_INFO %||% NA_character_,
     REQUEST_METHOD = req$REQUEST_METHOD %||% NA_character_,
     # The query string can carry tokens/credentials in legacy transitional
     # flows; never retain it raw in logs (LOW-3).
@@ -162,38 +161,4 @@ sanitize_post_body_for_log <- function(req) {
     },
     error = function(e) "[PARSE_ERROR]"
   )
-}
-
-#' Sanitize user data for safe logging
-#'
-#' Handles both data.frame and list representations of user data.
-#' Replaces sensitive fields (password, token) with "[REDACTED]".
-#'
-#' @param user User data (data.frame or list)
-#' @return Sanitized user data safe for logging
-#' @examples
-#' sanitize_user(list(user_id = 1, password = "secret"))
-#' # Returns: list(user_id = 1, password = "[REDACTED]")
-sanitize_user <- function(user) {
-  if (is.null(user)) {
-    return(NULL)
-  }
-
-  if (is.data.frame(user)) {
-    # Data frame - sanitize column values
-    user_safe <- user
-    sensitive_columns <- intersect(tolower(names(user_safe)), tolower(SENSITIVE_FIELDS))
-    for (col in names(user_safe)) {
-      if (tolower(col) %in% tolower(SENSITIVE_FIELDS)) {
-        user_safe[[col]] <- "[REDACTED]"
-      }
-    }
-    return(user_safe)
-  } else if (is.list(user)) {
-    # List - use recursive sanitization
-    return(sanitize_object(user))
-  } else {
-    # Unknown type - return as-is
-    return(user)
-  }
 }

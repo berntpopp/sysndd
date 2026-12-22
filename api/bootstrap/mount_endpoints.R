@@ -155,76 +155,12 @@ bootstrap_mount_endpoints <- function(api_spec, pool, logging_temp_file) {
     plumber::pr_mount("/api/disease", mount_endpoint("endpoints/disease_mapping_endpoints.R")) %>%
     plumber::pr_mount("/api/curate/variation", mount_endpoint("endpoints/curate_variation_endpoints.R")) %>%
     ####################################################################
-    # preroute / postroute hooks for timing & logging
+    # preroute / postroute hooks for timing & logging (core/request_logging.R)
     ####################################################################
-    plumber::pr_hook("preroute", function() {
-      external_proxy_request_reset() # #344: zero the per-request external-time accumulator
-      tictoc::tic()
+    plumber::pr_hook("preroute", function(req) {
+      request_logging_preroute(req)
     }) %>%
     plumber::pr_hook("postroute", function(req, res) {
-      end <- tictoc::toc(quiet = TRUE)
-
-      # Sanitize the request before logging
-      safe_req <- sanitize_request(req)
-
-      safe_post_body <- sanitize_post_body_for_log(req)
-
-      log_entry <- paste(
-        convert_empty(req$REMOTE_ADDR),
-        convert_empty(req$HTTP_USER_AGENT),
-        convert_empty(req$HTTP_HOST),
-        convert_empty(req$REQUEST_METHOD),
-        convert_empty(req$PATH_INFO),
-        "[redacted]",
-        safe_post_body,
-        convert_empty(res$status),
-        round(end$toc - end$tic, digits = getOption("digits", 5)),
-        sep = ";",
-        collapse = ""
-      )
-      # #344: structured, greppable per-request timing with external-time attribution
-      duration_ms <- (end$toc - end$tic) * 1000
-      external_ms <- external_proxy_request_total_ms()
-      slow_threshold_ms <- suppressWarnings(as.numeric(Sys.getenv("API_SLOW_REQUEST_MS", "2000")))
-      if (is.na(slow_threshold_ms) || slow_threshold_ms <= 0) slow_threshold_ms <- 2000
-      structured_timing <- paste0(
-        "[request-timing] ",
-        "lane=", api_lane(),
-        " method=", convert_empty(req$REQUEST_METHOD),
-        " path=", convert_empty(req$PATH_INFO),
-        " status=", convert_empty(res$status),
-        " duration_ms=", as.integer(round(duration_ms)),
-        " external_ms=", as.integer(round(external_ms)),
-        " slow=", tolower(as.character(duration_ms >= slow_threshold_ms))
-      )
-
-      # Detect health checks, metrics, and OPTIONS probes to bypass DB logging (#668)
-      raw_path <- convert_empty(req$PATH_INFO)
-      is_probe <- grepl("^/(api/)?health", raw_path) ||
-        raw_path %in% c("/metrics", "/api/metrics") ||
-        identical(req$REQUEST_METHOD, "OPTIONS")
-
-      if (is_probe) {
-        log_debug(skip_formatter(log_entry))
-        log_debug(skip_formatter(structured_timing))
-      } else {
-        log_info(skip_formatter(log_entry))
-        log_info(skip_formatter(structured_timing))
-
-        # Write log entry to DB with sanitized data
-        log_message_to_db(
-          address         = convert_empty(req$REMOTE_ADDR),
-          agent           = convert_empty(req$HTTP_USER_AGENT),
-          host            = convert_empty(req$HTTP_HOST),
-          request_method  = convert_empty(req$REQUEST_METHOD),
-          path            = raw_path,
-          query           = "[redacted]",
-          post            = safe_post_body,
-          status          = convert_empty(res$status),
-          duration        = round(end$toc - end$tic, digits = getOption("digits", 5)),
-          file            = logging_temp_file,
-          modified        = Sys.time()
-        )
-      }
+      request_logging_postroute(req, res, logging_temp_file)
     })
 }

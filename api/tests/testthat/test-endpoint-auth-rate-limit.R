@@ -257,6 +257,8 @@ test_that("mounted auth exceptions never send credentials to error logging", {
          local = FALSE)
   source(file.path(auth_rate_limit_api_dir(), "core", "logging_sanitizer.R"),
          local = FALSE)
+  source(file.path(auth_rate_limit_api_dir(), "core", "middleware.R"),
+         local = FALSE)
   source(file.path(auth_rate_limit_api_dir(), "core", "filters.R"),
          local = FALSE)
 
