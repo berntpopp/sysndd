@@ -206,7 +206,13 @@ function(req,
          page_size = "10",
          fspec = "gene_name,gene_symbol,gene_normalized_id,hgnc_id,publication_count,entities_count,is_novel,oldest_pub_date,observed,background_count,enrichment_ratio,npmi,fisher_p,fdr_bh,pmids", # nolint: line_length_linter
          format = "json") {
-  res$serializer <- serializers[[format]]
+  # fisher_p and fdr_bh are often far below 0.0001, which the shared JSON serializer
+  # would send as 0.
+  res$serializer <- if (identical(format, "json")) {
+    plumber::serializer_json(digits = NA)
+  } else {
+    serializers[[format]]
+  }
   final_list <- svc_publication_pubtator_genes(
     req, res,
     sort = sort, filter = filter, fields = fields,

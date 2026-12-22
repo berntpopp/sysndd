@@ -116,10 +116,27 @@ test_that("structuredContent serialized by the transport equals the text mirror"
   mcp_patch_mcptools_http(version = "9.9.9")
   to_json <- get("to_json", envir = asNamespace("mcptools"))
 
-  response <- mcp_tool_result_response(1L, list(schema_version = "1.2", value = NULL, rows = list()), version = "9.9.9")
+  payload <- list(
+    schema_version = "1.2", value = NULL, rows = list(),
+    term = list(fdr = 4e-5, p_value = 0.00049)
+  )
+  response <- mcp_tool_result_response(1L, payload, version = "9.9.9")
   structured <- jsonlite::fromJSON(to_json(response$result$structuredContent), simplifyVector = FALSE)
   mirror <- jsonlite::fromJSON(response$result$content[[1]]$text, simplifyVector = FALSE)
   expect_identical(structured, mirror)
+  # Equal is not enough: both copies must hold the value that was computed.
+  for (copy in list(structured, mirror)) {
+    expect_identical(copy$result$term$fdr, 4e-5)
+    expect_identical(copy$result$term$p_value, 0.00049)
+  }
+})
+
+test_that("the text of a tool result keeps small p-values", {
+  source_mcp_gts()
+  text <- mcp_serialize_result(list(fdr = 4e-5, p_value = 0.00049))
+  parsed <- jsonlite::fromJSON(unclass(text)[[1]])
+  expect_identical(parsed$fdr, 4e-5)
+  expect_identical(parsed$p_value, 0.00049)
 })
 
 test_that("an unknown argument to a no-parameter tool is a named invalid_input", {

@@ -174,8 +174,11 @@ mcp_patch_mcptools_http <- function(version = mcp_server_version()) {
   environment(patched) <- environment()
   assignInNamespace("handle_http_request", patched, ns = "mcptools")
   # The transport serializes structuredContent; keep JSON null as null so it
-  # equals the content[] text mirror (GTS-CORE-ENV-01).
-  null_safe_to_json <- function(x, ...) jsonlite::toJSON(x, ..., auto_unbox = TRUE, null = "null", na = "null")
+  # equals the content[] text mirror (GTS-CORE-ENV-01). digits = NA for the same
+  # reason: the default of four decimals turns an FDR of 4e-5 into 0.
+  null_safe_to_json <- function(x, ...) {
+    jsonlite::toJSON(x, ..., auto_unbox = TRUE, digits = NA, null = "null", na = "null")
+  }
   assignInNamespace("to_json", null_safe_to_json, ns = "mcptools")
   TRUE
 }

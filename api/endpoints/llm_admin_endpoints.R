@@ -99,7 +99,7 @@ function(req, res) {
 #* - per_page: Items per page
 #*
 #* @tag llm-admin
-#* @serializer json list(na="string")
+#* @serializer json list(na="string", digits=NA)
 #* @get /cache/summaries
 function(req, res, cluster_type = NULL, validation_status = NULL,
          page = NULL, per_page = NULL, limit = NULL, offset = NULL) {
@@ -224,7 +224,7 @@ function(req, res, cluster_type = "all", force = FALSE) {
 #* - per_page: Items per page
 #*
 #* @tag llm-admin
-#* @serializer json list(na="string")
+#* @serializer json list(na="string", digits=NA)
 #* @get /logs
 function(req, res, cluster_type = NULL, status = NULL, from_date = NULL, to_date = NULL,
          page = NULL, per_page = NULL, limit = NULL, offset = NULL) {
