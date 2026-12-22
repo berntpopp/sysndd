@@ -77,7 +77,7 @@ make_service_sandbox <- function() {
     port = 3306L
   )
 
-  env$check_duplicate_job <- function(operation, params) {
+  env$check_active_job_by_type <- function(operation) {
     list(duplicate = FALSE, existing_job_id = NULL)
   }
   env$create_job <- function(operation, params) {
@@ -183,7 +183,7 @@ test_that("svc_backup_list surfaces list_backup_files() failures as 500", {
 })
 
 # -----------------------------------------------------------------------------
-# svc_backup_create: duplicate / capacity / happy path
+# svc_backup_create: duplicate / happy path
 # -----------------------------------------------------------------------------
 
 test_that("svc_backup_create returns 202 with job id and headers on success", {
@@ -200,7 +200,7 @@ test_that("svc_backup_create returns 202 with job id and headers on success", {
 
 test_that("svc_backup_create returns 409 when a backup is already running", {
   env <- make_service_sandbox()
-  env$check_duplicate_job <- function(operation, params) {
+  env$check_active_job_by_type <- function(operation) {
     list(duplicate = TRUE, existing_job_id = "existing-job-xyz")
   }
   res <- make_mock_res()
@@ -211,21 +211,8 @@ test_that("svc_backup_create returns 409 when a backup is already running", {
   expect_equal(result$existing_job_id, "existing-job-xyz")
 })
 
-test_that("svc_backup_create returns 503 + Retry-After when job capacity is exceeded", {
-  env <- make_service_sandbox()
-  env$create_job <- function(operation, params) {
-    list(error = "CAPACITY_EXCEEDED", retry_after = 30L, message = "All workers busy")
-  }
-  res <- make_mock_res()
-  result <- env$svc_backup_create(admin_req(), res)
-
-  expect_equal(res$status, 503L)
-  expect_equal(result$error, "CAPACITY_EXCEEDED")
-  expect_equal(res$headers[["Retry-After"]], "30")
-})
-
 # -----------------------------------------------------------------------------
-# svc_backup_restore: filename validation / duplicate / capacity / happy path
+# svc_backup_restore: filename validation / duplicate / happy path
 # -----------------------------------------------------------------------------
 
 test_that("svc_backup_restore returns 400 when filename is missing", {
@@ -265,10 +252,10 @@ test_that("svc_backup_restore returns 404 when the backup file does not exist", 
   expect_equal(result$error, "BACKUP_NOT_FOUND")
 })
 
-test_that("svc_backup_restore returns 409 when a restore is already running for this file", {
+test_that("svc_backup_restore returns 409 when any restore is already running", {
   env <- make_service_sandbox()
   env$file.exists <- function(path) TRUE
-  env$check_duplicate_job <- function(operation, params) {
+  env$check_active_job_by_type <- function(operation) {
     list(duplicate = TRUE, existing_job_id = "active-restore")
   }
   res <- make_mock_res()
@@ -276,19 +263,6 @@ test_that("svc_backup_restore returns 409 when a restore is already running for 
 
   expect_equal(res$status, 409L)
   expect_equal(result$error, "RESTORE_IN_PROGRESS")
-})
-
-test_that("svc_backup_restore returns 503 + Retry-After when job capacity is exceeded", {
-  env <- make_service_sandbox()
-  env$file.exists <- function(path) TRUE
-  env$create_job <- function(operation, params) {
-    list(error = "CAPACITY_EXCEEDED", retry_after = 15L)
-  }
-  res <- make_mock_res()
-  result <- env$svc_backup_restore(admin_req(body = list(filename = "backup-2026-04-01.sql.gz")), res)
-
-  expect_equal(res$status, 503L)
-  expect_equal(res$headers[["Retry-After"]], "15")
 })
 
 test_that("svc_backup_restore returns 202 with job id on success", {

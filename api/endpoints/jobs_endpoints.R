@@ -7,6 +7,7 @@
 #   POST /api/jobs/clustering/submit - Submit functional clustering job
 #   POST /api/jobs/phenotype_clustering/submit - Submit phenotype clustering job
 #   GET /api/jobs/<job_id>/status - Poll job status and retrieve results
+#   POST /api/jobs/<job_id>/cancel - Cancel a queued or running job (Administrator)
 #
 # Dependencies:
 #   - pool (global database connection pool)
@@ -171,4 +172,26 @@ function(req, res, limit = 20) {
 #* @get /<job_id>/status
 function(job_id, result_mode = "summary", req, res) {
   svc_job_get_status(job_id, result_mode, req, res)
+}
+
+## -------------------------------------------------------------------##
+## Job Cancellation
+## -------------------------------------------------------------------##
+
+#* Cancel Job
+#*
+#* A queued job, or a failed job waiting for a retry, is cancelled immediately
+#* (200). A running job is asked to stop (202) when its type allows it; poll the
+#* status URL until it reports `cancelled`. Requires Administrator role.
+#*
+#* @tag jobs
+#* @serializer json list(na="string", auto_unbox=TRUE)
+#* @response 200 Cancelled
+#* @response 202 Running job asked to stop
+#* @response 404 Unknown job
+#* @response 409 The job is finished, or its type cannot be stopped while running
+#* @post /<job_id>/cancel
+function(job_id, req, res) {
+  require_role(req, res, "Administrator")
+  svc_job_cancel(job_id, req, res)
 }

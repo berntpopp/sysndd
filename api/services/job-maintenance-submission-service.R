@@ -14,7 +14,7 @@
 # marshal a `db_config` into the job payload. Their durable handlers
 # (.async_job_run_hgnc_update / comparisons_update_async) resolve DB creds at
 # run time from the worker's runtime config via `async_job_db_connect()`, so no
-# password is ever persisted in `async_jobs.request_payload_json`. They also
+# password is ever persisted in `async_jobs.request_payload_json`. All three
 # dedupe via job-type single-flight (`async_job_service_duplicate_by_type()`),
 # not a payload hash, so a full-table-replace maintenance job never runs
 # concurrently — including across a deploy that changes its payload schema.
@@ -32,6 +32,21 @@
 #' @return List payload for the `json` serializer.
 #' @export
 svc_job_submit_ontology_update <- function(res) {
+  # Job-type single-flight, like the two submissions below. The payload carries
+  # the HGNC and inheritance tables, so its hash changes with the data and cannot
+  # recognise a second submission.
+  dup_check <- async_job_service_duplicate_by_type("ontology_update")
+  if (dup_check$duplicate) {
+    res$status <- 409
+    res$setHeader("Location", paste0("/api/jobs/", dup_check$existing_job_id, "/status"))
+    return(list(
+      error = "DUPLICATE_JOB",
+      message = "Ontology update job already running",
+      existing_job_id = dup_check$existing_job_id,
+      status_url = paste0("/api/jobs/", dup_check$existing_job_id, "/status")
+    ))
+  }
+
   # Extract all database data before durable submission.
   # Database connections cannot cross process boundaries
 
@@ -48,19 +63,6 @@ svc_job_submit_ontology_update <- function(res) {
     dplyr::select(hpo_mode_of_inheritance_term, hpo_mode_of_inheritance_term_name) %>%
     dplyr::collect()
 
-  # Check for duplicate job (ontology update has no params variation)
-  dup_check <- check_duplicate_job("ontology_update", list(operation = "ontology_update"))
-  if (dup_check$duplicate) {
-    res$status <- 409
-    res$setHeader("Location", paste0("/api/jobs/", dup_check$existing_job_id, "/status"))
-    return(list(
-      error = "DUPLICATE_JOB",
-      message = "Ontology update job already running",
-      existing_job_id = dup_check$existing_job_id,
-      status_url = paste0("/api/jobs/", dup_check$existing_job_id, "/status")
-    ))
-  }
-
   # Create async job
   result <- create_job(
     operation = "ontology_update",
@@ -69,13 +71,6 @@ svc_job_submit_ontology_update <- function(res) {
       mode_of_inheritance_list = mode_of_inheritance_list
     )
   )
-
-  # Check capacity
-  if (!is.null(result$error)) {
-    res$status <- 503
-    res$setHeader("Retry-After", as.character(result$retry_after))
-    return(result)
-  }
 
   # Success - return HTTP 202 Accepted
   res$status <- 202
@@ -119,13 +114,6 @@ svc_job_submit_hgnc_update <- function(res) {
     params = list()
   )
 
-  # Check capacity
-  if (!is.null(result$error)) {
-    res$status <- 503
-    res$setHeader("Retry-After", as.character(result$retry_after))
-    return(result)
-  }
-
   # Success - return HTTP 202 Accepted
   res$status <- 202
   res$setHeader("Location", paste0("/api/jobs/", result$job_id, "/status"))
@@ -167,13 +155,6 @@ svc_job_submit_comparisons_update <- function(res) {
     operation = "comparisons_update",
     params = list()
   )
-
-  # Check capacity
-  if (!is.null(result$error)) {
-    res$status <- 503
-    res$setHeader("Retry-After", as.character(result$retry_after))
-    return(result)
-  }
 
   # Success - return HTTP 202 Accepted
   res$status <- 202

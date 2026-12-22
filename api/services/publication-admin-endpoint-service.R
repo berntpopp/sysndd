@@ -290,46 +290,44 @@ svc_publication_pubtator_update <- function(req, res, query,
 #'
 #' `require_role()`, the `query == ""` 400 check, and the duplicate-job 409
 #' short-circuit (`check_duplicate_job()`) all stay in the endpoint shell;
-#' this covers job creation and the capacity-503 / accepted-202 response.
+#' this covers job creation and the accepted-202 response.
 #'
 #' @param req,res Plumber request/response.
 #' @param query The search query for PubTator.
 #' @param max_pages Maximum pages to fetch (already coerced to integer).
 #' @param clear_old Hard update flag (already coerced to logical).
 #' @param q_hash Precomputed query hash (from the shell's duplicate check).
-#' @param submit_fn Injectable job submitter (default [create_job()]).
-#' @return List with job_id/status/etc (202), or the capacity error body (503).
+#' @param submit_fn Injectable job submitter (default [async_job_service_submit()]).
+#' @return List with job_id/status/etc (202).
 #' @export
 svc_publication_pubtator_update_submit <- function(req, res, query, max_pages, clear_old, q_hash,
-                                                     submit_fn = create_job) {
-  result <- submit_fn(
-    operation = "pubtator_update",
-    params = list(
+                                                     submit_fn = async_job_service_submit) {
+  submitted <- submit_fn(
+    job_type = "pubtator_update",
+    request_payload = list(
       query = query,
       max_pages = max_pages,
       clear_old = clear_old,
       query_hash = q_hash
-    )
+    ),
+    # Must equal what the endpoint's duplicate check looks for. The page limit is
+    # not part of it: a second run of the same query repeats the same pages.
+    hash_payload = list(query_hash = q_hash, clear_old = clear_old)
   )
-
-  if (!is.null(result$error)) {
-    res$status <- 503
-    res$setHeader("Retry-After", as.character(result$retry_after))
-    return(result)
-  }
+  job_id <- submitted$job$job_id[[1]]
 
   res$status <- 202
-  res$setHeader("Location", paste0("/api/jobs/", result$job_id, "/status"))
+  res$setHeader("Location", paste0("/api/jobs/", job_id, "/status"))
   res$setHeader("Retry-After", "5")
   estimated_seconds <- round(max_pages * 2.5)
 
   list(
-    job_id = result$job_id,
-    status = result$status,
+    job_id = job_id,
+    status = "accepted",
     query = query,
     max_pages = max_pages,
     estimated_seconds = estimated_seconds,
-    status_url = paste0("/api/jobs/", result$job_id, "/status")
+    status_url = paste0("/api/jobs/", job_id, "/status")
   )
 }
 

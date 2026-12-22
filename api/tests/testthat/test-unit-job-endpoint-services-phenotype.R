@@ -34,89 +34,21 @@ source(file.path(api_dir, "tests", "testthat", "job-endpoint-services-fixtures.R
 ## job-phenotype-submission-service.R
 ## -------------------------------------------------------------------##
 
-job_endpoint_phenotype_single_entity_pool <- function(env) {
-  job_endpoint_fake_pool(env, list(
-    ndd_entity_view = tibble::tibble(
-      entity_id = 1L, hgnc_id = "HGNC:1", symbol = "GENE1",
-      ndd_phenotype = 1L, category = "Definitive"
-    ),
-    ndd_entity_review = tibble::tibble(
-      review_id = 1L, entity_id = 1L, is_primary = 1L, review_approved = 1L
-    ),
-    ndd_review_phenotype_connect = tibble::tibble(
-      review_id = 1L, entity_id = 1L, modifier_id = 1L, is_active = 1L,
-      phenotype_id = "HP:0001250", hpo_mode_of_inheritance_term_name = "AD"
-    ),
-    modifier_list = tibble::tibble(modifier_id = 1L, modifier_name = "present"),
-    phenotype_list = tibble::tibble(phenotype_id = "HP:0001250", HPO_term = "Seizures")
-  ))
-}
-
-test_that("direct-sourced phenotype submission resolves syndromicity helpers", {
-  env <- job_endpoint_source_service("job-phenotype-submission-service.R")
-
-  expect_true(exists(
-    "syndromicity_supplementary_counts",
-    envir = env,
-    mode = "function",
-    inherits = FALSE
-  ))
-  expect_true(exists(
-    "phenotype_mca_assert_supplementary_layout",
-    envir = env,
-    mode = "function",
-    inherits = FALSE
-  ))
-})
-
-test_that("phenotype clustering: review set is gated on is_primary AND review_approved", {
-  env <- job_endpoint_source_service("job-phenotype-submission-service.R")
-  env$pool <- job_endpoint_fake_pool(env, list(
-    ndd_entity_view = tibble::tibble(
-      entity_id = c(1L, 2L), hgnc_id = c("HGNC:1", "HGNC:2"), symbol = c("GENE1", "GENE2"),
-      ndd_phenotype = c(1L, 1L), category = c("Definitive", "Definitive")
-    ),
-    # review_id 1: primary + approved (kept). review_id 2: primary but NOT
-    # approved (must be dropped). review_id 3: approved but NOT primary
-    # (must be dropped) — the #3/Codex-PR-2 guard this test protects.
-    ndd_entity_review = tibble::tibble(
-      review_id = c(1L, 2L, 3L), entity_id = c(1L, 1L, 2L),
-      is_primary = c(1L, 1L, 0L), review_approved = c(1L, 0L, 1L)
-    ),
-    ndd_review_phenotype_connect = tibble::tibble(
-      review_id = c(1L, 2L, 3L), entity_id = c(1L, 1L, 2L), modifier_id = c(1L, 1L, 1L),
-      is_active = c(1L, 1L, 1L),
-      phenotype_id = c("HP:0001250", "HP:0004322", "HP:0001250"),
-      hpo_mode_of_inheritance_term_name = c("AD", "AD", "AD")
-    ),
-    modifier_list = tibble::tibble(modifier_id = 1L, modifier_name = "present"),
-    phenotype_list = tibble::tibble(
-      phenotype_id = c("HP:0001250", "HP:0004322"), HPO_term = c("Seizures", "Short stature")
+# The service reads its matrix through the shared snapshot input builder, whose
+# approved-reviews gate is covered in test-unit-phenotype-clustering-approved-guard.R.
+job_endpoint_stub_phenotype_input <- function(env) {
+  env$generate_phenotype_cluster_input <- function(categories = "Definitive") {
+    testthat::expect_equal(categories, "Definitive")
+    list(
+      matrix = data.frame(Seizures = "yes", row.names = "1"),
+      entity_gene_map = tibble::tibble(entity_id = 1L, hgnc_id = "HGNC:1", symbol = "GENE1")
     )
-  ))
-  env$check_duplicate_job <- function(...) list(duplicate = FALSE)
-  env$async_job_capacity_exceeded <- function(...) FALSE
-  env$async_job_active_count <- function(...) 0L
-  captured_params <- NULL
-  env$create_job <- function(operation, params) {
-    captured_params <<- params
-    list(job_id = "job-x", status = "accepted", estimated_seconds = 30)
   }
-  req <- list(user = list(user_id = NULL))
-  res <- job_endpoint_fake_res()
-
-  env$svc_job_submit_phenotype_clustering(req, res)
-
-  # Only review_id 1 (primary + approved) survives the gather step; review 2
-  # (unapproved) and review 3 (not primary) must never reach the clustering
-  # input, even though review 2 is attached to the same (otherwise-included)
-  # entity_id as review 1.
-  expect_equal(captured_params$ndd_entity_review_tbl$review_id, 1L)
-})
+}
 
 test_that("phenotype clustering: duplicate job returns 409 with Location", {
   env <- job_endpoint_source_service("job-phenotype-submission-service.R")
-  env$pool <- job_endpoint_phenotype_single_entity_pool(env)
+  job_endpoint_stub_phenotype_input(env)
   env$check_duplicate_job <- function(...) list(duplicate = TRUE, existing_job_id = "dup-pheno")
   req <- list(user = list(user_id = NULL))
   res <- job_endpoint_fake_res()
@@ -134,7 +66,7 @@ test_that("phenotype clustering: cache hit stores a completed job without callin
     .package = "memoise"
   )
   env <- job_endpoint_source_service("job-phenotype-submission-service.R")
-  env$pool <- job_endpoint_phenotype_single_entity_pool(env)
+  job_endpoint_stub_phenotype_input(env)
   env$check_duplicate_job <- function(...) list(duplicate = FALSE)
   env$gen_mca_clust_obj_mem <- function(df) {
     tibble::tibble(cluster = 1L, identifiers = list(tibble::tibble(entity_id = "1")))
@@ -146,7 +78,7 @@ test_that("phenotype clustering: cache hit stores a completed job without callin
   }
   create_job_called <- FALSE
   env$create_job <- function(...) create_job_called <<- TRUE
-  req <- list(user = list(user_id = 7L))
+  req <- list(user_id = 7L)
   res <- job_endpoint_fake_res()
 
   out <- env$svc_job_submit_phenotype_clustering(req, res)
@@ -161,7 +93,7 @@ test_that("phenotype clustering: capacity guard (503) then a cache miss under ca
   req <- list(user = list(user_id = NULL))
 
   env <- job_endpoint_source_service("job-phenotype-submission-service.R")
-  env$pool <- job_endpoint_phenotype_single_entity_pool(env)
+  job_endpoint_stub_phenotype_input(env)
   env$check_duplicate_job <- function(...) list(duplicate = FALSE)
   env$async_job_capacity_exceeded <- function(...) TRUE
   env$async_job_active_count <- function(...) 5L
@@ -185,40 +117,16 @@ test_that("phenotype clustering: capacity guard (503) then a cache miss under ca
   # estimated_seconds is hardcoded to 60 for the new-submit response (matches
   # the original handler, which does not thread through create_job's value).
   expect_equal(out$estimated_seconds, 60)
-  expect_setequal(
-    names(create_job_params),
-    c(
-      "ndd_entity_view_tbl", "ndd_entity_review_tbl",
-      "ndd_review_phenotype_connect_tbl", "modifier_list_tbl",
-      "phenotype_list_tbl", "categories"
-    )
-  )
-})
-
-test_that("phenotype clustering service source keeps is_primary filters paired with review_approved", {
-  # Defense-in-depth mirror of test-unit-phenotype-clustering-approved-guard.R
-  # (which scans endpoints/jobs_endpoints.R) now that the logic lives here.
-  src <- readLines(file.path(get_api_dir(), "services", "job-phenotype-submission-service.R"), warn = FALSE)
-  body <- paste(src, collapse = "\n")
-  matches <- gregexpr("filter\\([^)]*is_primary[^)]*\\)", body)[[1]]
-  if (matches[1] != -1) {
-    lens <- attr(matches, "match.length")
-    for (i in seq_along(matches)) {
-      frag <- substr(body, matches[i], matches[i] + lens[i] - 1)
-      expect_true(grepl("review_approved", frag),
-                  info = paste("is_primary filter without review_approved:", frag))
-    }
-  }
-  succeed()
+  # The worker reads the tables itself; the row stores the request only.
+  expect_equal(create_job_params, list(categories = "Definitive"))
 })
 
 test_that("phenotype clustering: admission throttle runs FIRST, before collecting tables", {
-  # #535 S6 BLOCKER fix: the phenotype path otherwise collects five whole tables and
+  # #535 S6 BLOCKER fix: the phenotype path otherwise reads five tables and
   # builds the MCA matrix before admission. A blocked caller must touch nothing.
   env <- job_endpoint_source_service("job-phenotype-submission-service.R")
   pool_touched <- FALSE
-  env$pool <- structure(list(), class = "trap_pool")
-  env$tbl.trap_pool <- function(src, from, ...) {
+  env$generate_phenotype_cluster_input <- function(...) {
     pool_touched <<- TRUE
     stop("DB must not be touched when the throttle blocks")
   }

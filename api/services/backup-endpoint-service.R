@@ -18,15 +18,9 @@
 # The job payload carries NO DB credential (#535 P1-1); the worker resolves it
 # at run time via async_job_worker_db_config().
 
-#' Shared 202/503 response shaping for the /create and /restore job
+#' Shared 202 response shaping for the /create and /restore job
 #' submissions, which differ only in the create_job() operation/params.
 .svc_backup_job_response <- function(res, result) {
-  if (!is.null(result$error)) {
-    res$status <- 503
-    res$setHeader("Retry-After", as.character(result$retry_after))
-    return(result)
-  }
-
   res$status <- 202
   res$setHeader("Location", paste0("/api/jobs/", result$job_id, "/status"))
   res$setHeader("Retry-After", "5")
@@ -126,9 +120,10 @@ svc_backup_list <- function(req, res, page = 1, sort = "newest", limit = NULL, o
 
 # ---- Backup Creation: POST /create ----
 # Submits a durable `backup_create` job via create_job(); 409 when a backup is
-# already in progress, 503 when job capacity is exceeded.
+# already in progress. The check goes by job type: the payload holds a
+# time-stamped file name, so two submissions never have the same hash.
 svc_backup_create <- function(req, res) {
-  dup_check <- check_duplicate_job("backup_create", list())
+  dup_check <- check_active_job_by_type("backup_create")
   if (dup_check$duplicate) {
     res$status <- 409
     return(list(
@@ -156,7 +151,7 @@ svc_backup_create <- function(req, res) {
 
 # ---- Backup Restore: POST /restore ----
 # Validates the filename (path-traversal + extension guard, existence),
-# guards against a concurrent restore for the same file, then submits a
+# guards against any restore that is already queued or running, then submits a
 # backup_restore job whose executor always takes a pre-restore safety
 # backup before running the actual restore (BKUP-05).
 svc_backup_restore <- function(req, res) {
@@ -187,13 +182,13 @@ svc_backup_restore <- function(req, res) {
     ))
   }
 
-  # Check for duplicate restore job
-  dup_check <- check_duplicate_job("backup_restore", list(filename = filename))
+  # One restore at a time, whatever file it reads: they all replace the database.
+  dup_check <- check_active_job_by_type("backup_restore")
   if (dup_check$duplicate) {
     res$status <- 409
     return(list(
       error = "RESTORE_IN_PROGRESS",
-      message = "A restore operation is already running for this backup",
+      message = "A restore operation is already running",
       existing_job_id = dup_check$existing_job_id
     ))
   }

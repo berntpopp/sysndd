@@ -163,3 +163,41 @@ clustering_result_meta <- function(base, provenance, weight_channel) {
     if (!is.null(provenance)) provenance else list(),
     list(effective_fingerprint = list(weight_channel = weight_channel)))
 }
+
+#' External term-page link per STRING enrichment category.
+#'
+#' Constant lookup joined onto the categories of a functional clustering result.
+clustering_category_links <- function() {
+  tibble::tribble(
+    ~value,              ~link,
+    "COMPARTMENTS",      "https://www.ebi.ac.uk/QuickGO/term/",
+    "Component",         "https://www.ebi.ac.uk/QuickGO/term/",
+    "DISEASES",          "https://disease-ontology.org/term/",
+    "Function",          "https://www.ebi.ac.uk/QuickGO/term/",
+    "HPO",               "https://hpo.jax.org/browse/term/",
+    "InterPro",          "http://www.ebi.ac.uk/interpro/entry/InterPro/",
+    "KEGG",              "https://www.genome.jp/dbget-bin/www_bget?",
+    "Keyword",           "https://www.uniprot.org/keywords/",
+    "NetworkNeighborAL", "https://string-db.org/cgi/network?input_query_species=9606&network_cluster_id=",
+    "Pfam",              "https://www.ebi.ac.uk/interpro/entry/pfam/",
+    "PMID",              "https://www.ncbi.nlm.nih.gov/search/all/?term=",
+    "Process",           "https://www.ebi.ac.uk/QuickGO/term/",
+    "RCTM",              "https://reactome.org/content/detail/R-",
+    "SMART",             "http://www.ebi.ac.uk/interpro/entry/smart/",
+    "TISSUES",           "https://ontobee.org/ontology/BTO?iri=http://purl.obolibrary.org/obo/",
+    "WikiPathways",      "https://www.wikipathways.org/index.php/Pathway:"
+  )
+}
+
+#' Add the gene identifiers back to the entity-level phenotype clusters.
+#'
+#' @param clusters Result of `gen_mca_clust_obj()`: one row per cluster with a
+#'   nested `identifiers` tibble holding `entity_id`.
+#' @param entity_gene_map Tibble with entity_id, hgnc_id and symbol.
+phenotype_clusters_with_genes <- function(clusters, entity_gene_map) {
+  clusters |>
+    tidyr::unnest(identifiers) |>
+    dplyr::mutate(entity_id = as.integer(entity_id)) |>
+    dplyr::left_join(entity_gene_map, by = "entity_id") |>
+    tidyr::nest(identifiers = c(entity_id, hgnc_id, symbol))
+}

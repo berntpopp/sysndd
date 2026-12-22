@@ -1,12 +1,13 @@
 # api/services/job-query-endpoint-service.R
 #
-# Bodies of the two read-only job query handlers, extracted from
+# Bodies of the job query and cancel handlers, extracted from
 # endpoints/jobs_endpoints.R (issue #346, Wave 3, Task 5):
-#   GET /api/jobs/history            (Administrator only)
-#   GET /api/jobs/<job_id>/status    (public summary; full requires access)
+#   GET  /api/jobs/history            (Administrator only)
+#   GET  /api/jobs/<job_id>/status    (public summary; full requires access)
+#   POST /api/jobs/<job_id>/cancel    (Administrator only)
 #
-# The `require_role(req, res, "Administrator")` gate for /history stays in the
-# endpoint shell (byte-identical). /status has no `require_role()` call in the
+# The `require_role(req, res, "Administrator")` gates for /history and /cancel
+# stay in the endpoint shell. /status has no `require_role()` call in the
 # original handler — its access control is the inline `result_mode`/
 # `can_read_full_job_result()` branching below, preserved verbatim.
 
@@ -119,4 +120,44 @@ svc_job_get_status <- function(job_id, result_mode = "summary", req, res) {
 
   res$status <- 200
   return(status)
+}
+
+#' Cancel a job.
+#'
+#' @param job_id Character job id.
+#' @param req Plumber request (reads `req$user_id`).
+#' @param res Plumber response, mutated in place (status).
+#' @return List payload for the `json` serializer.
+#' @export
+svc_job_cancel <- function(job_id, req, res) {
+  outcome <- async_job_service_cancel(job_id, cancelled_by = req$user_id)
+
+  if (is.null(outcome$status)) {
+    res$status <- 404
+    return(list(
+      error = "JOB_NOT_FOUND",
+      message = paste0("Job '", job_id, "' not found or expired")
+    ))
+  }
+  if (!outcome$cancelled) {
+    res$status <- 409
+    return(list(
+      error = "JOB_NOT_CANCELLABLE",
+      message = if (identical(outcome$status, "running")) {
+        "This job type cannot be stopped once it is running"
+      } else {
+        sprintf("The job can no longer be cancelled (status: %s)", outcome$status)
+      },
+      job_id = job_id,
+      status = outcome$status
+    ))
+  }
+
+  # A running job is only asked to stop, so its cancellation is still pending.
+  res$status <- if (identical(outcome$status, "cancelled")) 200 else 202
+  list(
+    job_id = job_id,
+    status = outcome$status,
+    status_url = paste0("/api/jobs/", job_id, "/status")
+  )
 }

@@ -10,8 +10,6 @@
 # Load required packages for this module
 # Note: uuid, digest, and durable async-job helpers are loaded at bootstrap.
 
-# NOTE: LLM batch generator loaded at END of file (after create_job is defined)
-
 ## -------------------------------------------------------------------##
 # Core Functions
 ## -------------------------------------------------------------------##
@@ -46,6 +44,11 @@ create_job <- function(operation, params) {
     status = "accepted",
     estimated_seconds = 30
   )
+}
+
+# A SQL NULL arrives as NA, which `%||%` keeps; treat it like a missing value.
+.job_text_or <- function(value, default) {
+  if (is.null(value) || is.na(value)) default else as.character(value)
 }
 
 #' Get the status of a job
@@ -102,7 +105,7 @@ get_job_status <- function(job_id, result_mode = "summary") {
     return(list(
       job_id = job_id,
       status = "running",
-      step = job$progress_message[[1]] %||% get_progress_message(job$job_type[[1]]),
+      step = .job_text_or(job$progress_message[[1]], get_progress_message(job$job_type[[1]])),
       progress = progress_data,
       estimated_seconds = round(remaining),
       retry_after = 5
@@ -153,7 +156,7 @@ get_job_status <- function(job_id, result_mode = "summary") {
       result = NULL,
       error = list(
         code = "CANCELLED",
-        message = job$last_error_message[[1]] %||% "Job was cancelled"
+        message = .job_text_or(job$last_error_message[[1]], "Job was cancelled")
       )
     ))
   }
@@ -168,8 +171,8 @@ get_job_status <- function(job_id, result_mode = "summary") {
     },
     result = NULL,
     error = list(
-      code = job$last_error_code[[1]] %||% "EXECUTION_ERROR",
-      message = job$last_error_message[[1]] %||% "Job execution failed"
+      code = .job_text_or(job$last_error_code[[1]], "EXECUTION_ERROR"),
+      message = .job_text_or(job$last_error_message[[1]], "Job execution failed")
     )
   )
 }
@@ -241,22 +244,6 @@ check_duplicate_job <- function(operation, params) {
 #' @export
 check_active_job_by_type <- function(operation, params = NULL) {
   async_job_service_duplicate_by_type(operation)
-}
-
-#' Compatibility no-op for the removed in-memory cleanup cycle
-#'
-#' @return Integer count of removed jobs (invisible).
-#' @export
-cleanup_old_jobs <- function() {
-  invisible(0L)
-}
-
-#' Compatibility no-op for the removed in-memory cleanup scheduler
-#'
-#' @param interval_seconds Interval between cleanup runs in seconds
-#' @export
-schedule_cleanup <- function(interval_seconds = 3600) {
-  invisible(interval_seconds)
 }
 
 #' Get Job History
@@ -336,32 +323,6 @@ get_job_history <- function(limit = 20) {
 
   rownames(result) <- NULL
   result
-}
-
-## -------------------------------------------------------------------##
-# Load LLM Batch Generator (AFTER create_job is defined)
-## -------------------------------------------------------------------##
-
-# Load LLM batch generator - must be AFTER create_job definition
-# because trigger_llm_batch_generation() calls create_job()
-if (file.exists("functions/llm-batch-generator.R")) {
-  message("[job-manager] Loading llm-batch-generator.R...")
-  tryCatch(
-    {
-      source("functions/llm-batch-generator.R", local = FALSE)
-      message("[job-manager] llm-batch-generator.R loaded successfully")
-      message(
-        "[job-manager] trigger_llm_batch_generation exists: ",
-        exists("trigger_llm_batch_generation", mode = "function")
-      )
-      message("[job-manager] llm_batch_executor exists: ", exists("llm_batch_executor", mode = "function"))
-    },
-    error = function(e) {
-      message("[job-manager] ERROR loading llm-batch-generator.R: ", conditionMessage(e))
-    }
-  )
-} else {
-  message("[job-manager] llm-batch-generator.R NOT FOUND")
 }
 
 ## -------------------------------------------------------------------##

@@ -85,7 +85,7 @@ make_backup_sandbox <- function(role = "Administrator") {
     port = 3306L
   )
 
-  env$check_duplicate_job <- function(operation, params) {
+  env$check_active_job_by_type <- function(operation) {
     list(duplicate = FALSE, existing_job_id = NULL)
   }
   env$create_job <- function(operation, params) {

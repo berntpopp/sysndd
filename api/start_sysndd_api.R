@@ -130,9 +130,6 @@ nest_pubtator_gene_tibble_mem  <- memoised$nest_pubtator_gene_tibble_mem
 ## -------------------------------------------------------------------##
 worker_context <- bootstrap_setup_workers()
 
-# Hourly job cleanup (schedule_cleanup defined in functions/job-manager.R).
-schedule_cleanup(3600)
-
 ## -------------------------------------------------------------------##
 # 9) Mount endpoints + filters onto the root router.
 ## -------------------------------------------------------------------##

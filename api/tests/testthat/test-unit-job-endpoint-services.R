@@ -110,7 +110,7 @@ test_that("functional clustering: cache hit stores a completed job without calli
   env$create_job <- function(...) {
     create_job_called <<- TRUE
   }
-  req <- list(argsBody = list(genes = list("HGNC:1")), user = list(user_id = 42L))
+  req <- list(argsBody = list(genes = list("HGNC:1")), user_id = 42L)
   res <- job_endpoint_fake_res()
 
   out <- env$svc_job_submit_functional_clustering(req, res)
@@ -156,6 +156,11 @@ test_that("functional clustering: capacity guard (503) then a cache miss under c
 
   env$async_job_capacity_exceeded <- function(...) FALSE
   captured <- NULL
+  checked_payload <- NULL
+  env$check_duplicate_job <- function(operation, params) {
+    checked_payload <<- params
+    list(duplicate = FALSE)
+  }
   # Cache-miss path calls `async_job_service_submit()` directly (not
   # `create_job()`, which is arity-guarded at exactly `(operation, params)`)
   # so it can thread a provenance-free `hash_payload` override alongside the
@@ -179,25 +184,22 @@ test_that("functional clustering: capacity guard (503) then a cache miss under c
     names(captured$request_payload),
     # #574 D2: every submit path now carries a `provenance` block; explicit/
     # no-arg submits still omit `category_filter` (asserted separately below).
-    c("genes", "algorithm", "category_links", "string_id_table", "provenance")
+    c("genes", "algorithm", "provenance")
   )
   expect_false("category_filter" %in% names(captured$request_payload))
 
-  # Codex round-3 fix: the dedup HASH payload must exclude `provenance` (and
-  # any absent `category_filter`) so the dedup identity stays byte-identical
-  # to pre-#574, even though the STORED request payload
-  # (`captured$request_payload`, asserted above) still carries `provenance`.
+  # The stored payload carries `provenance`; the dedup identity must not, and it
+  # must be exactly what the duplicate check hashed.
   expect_false("provenance" %in% names(captured$hash_payload))
   expect_false("category_filter" %in% names(captured$hash_payload))
   expect_identical(
     captured$hash_payload,
     list(
       genes = captured$request_payload$genes,
-      algorithm = captured$request_payload$algorithm,
-      category_links = captured$request_payload$category_links,
-      string_id_table = captured$request_payload$string_id_table
+      algorithm = captured$request_payload$algorithm
     )
   )
+  expect_identical(captured$hash_payload, checked_payload)
 })
 
 test_that("functional clustering: admission throttle runs FIRST, before any DB/cache work", {
