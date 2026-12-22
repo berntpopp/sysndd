@@ -13,8 +13,8 @@ export const SERVER_SHELL_PARAM = 'app-refresh';
 
 /** Tested by the service worker against path and query of a page request. */
 export const NAVIGATION_DENYLIST: RegExp[] = [
-  // Not part of the app: the server answers these itself.
-  /^\/(?:api|mcp|alb)(?:[/?]|$)/,
+  // Not part of the app: the server answers these itself. (`/mcp` is an app page.)
+  /^\/(?:api|alb)(?:[/?]|$)/,
   // Files such as /sitemap.xml and /robots.txt. Gene symbols may contain a dot,
   // so this names the file types.
   /^[^?]*\.(?:xml|txt|json|pdf|csv|xlsx|zip|gz)(?:\?|$)/i,

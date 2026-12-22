@@ -7,8 +7,6 @@ describe('NAVIGATION_DENYLIST', () => {
   it.each([
     '/api/gene?page_size=10',
     '/api/__docs__/',
-    '/mcp',
-    '/mcp?x=1',
     '/alb/',
     '/sitemap.xml',
     '/robots.txt',
@@ -18,7 +16,7 @@ describe('NAVIGATION_DENYLIST', () => {
   it.each([
     '/',
     '/API',
-    '/mcp-info',
+    '/mcp',
     '/Genes/ARID1B',
     '/Genes/A.B',
     '/Genes?filter=contains(any,a.xml)',
