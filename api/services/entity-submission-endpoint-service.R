@@ -70,49 +70,19 @@ svc_entity_create_finalize <- function(create_data, publications, direct_approva
     }
   )
 
-  # Prepare phenotypes
-  phenotypes <- NULL
-  if (length(compact(create_data$review$phenotypes)) > 0) {
-    phenotypes_raw <- tibble::as_tibble(create_data$review$phenotypes)
-    if ("value" %in% colnames(phenotypes_raw)) {
-      phenotypes <- phenotypes_raw %>%
-        mutate(
-          phenotype_id = sapply(value, function(x) {
-            parts <- strsplit(as.character(x), "-")[[1]]
-            if (length(parts) >= 2) paste(parts[2:length(parts)], collapse = "-") else x
-          }),
-          modifier_id = sapply(value, function(x) {
-            parts <- strsplit(as.character(x), "-")[[1]]
-            if (length(parts) >= 1) parts[1] else NA
-          })
-        ) %>%
-        dplyr::select(phenotype_id, modifier_id)
-    } else if (all(c("phenotype_id", "modifier_id") %in% colnames(phenotypes_raw))) {
-      phenotypes <- phenotypes_raw
-    }
-  }
-
-  # Prepare variation ontology
-  variation_ontology <- NULL
-  if (length(compact(create_data$review$variation_ontology)) > 0) {
-    vario_raw <- tibble::as_tibble(create_data$review$variation_ontology)
-    if ("value" %in% colnames(vario_raw)) {
-      variation_ontology <- vario_raw %>%
-        mutate(
-          vario_id = sapply(value, function(x) {
-            parts <- strsplit(as.character(x), "-")[[1]]
-            if (length(parts) >= 2) paste(parts[2:length(parts)], collapse = "-") else x
-          }),
-          modifier_id = sapply(value, function(x) {
-            parts <- strsplit(as.character(x), "-")[[1]]
-            if (length(parts) >= 1) parts[1] else NA
-          })
-        ) %>%
-        dplyr::select(vario_id, modifier_id)
-    } else if (all(c("vario_id", "modifier_id") %in% colnames(vario_raw))) {
-      variation_ontology <- vario_raw
-    }
-  }
+  # Same parsing and lookup checks as a review save: a malformed or unknown term
+  # is a 400 before any write, not a foreign key error halfway through.
+  phenotypes <- review_write_normalize_ontology(create_data$review$phenotypes, "phenotype_id")
+  variation_ontology <- review_write_normalize_ontology(
+    create_data$review$variation_ontology, "vario_id"
+  )
+  review_write_validate_lookup_ids(phenotypes$phenotype_id, "phenotype_list", "phenotype_id", pool)
+  review_write_validate_lookup_ids(
+    variation_ontology$vario_id, "variation_ontology_list", "vario_id", pool
+  )
+  review_write_validate_lookup_ids(
+    c(phenotypes$modifier_id, variation_ontology$modifier_id), "modifier_list", "modifier_id", pool
+  )
 
   # --- Transactional creation (all-or-nothing via service layer) ---
   result <- svc_entity_create_full(

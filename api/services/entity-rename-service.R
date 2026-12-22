@@ -116,9 +116,7 @@ svc_entity_rename_full <- function(rename_data, user_id, pool) {
   )
   duplicate <- svc_entity_check_duplicate(destination, pool)
   if (!is.null(duplicate)) {
-    return(list(status = 409,
-                message = "Conflict. Destination quadruple already exists.",
-                entry = duplicate))
+    return(svc_entity_duplicate_response(duplicate))
   }
 
   # Cheap precondition check, deliberately OUTSIDE the transaction and
@@ -269,6 +267,10 @@ svc_entity_rename_full <- function(rename_data, user_id, pool) {
       ))
     },
     db_transaction_error = function(e) {
+      race <- svc_entity_duplicate_race(e, destination, pool)
+      if (!is.null(race)) {
+        return(race)
+      }
       logger::log_error(
         "Rename transaction failed - all changes rolled back",
         old_entity_id = old_entity_id,

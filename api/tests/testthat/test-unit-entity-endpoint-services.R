@@ -30,6 +30,7 @@ source_api_file("functions/review-repository.R", local = FALSE)
 source_api_file("services/entity-service.R", local = FALSE)
 source_api_file("services/entity-read-endpoint-service.R", local = FALSE)
 source_api_file("functions/publication-endpoint-helpers.R", local = FALSE)
+source_api_file("functions/review-write-payload.R", local = FALSE)
 source_api_file("services/entity-submission-endpoint-service.R", local = FALSE)
 
 # generate_tibble_fspec_mem is normally bound at API startup from
@@ -459,6 +460,10 @@ test_that("GET /entity/<id>/status and /review send a missing comment as JSON nu
 # approval, 201/cache invalidation (svc_entity_create_full is mocked)
 # =============================================================================
 
+# No database here: accept every id. test-integration-curation-copy-on-write.R
+# and test-integration-entity-create.R cover the real lookups.
+review_write_validate_lookup_ids <- function(...) invisible(TRUE)
+
 make_create_data <- function(phenotypes = NULL, variation_ontology = NULL) {
   list(
     entity = list(
@@ -496,7 +501,7 @@ test_that("svc_entity_create_finalize normalizes modifier-phenotype value pairs"
   expect_s3_class(captured$phenotypes, "tbl_df")
   expect_setequal(colnames(captured$phenotypes), c("phenotype_id", "modifier_id"))
   expect_setequal(captured$phenotypes$phenotype_id, c("HP:0001249", "HP:0000252"))
-  expect_setequal(captured$phenotypes$modifier_id, c("1", "0"))
+  expect_setequal(as.character(captured$phenotypes$modifier_id), c("1", "0"))
 })
 
 test_that("svc_entity_create_finalize normalizes modifier-vario value pairs", {
@@ -520,7 +525,7 @@ test_that("svc_entity_create_finalize normalizes modifier-vario value pairs", {
   # value itself (pre-existing behavior, unchanged by this refactor) — strip
   # names before comparing.
   expect_equal(unname(captured$variation_ontology$vario_id), "VariO:0002")
-  expect_equal(unname(captured$variation_ontology$modifier_id), "2")
+  expect_equal(as.character(captured$variation_ontology$modifier_id), "2")
 })
 
 test_that("svc_entity_create_finalize server-attributes approving_user_id only when direct_approval is TRUE", {
