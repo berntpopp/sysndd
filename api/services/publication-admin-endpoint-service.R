@@ -196,7 +196,8 @@ svc_publication_pubtator_update_submit <- function(req, res, query, max_pages, c
     ),
     # Must equal what the endpoint's duplicate check looks for. The page limit is
     # not part of it: a second run of the same query repeats the same pages.
-    hash_payload = list(query_hash = q_hash, clear_old = clear_old)
+    hash_payload = list(query_hash = q_hash, clear_old = clear_old),
+    submitted_by = req$user_id
   )
   job_id <- submitted$job$job_id[[1]]
 

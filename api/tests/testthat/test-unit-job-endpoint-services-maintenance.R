@@ -86,7 +86,8 @@ for (job_endpoint_spec in job_endpoint_maintenance_specs) {
     new_job_id <- paste0(job_endpoint_spec$op, "-1")
     create_job_operation <- NULL
     create_job_params <- NULL
-    env$create_job <- function(operation, params) {
+    env$create_job <- function(operation, params, submitted_by = NULL) {
+
       create_job_operation <<- operation
       create_job_params <<- params
       list(job_id = new_job_id, status = "accepted", estimated_seconds = 30)

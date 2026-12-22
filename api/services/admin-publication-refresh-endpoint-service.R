@@ -156,7 +156,8 @@ svc_admin_publication_refresh_submit <- function(req, res,
 
   result <- create_job_fn(
     operation = "publication_refresh",
-    params = list(pmids = pmids)
+    params = list(pmids = pmids),
+    submitted_by = req$user_id
   )
 
   result$estimated_seconds <- estimated_seconds
