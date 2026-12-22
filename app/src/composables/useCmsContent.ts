@@ -83,7 +83,7 @@ export function useCmsContent() {
         // Don't set error for 404 - it's expected when API isn't set up
         return false;
       }
-      error.value = err instanceof Error ? err.message : 'Failed to load content';
+      error.value = extractApiErrorMessage(err, 'Failed to load content');
       apiAvailable.value = false;
       return false;
     } finally {

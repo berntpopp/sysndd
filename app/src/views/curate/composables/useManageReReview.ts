@@ -73,7 +73,6 @@ export interface UseManageReReviewDeps {
   announce: (message: string, politeness?: 'polite' | 'assertive') => void;
 }
 
-/** Pull `response.data.message` off an unknown (axios) error, strict-safely. */
 export function useManageReReview(deps: UseManageReReviewDeps) {
   const { onToast, announce } = deps;
 
@@ -259,8 +258,8 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
       previewBoundaryGene.value = null;
       previewGeneCount.value = 0;
       previewEntityCount.value = 0;
-    } catch (_e) {
-      onToast('Failed to load available entities', 'Error', 'danger');
+    } catch (e) {
+      onToast(e, 'Failed to load available entities', 'danger');
     } finally {
       isLoadingEntities.value = false;
     }
