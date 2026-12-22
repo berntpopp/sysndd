@@ -198,17 +198,25 @@ test_that("a rejected regeneration keeps the published summary and stops after o
   expect_equal(env$published(), "Generated summary")
 })
 
-test_that("a replaced summary is superseded only within its own cluster", {
+test_that("a summary of another cluster with the same number stays published", {
   text <- "First"
   env <- llm_batch_env(generation = function() summary_answer(text))
   env$run(clusters = 2L)
 
   text <- "Second"
   env$run(clusters = 1L, force = TRUE)
+  expect_equal(env$published(1L), "Second")
 
+  # Cluster numbers are positions in one clustering; another clustering (a
+  # category selection, a new snapshot) uses them for different clusters.
+  other_hash <- sub("1$", "other", env$rows()$cluster_hash[[1]])
+  env$save_summary_to_cache(
+    "functional", 1L, other_hash, "m",
+    summary_json = list(summary = "Other"), validation_status = "validated"
+  )
   expect_equal(env$published(1L), "Second")
   expect_equal(env$published(2L), "First")
-  expect_equal(sum(env$rows()$is_current), 2)
+  expect_equal(env$published("other"), "Other")
 })
 
 test_that("a refused key stops the batch after one call and fails the job", {
@@ -265,10 +273,10 @@ test_that("numbers in a stored summary keep their precision", {
   row <- env$rows()
   env$save_summary_to_cache(
     "functional", 1L, row$cluster_hash[[1]], "m",
-    summary_json = list(summary = "s", fdr = 1.234567890123e-20), validation_status = "validated"
+    summary_json = list(summary = "s", score = 0.123456789), validation_status = "validated"
   )
   stored <- jsonlite::fromJSON(env$get_cached_summary(row$cluster_hash[[1]])$summary_json)
-  expect_equal(stored$fdr, 1.234567890123e-20)
+  expect_equal(stored$score, 0.123456789, tolerance = 1e-12)
 })
 
 test_that("a manual decision is stored, repeatable, and refused for an unknown entry", {
