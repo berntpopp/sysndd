@@ -126,9 +126,10 @@ do not appear in it; the **Unassigned** count at the top of the page shows how m
 Batches created with **Assign later**, and older pre-computed batches, wait unassigned.
 Select a user under **Assign next legacy batch** and select **Assign**. This gives the user
 the lowest-numbered unassigned batch, whether pre-computed or created with **Assign later**,
-and emails them. The message "New batch assigned successfully." confirms it. **Assign**
-stays disabled until you select a user, and it works only when the **Unassigned** count is
-above zero.
+and emails them. The message "New batch assigned successfully." confirms it. If the email
+cannot be sent, the batch is still assigned and a warning names the user: tell them yourself,
+and do not assign again. **Assign** stays disabled until you select a user, and it works only
+when the **Unassigned** count is above zero.
 
 To give a specific batch to someone, create it with that user under **Assign to**.
 

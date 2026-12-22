@@ -83,7 +83,8 @@ In the **Review Application** dialog, check under **Application Details**:
 The message "User approved successfully." confirms the approval.
 
 SysNDD then activates the account and emails the applicant a temporary password with a
-link to the login page.
+link to the login page. Applicants who already set a password themselves keep it; their
+email only says that they can sign in.
 
 For an application that needs no role change, select **Approve user** (check mark) in the
 table. The **Approve User** dialog names the role the person will receive. Select
@@ -113,6 +114,9 @@ account under **Administration › Manage user**.
   Ask an Administrator.
 - **Approval fails with "User account already active."** Another [Curator]{.role} approved
   the application first. Select the refresh button to update the queue.
+- **"The account is active, but no email could be sent to …"** The approval is saved. Tell
+  the person yourself, and that **Forgot your password?** on the login page lets them choose
+  a password.
 - **The applicant did not receive the email.** Ask them to check their spam folder, then
   to set a new password with the password reset described in
   [Your account](using-account.qmd).
