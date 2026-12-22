@@ -116,6 +116,20 @@ describe('LlmConfigPanel', () => {
     expect(wrapper.emitted('reset-model')).toHaveLength(1);
   });
 
+  // R sends a missing value as {} or null, depending on how it is written there.
+  it.each([{}, null, ''])('treats %j as no stored model', (selected) => {
+    const wrapper = mountPanel({
+      gemini_configured: true,
+      valid: true,
+      source: 'default',
+      warning: null,
+      selected_model: selected as unknown as string,
+    });
+    expect(wrapper.text()).not.toContain('The selected model is not used');
+    expect(wrapper.text()).not.toContain('[object Object]');
+    expect(wrapper.find('[data-testid="llm-reset-model"]').exists()).toBe(false);
+  });
+
   it('says when the stored model is gone and another one is used', () => {
     const wrapper = mountPanel({
       gemini_configured: true,

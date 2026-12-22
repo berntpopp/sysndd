@@ -244,15 +244,18 @@ export function useAsyncJob(
   /**
    * A failed status request says nothing about the job. Only a definite answer
    * ends the tracking at once; anything else is retried with growing pauses.
+   * @param noAnswer the request succeeded, but the answer is not from the API
    */
-  function handlePollError(err: unknown): void {
+  function handlePollError(err: unknown, noAnswer = false): void {
     const httpStatus = isApiError(err) ? err.response?.status : undefined;
     if (httpStatus === 404) {
       isMissing.value = true;
       giveUp(extractApiErrorMessage(err, 'Job not found'));
       return;
     }
-    if (isApiError(err) && (httpStatus === undefined || httpStatus >= 500 || httpStatus === 429)) {
+    const isTemporary =
+      isApiError(err) && (httpStatus === undefined || httpStatus >= 500 || httpStatus === 429);
+    if (noAnswer || isTemporary) {
       pollFailures += 1;
       if (pollFailures < MAX_POLL_FAILURES) {
         ticksToSkip = Math.min(2 ** (pollFailures - 1), MAX_POLL_PAUSE) - 1;
@@ -287,6 +290,12 @@ export function useAsyncJob(
       // was cancelled — it must not mutate state or stop the new job's polling.
       if (myGen !== pollGeneration) return;
 
+      const nextStatus = unwrapScalar(data?.status);
+      if (data?.error !== 'JOB_NOT_FOUND' && typeof nextStatus !== 'string') {
+        // Without the API, the web server answers with the page of the app.
+        handlePollError(undefined, true);
+        return;
+      }
       pollFailures = 0;
 
       if (data.error === 'JOB_NOT_FOUND') {
@@ -296,7 +305,7 @@ export function useAsyncJob(
       }
 
       // Handle R/Plumber array wrapping
-      status.value = unwrapScalar(data.status) as JobStatus;
+      status.value = nextStatus as JobStatus;
       const stepValue = unwrapScalar(data.step);
       if (stepValue) {
         step.value = String(stepValue);

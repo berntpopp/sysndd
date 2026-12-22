@@ -16,7 +16,7 @@
 
 import { onUnmounted, reactive, ref, watch, type Ref } from 'vue';
 import { useAuth } from '@/composables/useAuth';
-import useFormDraft from '@/composables/useFormDraft';
+import useFormDraft, { formatRelativeTime } from '@/composables/useFormDraft';
 import { registerUnsavedWork } from '@/composables/useUnsavedWork';
 import type { EditSession } from './useEditSession';
 
@@ -42,6 +42,13 @@ interface StoredDraft<Fields> {
   recordId: unknown;
   base: Fields;
   fields: Fields;
+  /** Text kept earlier that nobody had restored or discarded yet. */
+  older?: KeptDraft<Fields>;
+}
+
+interface KeptDraft<Fields> {
+  savedAt: number;
+  draft: StoredDraft<Fields>;
 }
 
 export interface DraftOffer {
@@ -77,8 +84,11 @@ export interface UseEditorDraftOptions<Fields> {
 }
 
 const KEPT_MESSAGE =
-  'You were signed out while you were editing. Your unsaved changes are kept in this browser ' +
+  'Your session ended while you were editing. Your unsaved changes are kept in this browser ' +
   'for 7 days. Sign in again and open the same entity to get them back.';
+const LOST_MESSAGE =
+  'Your session ended while you were editing, and your unsaved changes could not be kept: ' +
+  'the storage of this browser is full or blocked.';
 
 /** Order-independent comparison: the API does not promise an order for lists. */
 function sameFields(a: object, b: object): boolean {
@@ -105,15 +115,25 @@ export function useEditorDraft<Fields extends object>(
     ownerId: () => opened?.ownerId,
   });
   const offer: Ref<DraftOffer | null> = ref(null);
-  let offered: StoredDraft<Fields> | null = null;
+  let offered: KeptDraft<Fields> | null = null;
+  /** A kept text that is in the form again, but not saved yet. */
+  let restored: KeptDraft<Fields> | null = null;
 
-  function forgetOffer(): void {
-    offer.value = null;
-    offered = null;
+  function show(kept: KeptDraft<Fields> | null | undefined): void {
+    offered = kept ?? null;
+    offer.value =
+      kept && opened
+        ? {
+            savedAt: formatRelativeTime(kept.savedAt),
+            changed:
+              kept.draft.recordId !== opened.recordId || !sameFields(kept.draft.base, opened.base),
+          }
+        : null;
   }
 
   function lookForDraft(): void {
-    forgetOffer();
+    show(null);
+    restored = null;
     opened = null;
     const userId = user.value?.user_id?.[0];
     if (session.phase.value !== 'ready') {
@@ -132,38 +152,56 @@ export function useEditorDraft<Fields extends object>(
 
     const draft = stored.loadDraft();
     if (!draft) return;
-    if (sameFields(draft.fields, opened.base)) {
-      // The save had reached the server after all.
-      stored.clearDraft();
-      return;
-    }
-    offered = draft;
-    offer.value = {
-      savedAt: stored.lastSavedFormatted.value ?? '',
-      changed: draft.recordId !== opened.recordId || !sameFields(draft.base, opened.base),
+    let kept: KeptDraft<Fields> | undefined = {
+      savedAt: stored.lastSavedAt.value ?? Date.now(),
+      draft,
     };
+    // Skip a text whose save had reached the server after all.
+    while (kept && sameFields(kept.draft.fields, opened.base)) kept = kept.draft.older;
+    if (kept?.draft !== draft) keep(kept);
+    show(kept);
+  }
+
+  /** Stores what is left after a part of the kept texts is gone. */
+  function keep(kept: KeptDraft<Fields> | undefined): void {
+    if (kept) stored.saveDraft(kept.draft, kept.savedAt);
+    else stored.clearDraft();
   }
 
   function restore(): void {
-    if (offered) write(offered.fields);
+    if (!offered) return;
+    write(offered.draft.fields);
     // Stays stored until it is saved or discarded.
-    forgetOffer();
+    restored = offered;
+    show(offered.draft.older);
   }
 
   function discard(): void {
-    stored.clearDraft();
-    forgetOffer();
+    const older = offered?.draft.older;
+    if (restored) {
+      restored = { ...restored, draft: { ...restored.draft, older } };
+      keep(restored);
+    } else {
+      keep(older);
+    }
+    show(older);
   }
 
   function keepUnsaved(): void {
     if (!opened || session.phase.value !== 'ready' || !isDirty()) return;
     const { recordId, base } = opened;
-    if (stored.saveDraft({ recordId, base, fields: read() })) tellKept(makeToast);
+    const isKept = stored.saveDraft({
+      recordId,
+      base,
+      fields: read(),
+      ...(offered && { older: offered }),
+    });
+    tellOnce(makeToast, isKept);
   }
 
   watch([session.phase, session.target], lookForDraft);
   session.onSaved(() => {
-    if (opened) stored.clearDraft();
+    if (opened) keep(offered ?? undefined);
   });
   onUnmounted(registerUnsavedWork(keepUnsaved));
 
@@ -172,13 +210,14 @@ export function useEditorDraft<Fields extends object>(
 
 let toldJustNow = false;
 /** One message, also when a review and a status are kept together. */
-function tellKept(makeToast: DraftToast): void {
+function tellOnce(makeToast: DraftToast, isKept: boolean): void {
   if (toldJustNow) return;
   toldJustNow = true;
   queueMicrotask(() => {
     toldJustNow = false;
   });
-  makeToast(KEPT_MESSAGE, 'Unsaved changes kept', 'warning', false);
+  if (isKept) makeToast(KEPT_MESSAGE, 'Unsaved changes kept', 'warning', false);
+  else makeToast(LOST_MESSAGE, 'Unsaved changes lost', 'warning', false);
 }
 
 export default useEditorDraft;

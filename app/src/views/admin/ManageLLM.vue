@@ -244,24 +244,33 @@ async function refreshAll() {
   }
 }
 
+/** Shows what is stored, also after a refused change. */
+async function reloadConfig() {
+  try {
+    await fetchConfig();
+  } catch {
+    makeToast('The configuration could not be reloaded', 'Warning', 'warning');
+  }
+}
+
 async function handleModelUpdate(model: string) {
   try {
     await updateModel(model);
     makeToast(`Model updated to ${model}`, 'Success', 'success');
-    await fetchConfig();
-  } catch {
-    makeToast('Failed to update model', 'Error', 'danger');
+  } catch (err) {
+    makeToast(extractApiErrorMessage(err, 'Failed to update model'), 'Error', 'danger');
   }
+  await reloadConfig();
 }
 
 async function handleModelReset() {
   try {
     const result = await resetModel();
     makeToast(result.message, 'Success', 'success');
-    await fetchConfig();
-  } catch {
-    makeToast('Failed to reset model', 'Error', 'danger');
+  } catch (err) {
+    makeToast(extractApiErrorMessage(err, 'Failed to reset model'), 'Error', 'danger');
   }
+  await reloadConfig();
 }
 
 async function handleCacheClear(type: ClusterType | 'all') {
@@ -282,9 +291,11 @@ async function handleRegenerate(type: ClusterType | 'all', force = false) {
     if (result.status !== 'skipped') {
       makeToast('Regeneration job submitted', 'Info', 'info');
     }
-  } catch {
-    regenerationFeedback.value =
-      'Failed to start regeneration. Check your configuration and API logs.';
+  } catch (err) {
+    regenerationFeedback.value = extractApiErrorMessage(
+      err,
+      'Failed to start regeneration. Check your configuration and API logs.'
+    );
     regenerationFeedbackVariant.value = 'danger';
     makeToast('Failed to start regeneration', 'Error', 'danger');
   }

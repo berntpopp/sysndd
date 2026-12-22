@@ -41,7 +41,7 @@ const DEBOUNCE_DELAY = 2000; // 2 seconds after last change
 /**
  * Format relative time for display
  */
-function formatRelativeTime(timestamp: number): string {
+export function formatRelativeTime(timestamp: number): string {
   const now = Date.now();
   const diff = now - timestamp;
   const seconds = Math.floor(diff / 1000);
@@ -64,7 +64,7 @@ function isDraftStale(timestamp: number): boolean {
 }
 
 /** Text of other people's sessions must not stay in a shared browser for ever. */
-function removeStaleDrafts(): void {
+export function removeStaleDrafts(): void {
   const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index));
   for (const key of keys) {
     if (!key?.startsWith(STORAGE_PREFIX)) continue;
@@ -125,15 +125,15 @@ export default function useFormDraft<T>(
   };
 
   /**
-   * Save data to localStorage
+   * Save data to localStorage. Text that was kept earlier keeps its `savedAt`.
    */
-  const saveDraft = (data: T): boolean => {
+  const saveDraft = (data: T, savedAt = Date.now()): boolean => {
     const key = storageKey();
     if (key === null) return false;
     try {
       const draftData: DraftData<T> = {
         metadata: {
-          savedAt: Date.now(),
+          savedAt,
           formKey: currentFormKey(),
         },
         data,

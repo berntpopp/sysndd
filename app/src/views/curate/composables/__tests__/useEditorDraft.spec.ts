@@ -290,6 +290,75 @@ describe('useEditorDraft', () => {
     next.close();
   });
 
+  describe('with an earlier text that nobody answered', () => {
+    /** The session ends twice; the first text was offered but not answered. */
+    async function loseTwice() {
+      await loseSession('first text');
+      signIn(1);
+      await loseSession('second text');
+      signIn(1);
+      const next = editor();
+      await next.open();
+      return next;
+    }
+
+    it('offers both, the newest first', async () => {
+      const next = await loseTwice();
+      next.draft.restore();
+      expect(next.info.value.comment).toBe('second text');
+      expect(next.draft.offer).not.toBeNull();
+      next.draft.restore();
+      expect(next.info.value.comment).toBe('first text');
+      expect(next.draft.offer).toBeNull();
+      next.close();
+    });
+
+    it('discards one at a time', async () => {
+      const next = await loseTwice();
+      next.draft.discard();
+      await next.open();
+      expect(next.draft.offer).not.toBeNull();
+      next.draft.restore();
+      expect(next.info.value.comment).toBe('first text');
+      next.close();
+    });
+
+    it('drops the earlier one without the one in the form', async () => {
+      const next = await loseTwice();
+      next.draft.restore();
+      next.draft.discard();
+      expect(next.info.value.comment).toBe('second text');
+      await next.open();
+      next.draft.restore();
+      expect(next.info.value.comment).toBe('second text');
+      expect(next.draft.offer).toBeNull();
+      next.close();
+    });
+
+    it('still offers it after the other one was saved', async () => {
+      const next = await loseTwice();
+      next.draft.restore();
+      await next.session.save(async () => undefined);
+      await next.open(row({ comment: 'second text' }));
+      expect(next.draft.offer).not.toBeNull();
+      next.draft.restore();
+      expect(next.info.value.comment).toBe('first text');
+      next.close();
+    });
+  });
+
+  it('says so when the browser cannot store the text', async () => {
+    const setItem = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { makeToast } = await loseSession();
+    setItem.mockRestore();
+    log.mockRestore();
+    expect(makeToast).toHaveBeenCalledTimes(1);
+    expect(makeToast.mock.calls[0][0]).toContain('could not be kept');
+  });
+
   it('removes text older than seven days', async () => {
     await loseSession();
     const [key] = storedDrafts();

@@ -51,7 +51,7 @@
         <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
           <small class="text-muted">{{ sourceMessage }}</small>
           <BButton
-            v-if="config?.selected_model"
+            v-if="storedModel"
             variant="outline-secondary"
             size="sm"
             data-testid="llm-reset-model"
@@ -174,11 +174,17 @@ const invalidModelMessage = computed(() => {
   return props.config.warning || `${props.config.current_model} is not allowed.`;
 });
 
+// The API sends a missing value as {} or null.
+const storedModel = computed(() => {
+  const model: unknown = props.config?.selected_model;
+  return typeof model === 'string' ? model : '';
+});
+
 // The stored model was withdrawn; the API names it and the one it uses instead.
 const ignoredSelectionMessage = computed(() => {
-  if (!props.config?.valid || !props.config.selected_model) return '';
+  if (!props.config?.valid || !storedModel.value) return '';
   if (props.config.source === 'admin') return '';
-  return props.config.warning || `${props.config.selected_model} is no longer available.`;
+  return props.config.warning || `${storedModel.value} is no longer available.`;
 });
 
 const sourceMessage = computed(() => {

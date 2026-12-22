@@ -141,6 +141,9 @@ test_that("get_config returns resolved model, available_models, and rate_limit",
   expect_length(result$available_models, 2)
   expect_equal(result$available_models[[1]]$model_id, "gemini-3.5-flash")
   expect_equal(result$rate_limit$capacity, 30)
+  # NULL would reach the page as {} and look like a stored model.
+  body <- jsonlite::toJSON(result, auto_unbox = TRUE, na = "null")
+  expect_match(as.character(body), '"selected_model":null', fixed = TRUE)
 })
 
 test_that("update_config returns 400 with available_models on an invalid model", {

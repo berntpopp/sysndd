@@ -91,6 +91,7 @@ import packageInfo from '../../package.json';
 import SearchCombobox from '@/components/small/SearchCombobox.vue';
 import IconPairDropdownMenu from '@/components/small/IconPairDropdownMenu.vue';
 import { useAuth } from '@/composables/useAuth';
+import { useOtherTabSession } from '@/composables/useOtherTabSession';
 import { signin } from '@/api/auth';
 import { isApiError } from '@/api/client';
 import { requiresSignIn } from '@/router/signInRedirect';
@@ -107,6 +108,7 @@ export default {
     // set by `@/plugins/axios` whenever `useAuth` mutates the token, so the
     // navbar no longer has to read `localStorage.getItem('token')` itself.
     const auth = useAuth();
+    useOtherTabSession();
     return { auth };
   },
   data() {

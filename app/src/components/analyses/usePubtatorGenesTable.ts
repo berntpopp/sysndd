@@ -21,6 +21,7 @@ import { warnAboutCutExport } from '@/utils/exportLimit';
 import {
   applyPubtatorGenePrioritizationFilters,
   createDefaultPubtatorGeneFilter,
+  CUSTOM_CHOICE,
   readPubtatorGenePrioritization,
   type PubtatorGeneFilter,
 } from './pubtatorGeneFilters';
@@ -214,20 +215,25 @@ export function usePubtatorGenesTable(
   // Prioritization filter options.
   const linkedFilter = readPubtatorGenePrioritization(filter.value);
   const minPublications = ref<string>(linkedFilter.minPublications);
-  const pubCountOptions = [
+  // A link can carry a value that the selects do not offer, such as an older cut-off.
+  const linkedOption = (selected: string, text: string) =>
+    selected === CUSTOM_CHOICE ? [{ value: CUSTOM_CHOICE, text }] : [];
+  const pubCountOptions = computed(() => [
     { value: 'all', text: 'All' },
     { value: '2', text: '2+' },
     { value: '5', text: '5+' },
     { value: '10', text: '10+' },
-  ];
+    ...linkedOption(minPublications.value, `${filter.value.publication_count.content}+`),
+  ]);
 
   const dateRange = ref<string>(linkedFilter.dateRangeYears);
-  const dateRangeOptions = [
+  const dateRangeOptions = computed(() => [
     { value: 'all', text: 'All time' },
     { value: '1', text: 'Last 1 year' },
     { value: '2', text: 'Last 2 years' },
     { value: '5', text: 'Last 5 years' },
-  ];
+    ...linkedOption(dateRange.value, `Since ${filter.value.oldest_pub_date.content}`),
+  ]);
 
   // The filter is replaced as a whole when it comes from a link or is cleared.
   watch(filter, (current) => {

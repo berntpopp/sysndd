@@ -71,8 +71,9 @@ svc_llm_admin_get_config <- function() {
     current_model = resolved$model,
     source = resolved$source,
     default_model = resolved$default_model,
-    # The stored selection; NULL when the environment or config decides.
-    selected_model = if (is.na(resolved$admin_model %||% NA)) NULL else resolved$admin_model,
+    # The stored selection; NA (JSON null) when the environment or config decides.
+    # A NULL would become {} in the response.
+    selected_model = resolved$admin_model %||% NA_character_,
     valid = resolved$valid,
     operator_allowed = resolved$operator_allowed,
     warning = resolved$warning,

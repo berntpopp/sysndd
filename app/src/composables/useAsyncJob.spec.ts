@@ -341,6 +341,31 @@ describe('useAsyncJob', () => {
       app.unmount();
     });
 
+    it('keeps tracking when the web server answers with a page instead of the API', async () => {
+      let requests = 0;
+      server.use(
+        http.get('/api/jobs/:job_id/status', () => {
+          requests += 1;
+          if (requests <= 2) return HttpResponse.html('<!doctype html><title>SysNDD</title>');
+          return HttpResponse.json({ status: ['completed'], step: ['Done'] });
+        })
+      );
+      const [job, app] = withSetup(() =>
+        useAsyncJob(statusEndpoint, { pollingInterval: TEST_POLL_MS, timerInterval: TEST_TIMER_MS })
+      );
+
+      job.startJob('long-job');
+      await advanceOnePoll();
+      expect(requests).toBe(1);
+      expect(job.status.value).toBe('accepted');
+      expect(job.isLoading.value).toBe(true);
+
+      for (let tick = 0; tick < 10 && job.isPolling.value; tick += 1) await advanceOnePoll();
+      expect(job.status.value).toBe('completed');
+
+      app.unmount();
+    });
+
     it('reports an unknown status, not a failed job, when the API stays unreachable', async () => {
       let requests = 0;
       server.use(

@@ -31,7 +31,7 @@ See `documentation/09-deployment.qmd` for details.
 - "Approve all" names the entities whose older pending reviews or statuses were dismissed, and the message stays until it is closed.
 - The About editor warns when somebody published a newer version while you were editing, keeps your text, and offers to load the published version instead.
 - End-to-end specs that save, approve, fail and retry through the real curation, user and password screens and check what became public.
-- When the session ends while a review or status is open, the text is kept in the browser and offered again after the same user signs in and opens the same entity. A changed server record is pointed out.
+- When the session ends while a review or status is open, the text is kept in the browser and offered again after the same user signs in and opens the same entity. A changed server record is pointed out. The text is removed after seven days.
 - The re-review table lists batches that wait for a user and shows the name of each batch.
 
 #### Search, filters and statistics
@@ -229,7 +229,7 @@ See `documentation/09-deployment.qmd` for details.
 - The browser's Back button returns to the table state you left, also in the PubTator and curation comparison tables, and analysis filters follow Back and Forward on every visit.
 - Error messages show the explanation of the API instead of a generic text.
 - A network or server error no longer signs you out, and several failed requests at once no longer do so for a session that was just renewed.
-- A tab left open no longer ends a session that you renewed in another tab. After signing out in another tab, a protected page asks for a new sign-in and a public page shows the error, instead of nothing.
+- A tab left open no longer ends a session that you renewed in another tab. When the session ends or somebody else signs in in another tab, a page that needs a sign-in closes at once and keeps unsaved text.
 - A link to the open table with another filter updates the table, not only the address.
 - The user table goes back to its first page when the row it should continue from is gone.
 - After a deployment, the reload button of the notice also installs the waiting new version, so the page no longer stays blank.

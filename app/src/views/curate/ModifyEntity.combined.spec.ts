@@ -18,7 +18,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import { createPinia } from 'pinia';
 import { http, HttpResponse } from 'msw';
-import { bootstrapStubs } from '@/test-utils';
+import { bootstrapStubs, flushRequests } from '@/test-utils';
 import '@/plugins/axios';
 import { server } from '@/test-utils/mocks/server';
 import { primeAuth } from '@/test-utils/primeAuth';
@@ -188,6 +188,38 @@ describe('ModifyEntity — combined Status & Review workflow (#36/#37)', () => {
     await flushPromises();
 
     expect(capturedCombinedProps?.canDirectApprove).toBe(false);
+  });
+
+  it('keeps only the status when the session ends after the review was saved', async () => {
+    primeAuth('admin-token');
+    let reviewsSaved = 0;
+    server.use(
+      http.post('/api/review/create', () => {
+        reviewsSaved += 1;
+        return HttpResponse.json({ status: 200, message: 'OK', entry: { review_id: 9 } });
+      }),
+      http.post('/api/status/create', () => HttpResponse.json({}, { status: 500 }))
+    );
+    const wrapper = await mountView();
+    await seedEntity(wrapper);
+    await (
+      wrapper.vm as unknown as { showCombinedModify: () => Promise<void> }
+    ).showCombinedModify();
+    await flushPromises();
+
+    const panel = wrapper.findComponent(CombinedWorkflowStub);
+    panel.vm.$emit('update:review', { ...(panel.props('review') as object), synopsis: 'new' });
+    panel.vm.$emit('update:form-data', { comment: 'why' });
+    await flushPromises();
+    panel.vm.$emit('submit');
+    await flushRequests();
+    expect(reviewsSaved).toBe(1);
+
+    useAuth().logout();
+    const drafts = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!);
+    expect(drafts.filter((key) => key.includes('status-entity'))).toHaveLength(1);
+    expect(drafts.filter((key) => key.includes('review-entity'))).toHaveLength(0);
+    localStorage.clear();
   });
 
   it('shows the reactivate panel to an Administrator only, not to a Curator (#711)', async () => {

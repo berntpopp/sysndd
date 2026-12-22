@@ -12,6 +12,8 @@ import AppNavbar from './AppNavbar.vue';
 vi.mock('@/api/auth', () => ({
   signin: vi.fn(),
 }));
+// The real one needs BApp around the navbar.
+vi.mock('@/composables/useToast', () => ({ default: () => ({ makeToast: vi.fn() }) }));
 
 const mountNavbar = async (initialPath = '/') => {
   const router = createRouter({

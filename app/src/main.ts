@@ -28,6 +28,7 @@ import * as BvnComponents from './bootstrap-vue-next-components';
 // Import vue-dompurify-html for sanitized HTML rendering
 import VueDOMPurifyHTML from 'vue-dompurify-html';
 
+import { removeStaleDrafts } from '@/composables/useFormDraft';
 import App from './App.vue';
 
 // import router
@@ -39,6 +40,9 @@ import './assets/css/custom.css';
 // Create Vue 3 app instance
 const pinia = createPinia();
 const head = createHead();
+// Kept form texts expire after seven days, also when nobody opens a form again.
+removeStaleDrafts();
+
 const app: VueApp = createApp(App);
 
 // Register axios on Vue 3 app instance (VueAxios via Vue.use doesn't fully transfer)

@@ -59,8 +59,27 @@ describe('pubtatorGeneFilters', () => {
     linked.publication_count.content = '7';
     linked.oldest_pub_date.content = null;
     expect(readPubtatorGenePrioritization(linked, today)).toEqual({
-      minPublications: 'all',
+      minPublications: 'custom',
       dateRangeYears: 'all',
     });
+  });
+
+  it('keeps the cut-off of an older link when the other select changes', () => {
+    const linked = applyPubtatorGenePrioritizationFilters(createDefaultPubtatorGeneFilter(), {
+      minPublications: 'all',
+      dateRangeYears: '2',
+      today: new Date('2026-12-22T12:00:00Z'),
+    });
+    const later = new Date('2027-01-10T12:00:00Z');
+    const { dateRangeYears } = readPubtatorGenePrioritization(linked, later);
+    expect(dateRangeYears).toBe('custom');
+
+    const changed = applyPubtatorGenePrioritizationFilters(linked, {
+      minPublications: '5',
+      dateRangeYears,
+      today: later,
+    });
+    expect(changed.oldest_pub_date.content).toBe('2024-12-22');
+    expect(changed.publication_count.content).toBe('5');
   });
 });
