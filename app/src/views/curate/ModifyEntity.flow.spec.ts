@@ -237,6 +237,24 @@ describe('modify entity page flows', () => {
     });
   });
 
+  it('shows why a rename was refused and keeps the workflow open', async () => {
+    serveReads();
+    const reason = 'The entity has a pending draft. Approve or dismiss it first.';
+    const writes = recordWrites(() => ({
+      status: 409,
+      json: { status: [409], message: [reason] },
+    }));
+    await mountPage();
+    await selectEntity(22);
+    await openWorkflow('Rename disease');
+    await pick('ontology-select', 'MONDO:7', 'Right disease');
+    await submit();
+
+    expect(writes).toHaveLength(1);
+    expect(makeToast.mock.calls.at(-1)).toEqual([reason, 'Error', 'danger']);
+    expect(submitButton().attributes('disabled')).toBeUndefined();
+  });
+
   it('does not send a replacement entity after "replaced by" was unticked', async () => {
     serveReads();
     const writes = recordWrites();
