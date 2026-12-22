@@ -75,8 +75,10 @@
         :dirty="reviewFormHasChanges"
         :user-icon="user_icon"
         :variation-zones="reviewVariationZones"
+        :draft="reviewDraft"
         @show="onReviewModalShow"
         @ok="submitReviewChange"
+        @closed="reviewEdit.close()"
       />
 
       <StatusEditModal
@@ -89,8 +91,10 @@
         :is-saving="statusSaving"
         :dirty="statusFormHasChanges"
         :user-icon="user_icon"
+        :draft="statusDraft"
         @show="onStatusModalShow"
         @ok="submitStatusChange"
+        @closed="statusEdit.close()"
       />
 
       <SubmitConfirmModal
@@ -128,7 +132,7 @@
 </template>
 
 <script>
-import { computed, ref, watch } from 'vue';
+import { computed, getCurrentInstance, ref, watch } from 'vue';
 import { useToast, useColorAndSymbols, useText, useAriaLive } from '@/composables';
 import { useAuth } from '@/composables/useAuth';
 import useStatusForm from '@/views/curate/composables/useStatusForm';
@@ -138,6 +142,8 @@ import useReviewData from './composables/useReviewData';
 import useReviewFilters from './composables/useReviewFilters';
 import useReviewModals from './composables/useReviewModals';
 import useReviewActions from './composables/useReviewActions';
+import useReviewDecisions from './composables/useReviewDecisions';
+import useReviewDrafts from './composables/useReviewDrafts';
 import AriaLiveRegion from '@/components/accessibility/AriaLiveRegion.vue';
 import AuthenticatedPageShell from '@/components/layout/AuthenticatedPageShell.vue';
 
@@ -151,6 +157,7 @@ import ApproveDecisionModal from './components/ApproveDecisionModal.vue';
 
 // Import the utilities file
 import Utils from '@/assets/js/utils';
+import { isOutdatedRecordError } from '@/utils/api-errors';
 import { TABLE_FIELDS, LEGEND_ITEMS, EMPTY_USER } from './reviewTableConfig';
 
 // W6 of v11.1 finish-hardening — orchestration shell.
@@ -214,6 +221,8 @@ export default {
     // whether it may be saved.
     const reviewEdit = useEditSession();
     const statusEdit = useEditSession();
+    // The unsaved text of either editor when the session ends.
+    const drafts = useReviewDrafts({ reviewEdit, statusEdit, reviewForm, statusForm, makeToast });
 
     // Pagination + curator-mode local state. These are not owned by any
     // composable: pagination is BTable-specific and the curator-mode flag
@@ -230,6 +239,21 @@ export default {
     // cleanly with the `useReviewData` reactive surface.
     watch(curation_selected, (next) => {
       void data.loadReReviewData(next);
+    });
+
+    // Submit, approve, refuse and return, each behind its dialog.
+    const instance = getCurrentInstance();
+    const decisions = useReviewDecisions({
+      actions,
+      entity: modals.entity,
+      review_approved: modals.review_approved,
+      status_approved: modals.status_approved,
+      refuse_reason: modals.refuse_reason,
+      makeToast,
+      announce,
+      hideDialog: (name) => instance?.proxy?.$refs[name]?.hide(),
+      removeRow: data.removeRow,
+      reload: () => data.loadReReviewData(curation_selected.value),
     });
 
     // Reset to page 1 whenever the filter result set changes shape — this
@@ -265,6 +289,7 @@ export default {
       // edit sessions
       reviewEdit,
       statusEdit,
+      ...drafts,
 
       // useReviewData state
       items: data.items,
@@ -316,8 +341,8 @@ export default {
       refuse_reason: modals.refuse_reason,
       reviewModals: modals,
 
-      // useReviewActions handle (used by the on*/handle* methods)
-      reviewActions: actions,
+      // Dialog answers (handle*Ok, newBatchApplication)
+      ...decisions,
       reReviewMutating: actions.mutating,
 
       // Local view state
@@ -438,6 +463,8 @@ export default {
       } catch (e) {
         this.makeToast(e, 'Error', 'danger');
         this.announce(`Failed to submit ${label}`, 'assertive');
+        // The editor keeps the text; the queue behind it shows the current state.
+        if (isOutdatedRecordError(e)) await this.loadReReviewData();
         return;
       }
       const message = `${label === 'review' ? 'Review' : 'Status'} submitted successfully`;
@@ -449,83 +476,8 @@ export default {
       await this.loadReReviewData();
     },
 
-    // ---- Re-review mutations (BModal @ok handlers) -------------------------
-
     async loadReReviewData() {
       await this.reviewData.loadReReviewData(this.curation_selected);
-    },
-    /**
-     * Runs a confirmed re-review action. The modal closes and success is
-     * announced only when it worked; `useReviewActions` reports a failure, and
-     * the modal stays open so the action can be retried.
-     *
-     * @returns {Promise<boolean>} whether the action went through
-     */
-    async confirmAction(run, { success, failure, modalRef }) {
-      if (this.reviewActions.mutating.value) return false;
-      if (!(await run())) {
-        this.announce(failure, 'assertive');
-        return false;
-      }
-      this.makeToast(success, 'Success', 'success');
-      this.announce(success);
-      if (modalRef) this.$refs[modalRef]?.hide();
-      await this.loadReReviewData();
-      return true;
-    },
-    async handleSubmitOk() {
-      const id = this.entity[0].re_review_entity_id;
-      await this.confirmAction(() => this.reviewActions.submitReReviewEntity(id), {
-        success: 'Re-review submitted for approval',
-        failure: 'Failed to submit re-review',
-        modalRef: 'submitModalRef',
-      });
-    },
-    async handleApproveOk() {
-      const decision = { status_ok: this.status_approved, review_ok: this.review_approved };
-      if (!decision.status_ok && !decision.review_ok) return;
-      const row = this.entity[0];
-      const id = row.re_review_entity_id;
-      const approved = [decision.review_ok && 'Review', decision.status_ok && 'Status']
-        .filter(Boolean)
-        .join(' and ');
-      // The approval closes the re-review row, so say where the other draft went.
-      const other = decision.review_ok ? 'status' : 'review';
-      const draftLeft =
-        !(decision.review_ok && decision.status_ok) && row[`re_review_${other}_saved`] == 1
-          ? `. The ${other} draft is still pending on the Approve ${other} page`
-          : '';
-      await this.confirmAction(() => this.reviewActions.approveEntity(id, decision), {
-        success: `${approved} approved${draftLeft}`,
-        failure: 'Failed to approve re-review',
-        modalRef: 'approveModalRef',
-      });
-    },
-    async handleRefuseOk() {
-      const id = this.entity[0].re_review_entity_id;
-      const refused = await this.confirmAction(
-        () => this.reviewActions.refuseEntity(id, this.refuse_reason),
-        {
-          success: 'Re-review refused and flagged for specialist',
-          failure: 'Failed to refuse re-review',
-          modalRef: 'refuseModalRef',
-        }
-      );
-      if (refused) this.reviewModals.resetRefuseModal();
-    },
-    async handleUnsetSubmission() {
-      const id = this.entity[0].re_review_entity_id;
-      await this.confirmAction(() => this.reviewActions.unsubmitEntity(id), {
-        success: 'Re-review returned to the reviewer',
-        failure: 'Failed to return the re-review',
-        modalRef: 'approveModalRef',
-      });
-    },
-    async newBatchApplication() {
-      await this.confirmAction(() => this.reviewActions.applyForBatch(), {
-        success: 'Batch application sent successfully',
-        failure: 'Failed to send batch application',
-      });
     },
 
     // ---- BTable + BModal glue ---------------------------------------------

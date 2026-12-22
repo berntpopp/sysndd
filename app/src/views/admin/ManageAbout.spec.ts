@@ -106,6 +106,39 @@ describe('ManageAbout CMS load/autosave safety', () => {
     expect(writes).toEqual([['draft', { sections: editedSections, base_version: 3 }]]);
   });
 
+  it('keeps Save Draft and Publish usable while the blur of that click autosaves', async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const writes = useCmsServer(() => HttpResponse.json({ message: 'ok', version: 4 }));
+    server.use(
+      http.put('*/api/about/draft', async ({ request }) => {
+        writes.push(['draft', await request.json()]);
+        await held;
+        return HttpResponse.json({ message: 'saved' });
+      })
+    );
+    const { wrapper, list, edit } = await mountPage();
+    const button = (label: string) =>
+      wrapper.findAll('button').find((item) => item.text().includes(label))!;
+    edit(editedSections);
+    await flushPromises();
+    // Mouse down: the editor blurs. Mouse up: the click.
+    list().vm.$emit('section-blur');
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    expect(button('Save Draft').attributes('disabled')).toBeUndefined();
+    expect(button('Publish').attributes('disabled')).toBeUndefined();
+    await button('Publish').trigger('click');
+    expect((wrapper.vm as unknown as { showPublishModal: boolean }).showPublishModal).toBe(true);
+
+    const published = (
+      wrapper.vm as unknown as { confirmPublish: () => Promise<void> }
+    ).confirmPublish();
+    release();
+    await published;
+    expect(writes.map(([kind]) => kind)).toEqual(['draft', 'publish']);
+    wrapper.unmount();
+  });
+
   it('writes no draft after the text was published', async () => {
     const writes = useCmsServer(() => HttpResponse.json({ message: 'ok', version: 4 }));
     const { wrapper, edit, publish } = await mountPage();

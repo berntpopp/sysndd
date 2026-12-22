@@ -60,9 +60,18 @@ describe('useToast', () => {
         'Error',
         'danger'
       );
+      result.makeToast(
+        {
+          message: 'Request failed with status code 409',
+          response: { data: { error: ['This re-review has already been approved.'] } },
+        },
+        'Error',
+        'danger'
+      );
       expect(mockCreate.mock.calls.map(([toast]) => toast.body)).toEqual([
         'Unknown column "foo".',
         'Internal Server Error',
+        'This re-review has already been approved.',
       ]);
       app.unmount();
     });

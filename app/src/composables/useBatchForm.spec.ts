@@ -139,6 +139,35 @@ describe('useBatchForm — v11.0 closeout F2b apiClient migration', () => {
     expect(form.previewEntities.value).toHaveLength(1);
   });
 
+  it('reads the preview answer in the shape the API sends', async () => {
+    primeAuth();
+    // Scalars arrive as one-element arrays, NA as the string "NA".
+    const answer = (boundary: string) => ({
+      status: [200],
+      data: [{ entity_id: 7, hgnc_id: 'HGNC:20626', symbol: 'CHD8', review_date: '2020-01-01' }],
+      boundary_gene: [boundary],
+      gene_count: [1],
+      entity_count: [3],
+    });
+    let boundary = 'NA';
+    server.use(
+      http.post('/api/re_review/batch/preview', () => HttpResponse.json(answer(boundary)))
+    );
+    const form = useBatchForm();
+    form.formData.gene_list = [20626];
+    await form.handlePreview();
+    expect(form.previewBoundaryGene.value).toBeNull();
+    expect(form.previewEntityCount.value).toBe(3);
+    expect(form.previewGeneCount.value).toBe(1);
+    // Every column of the preview table has a value in the row.
+    const geneKey = form.previewFields.find((field) => field.label === 'Gene')!.key;
+    expect(form.previewEntities.value[0]).toHaveProperty(geneKey, 'CHD8');
+
+    boundary = 'CHD8';
+    await form.handlePreview();
+    expect(form.previewBoundaryGene.value).toBe('CHD8');
+  });
+
   it('handleSubmit issues POST /api/re_review/batch/create with the Bearer header', async () => {
     primeAuth('submit-token');
 

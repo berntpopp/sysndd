@@ -27,7 +27,7 @@
       $event.preventDefault();
       $emit('ok');
     "
-    @hide="holdOpenWhile(isSaving, $event)"
+    @hide="onHide"
   >
     <template #title>
       <div class="d-flex align-items-center">
@@ -61,6 +61,8 @@
         </div>
       </div>
     </template>
+
+    <DraftRestoreNotice :draft="draft" label="review" :disabled="isSaving" />
 
     <!-- Entity context header -->
     <div class="bg-light rounded-3 p-3 mb-4">
@@ -119,11 +121,13 @@ import GeneBadge from '@/components/ui/GeneBadge.vue';
 import DiseaseBadge from '@/components/ui/DiseaseBadge.vue';
 import InheritanceBadge from '@/components/ui/InheritanceBadge.vue';
 import ReviewFormFields from '@/views/curate/components/ReviewFormFields.vue';
+import DraftRestoreNotice from '@/views/curate/components/DraftRestoreNotice.vue';
 import { holdOpenWhile } from '@/utils/modalEvents';
 
 export default {
   name: 'ReviewEditModal',
   components: {
+    DraftRestoreNotice,
     EntityBadge,
     GeneBadge,
     DiseaseBadge,
@@ -157,6 +161,8 @@ export default {
     },
     loading: { type: Boolean, default: false },
     // Escape closes an untouched form; with edits it is blocked so nothing is lost.
+    // Unsaved text of an earlier session (`useEditorDraft`).
+    draft: { type: Object, default: null },
     dirty: { type: Boolean, default: false },
     isSaving: { type: Boolean, default: false },
     userIcon: { type: Object, default: () => ({}) },
@@ -165,9 +171,13 @@ export default {
     // rendering the plain pre-#608 picker.
     variationZones: { type: Object, default: null },
   },
-  emits: ['show', 'ok', 'update:formData'],
+  emits: ['show', 'ok', 'closed', 'update:formData'],
   methods: {
-    holdOpenWhile,
+    /** `closed` tells the parent that the text in the form was given up. */
+    onHide(event) {
+      holdOpenWhile(this.isSaving, event);
+      if (!this.isSaving && event.trigger !== 'ok') this.$emit('closed');
+    },
     show() {
       this.$refs[this.modalDescriptor.id]?.show();
     },

@@ -11,9 +11,13 @@ import { http, HttpResponse } from 'msw';
 import '@/plugins/axios';
 import { flushRequests } from '@/test-utils/flushRequests';
 import { server } from '@/test-utils/mocks/server';
+import { endSessionInOtherTab } from '@/test-utils/otherTab';
 import { primeAuth } from '@/test-utils/primeAuth';
 import { buttonIn, dialog, flowStubs, recordWrites } from '@/test-utils/curationFlow';
 import { useAuth } from '@/composables/useAuth';
+import router from '@/router';
+import { markAuthGuard } from '@/router/signInRedirect';
+import { extractApiErrorMessage } from '@/utils/api-errors';
 import Review from './Review.vue';
 
 const makeToast = vi.fn();
@@ -22,6 +26,10 @@ vi.mock('@/composables', async () => ({
   useColorAndSymbols: () => ({ user_icon: {}, user_style: {}, ndd_icon_text: {} }),
   useText: () => ({ empty_table_text: {}, data_age_text: {} }),
   useAriaLive: () => ({ message: '', politeness: 'polite', announce: vi.fn() }),
+}));
+
+vi.mock('@/router', () => ({
+  default: { push: vi.fn(), currentRoute: { value: { path: '/x', fullPath: '/x' } } },
 }));
 
 const row = (n: number) => ({
@@ -307,6 +315,141 @@ describe('re-review page flows', () => {
       expect(toasts('success')).toHaveLength(1);
     }
   );
+
+  /** The queue answers once, then fails. */
+  function serveQueueOnce() {
+    let calls = 0;
+    serveReads([], () => {
+      calls += 1;
+      return calls === 1
+        ? HttpResponse.json([row(1), row(2)])
+        : HttpResponse.json({} as never, { status: 503 });
+    });
+    return () => calls;
+  }
+  const listed = () =>
+    (wrapper.vm as unknown as { items: ReturnType<typeof row>[] }).items.map(
+      (item) => item.re_review_entity_id
+    );
+
+  it.each([
+    ['info-submit', 'submit-modal'],
+    ['info-refuse', 'refuse-modal'],
+    ['info-approve', 'approve-modal'],
+  ])('%s takes the finished row off the list even when it cannot reload', async (event, id) => {
+    serveQueueOnce();
+    recordWrites();
+    wrapper = await mountPage();
+    queue(wrapper).$emit(event, row(1));
+    await flushRequests();
+    if (id === 'approve-modal') {
+      await dialog(wrapper, id)!.find('#approveReviewSwitch').setValue(true);
+    }
+    await dialog(wrapper, id)!.find('[data-role="ok"]').trigger('click');
+    await flushRequests();
+
+    expect(dialog(wrapper, id)).toBeUndefined();
+    expect(listed()).toEqual([702]);
+  });
+
+  it('explains a refused approval, closes the dialog and reloads, but keeps the row', async () => {
+    // The re-review itself may still be open: only the reload can tell.
+    const reason = 'The review (101) was already dismissed.';
+    const calls = serveQueueOnce();
+    recordWrites(() => ({ status: 409, json: { title: 'Conflict', detail: reason } }));
+    wrapper = await mountPage();
+    queue(wrapper).$emit('info-approve', row(1));
+    await flushRequests();
+    await dialog(wrapper, 'approve-modal')!.find('#approveReviewSwitch').setValue(true);
+    await dialog(wrapper, 'approve-modal')!.find('[data-role="ok"]').trigger('click');
+    await flushRequests();
+
+    expect(extractApiErrorMessage(toasts('danger')[0][0], '')).toBe(reason);
+    expect(toasts('success')).toHaveLength(0);
+    expect(dialog(wrapper, 'approve-modal')).toBeUndefined();
+    expect(calls()).toBe(2);
+    expect(listed()).toEqual([701, 702]);
+  });
+
+  it.each([
+    ['review', 'info-review', 'Save Review'],
+    ['status', 'info-status', 'Save Status'],
+  ])('offers the typed %s back after the session expired on save', async (kind, event, save) => {
+    serveReads();
+    let expired = true;
+    const writes = recordWrites(() =>
+      expired ? { status: 401, json: { error: 'Authentication required' } } : undefined
+    );
+    wrapper = await mountPage();
+    const openEditor = async () => {
+      queue(wrapper).$emit(event, row(1));
+      await flushRequests();
+      return dialog(wrapper, `${kind}-modal`)!;
+    };
+    const first = await openEditor();
+    await first.find('textarea').setValue('An hour of editing');
+    await buttonIn(first, save).trigger('click');
+    await flushRequests();
+    expect(useAuth().isAuthenticated.value).toBe(false);
+    expect(toasts('warning')).toHaveLength(1);
+    wrapper.unmount();
+
+    expired = false;
+    primeAuth();
+    wrapper = await mountPage();
+    const editor = await openEditor();
+    expect(editor.find('textarea').element.value).not.toBe('An hour of editing');
+    await buttonIn(editor, 'Restore my changes').trigger('click');
+    expect(editor.find('textarea').element.value).toBe('An hour of editing');
+    await buttonIn(editor, save).trigger('click');
+    await flushRequests();
+    expect(JSON.stringify(writes[1].body)).toContain('An hour of editing');
+
+    expect((await openEditor()).text()).not.toContain('Restore my changes');
+  });
+
+  it('keeps the text for its author when another tab had already signed out', async () => {
+    serveReads();
+    const guard = () => true;
+    markAuthGuard(guard);
+    Object.assign(router.currentRoute.value, { matched: [{ beforeEnter: guard }] });
+    vi.mocked(router.push).mockClear();
+    const { user } = primeAuth();
+    recordWrites(() => ({ status: 401, json: { error: 'Authentication required' } }));
+    wrapper = await mountPage();
+    await openReview(1);
+    const editor = dialog(wrapper, 'review-modal')!;
+    await editor.find('textarea').setValue('An hour of editing');
+    endSessionInOtherTab();
+    await buttonIn(editor, 'Save Review').trigger('click');
+    await flushRequests();
+    expect(router.push).toHaveBeenCalledWith(expect.objectContaining({ path: '/Login' }));
+    wrapper.unmount();
+
+    for (const [userId, offered] of [
+      [99, false],
+      [user.user_id![0], true],
+    ] as const) {
+      primeAuth(`token-${userId}`, { ...user, user_id: [userId] });
+      wrapper = await mountPage();
+      await openReview(1);
+      expect(dialog(wrapper, 'review-modal')!.text().includes('Restore my changes')).toBe(offered);
+      wrapper.unmount();
+    }
+  });
+
+  it('does not keep text the user cancelled before the session ended', async () => {
+    serveReads();
+    wrapper = await mountPage();
+    await openReview(1);
+    const editor = dialog(wrapper, 'review-modal')!;
+    await editor.find('textarea').setValue('Given up');
+    await buttonIn(editor, 'Cancel').trigger('click');
+    useAuth().handle401();
+
+    expect(toasts('warning')).toHaveLength(0);
+    expect(localStorage.length).toBe(0);
+  });
 
   it('does not say the batch application was sent when it failed', async () => {
     serveReads();

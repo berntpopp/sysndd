@@ -83,7 +83,7 @@ export function useCmsContent() {
         // Don't set error for 404 - it's expected when API isn't set up
         return false;
       }
-      error.value = err instanceof Error ? err.message : 'Failed to load content';
+      error.value = extractApiErrorMessage(err, 'Failed to load content');
       apiAvailable.value = false;
       return false;
     } finally {
@@ -91,10 +91,7 @@ export function useCmsContent() {
     }
   }
 
-  /**
-   * Save current sections as draft.
-   */
-  function saveDraft(): Promise<boolean> {
+  function writeDraft(): Promise<boolean> {
     return afterLastWrite(async () => {
       const edited = sections.value;
       if (edited.length === 0) {
@@ -102,7 +99,6 @@ export function useCmsContent() {
         return false;
       }
 
-      isSaving.value = true;
       error.value = null;
 
       try {
@@ -115,19 +111,34 @@ export function useCmsContent() {
       } catch (err) {
         error.value = extractApiErrorMessage(err, 'Failed to save draft');
         return false;
-      } finally {
-        isSaving.value = false;
       }
     });
   }
 
   /**
+   * Save current sections as draft.
+   */
+  async function saveDraft(): Promise<boolean> {
+    if (isSaving.value) return false;
+    isSaving.value = true;
+    try {
+      return await writeDraft();
+    } finally {
+      isSaving.value = false;
+    }
+  }
+
+  /**
    * Save the draft if it was edited. Without edits there is nothing to keep, and
    * a stored draft would hide versions that are published later.
+   *
+   * It does not set `isSaving`: clicking Save Draft or Publish blurs the editor,
+   * and a button that this autosave disables swallows the click it belongs to.
+   * The writes still run in order.
    */
   async function saveDraftIfEdited(): Promise<void> {
     await lastWrite;
-    if (hasUnsavedChanges.value && sections.value.length > 0) await saveDraft();
+    if (hasUnsavedChanges.value && sections.value.length > 0) await writeDraft();
   }
 
   /**

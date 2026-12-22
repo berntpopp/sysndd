@@ -54,6 +54,7 @@
     <BAlert v-if="loadFailed" :model-value="true" variant="danger">
       This status could not be loaded, so it cannot be edited. Close this window and try again.
     </BAlert>
+    <DraftRestoreNotice :draft="draft" label="status" :disabled="saving" />
 
     <div class="bg-light rounded-3 p-3 mb-4">
       <h6 class="text-muted mb-2 small text-uppercase fw-semibold">
@@ -190,6 +191,8 @@
 
 <script setup lang="ts">
 import { computed, ref, type PropType } from 'vue';
+import DraftRestoreNotice from '@/views/curate/components/DraftRestoreNotice.vue';
+import type { EditorDraft } from '@/views/curate/composables/useEditorDraft';
 import { holdOpenWhile, type ModalHideEvent } from '@/utils/modalEvents';
 import EntityBadge from '@/components/ui/EntityBadge.vue';
 import GeneBadge from '@/components/ui/GeneBadge.vue';
@@ -230,6 +233,8 @@ const props = defineProps({
   loadFailed: { type: Boolean, default: false },
   /** True while the save runs: the modal cannot be submitted again or closed. */
   saving: { type: Boolean, default: false },
+  /** Unsaved text of an earlier session. */
+  draft: { type: Object as PropType<EditorDraft | null>, default: null },
   statusInfo: {
     type: Object as PropType<StatusInfoShape>,
     required: true,

@@ -174,6 +174,7 @@
           :loading="reviewSession.loading.value"
           :load-failed="reviewSession.failed.value"
           :saving="reviewSession.saving.value"
+          :draft="reviewDraft"
           :review-info="review_info"
           :entity-info="entity_info"
           :phenotype-options="phenotypes_options"
@@ -200,6 +201,7 @@
           :loading="statusSession.loading.value"
           :load-failed="statusSession.failed.value"
           :saving="statusSession.saving.value"
+          :draft="statusDraft"
           :status-info="status_info"
           :entity-info="entity_info"
           :status-options="status_options"
@@ -285,6 +287,8 @@ const {
   filterText,
   loadingReviewApprove,
   confirming,
+  reviewDraft,
+  statusDraft,
   reviewSession,
   statusSession,
   legendItems,

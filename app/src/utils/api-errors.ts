@@ -28,6 +28,23 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+/** HTTP status of a failed request, also when the error was wrapped with `cause`. */
+function apiErrorStatus(err: unknown): number | undefined {
+  if (!isObject(err)) return undefined;
+  const status = (err as { response?: { status?: unknown } }).response?.status;
+  return typeof status === 'number' ? status : apiErrorStatus((err as { cause?: unknown }).cause);
+}
+
+/**
+ * True when the server refused because the record is no longer what the page
+ * showed: somebody else decided on it (409) or it is gone (404). Trying again
+ * cannot help; the page has to load the current state.
+ */
+export function isOutdatedRecordError(err: unknown): boolean {
+  const status = apiErrorStatus(err);
+  return status === 409 || status === 404;
+}
+
 /** Some handlers answer with plain text. An HTML page of a proxy is not a message. */
 function plainTextBody(data: unknown): string | undefined {
   const text = unwrapMessageValue(data)?.trim();

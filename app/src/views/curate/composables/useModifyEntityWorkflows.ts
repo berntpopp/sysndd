@@ -15,6 +15,8 @@
 import { computed, type Ref } from 'vue';
 import { useCombinedStatusReview } from './useCombinedStatusReview';
 import { useDiscardPrompt } from './useDiscardPrompt';
+import { reviewRefsDraftSource, statusFormDraftSource } from './editorDraftSources';
+import { useEditorDraft } from './useEditorDraft';
 import { useEditSession } from './useEditSession';
 import useVariationProvenanceZones from './useVariationProvenanceZones';
 import type { useEntityInfo } from './useEntityInfo';
@@ -72,6 +74,33 @@ export function useModifyEntityWorkflows(deps: UseModifyEntityWorkflowsDeps) {
       setSubmittingState: (state) => mutations.setSubmittingState(state),
     }
   );
+
+  /** The record to keep a draft for while one of the given workflows is open. */
+  const openIn = (kinds: WorkflowKind[], recordId: () => unknown) => () => {
+    const target = session.target.value;
+    if (!target || !kinds.includes(target.workflow)) return null;
+    return { entityId: target.entity.entity_id, recordId: recordId() };
+  };
+  const reviewDraft = useEditorDraft({
+    ...reviewRefsDraftSource({
+      info: info.review_info,
+      phenotypes: info.select_phenotype,
+      variationOntology: info.select_variation,
+      variationConfirmed: info.confirmed_variation_tags,
+      publications: info.select_additional_references,
+      genereviews: info.select_gene_reviews,
+    }),
+    isDirty: combined.hasUnsavedReview,
+    session,
+    record: openIn(['review', 'combined'], () => info.review_info.value.review_id),
+    makeToast: onToast,
+  });
+  const statusDraft = useEditorDraft({
+    ...statusFormDraftSource(statusForm),
+    session,
+    record: openIn(['status', 'combined'], () => statusForm.formData.status_id),
+    makeToast: onToast,
+  });
 
   const isDirty = computed(() => {
     switch (activeWorkflow.value) {
@@ -328,6 +357,9 @@ export function useModifyEntityWorkflows(deps: UseModifyEntityWorkflowsDeps) {
     // #612: passed to both workflow components so the zone picker renders
     // wherever ModifyEntity offers the variation-ontology select.
     variationZones,
+    // Unsaved text of an earlier session, offered above the open workflow.
+    reviewDraft,
+    statusDraft,
     combinedDirectApproval: combined.directApproval,
     discardPending: discardPrompt.discardPending,
     confirmDiscard: discardPrompt.confirmDiscard,

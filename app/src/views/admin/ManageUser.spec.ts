@@ -635,6 +635,34 @@ describe('ManageUser view — page composition (#346 Wave 2 Task 6)', () => {
     expect(body).toEqual({ user_ids: [101, 202] });
   });
 
+  it('takes a user deleted with the row button out of the bulk selection', async () => {
+    let refuse = true;
+    server.use(
+      http.delete('/api/user/delete', () =>
+        refuse
+          ? HttpResponse.json({ detail: 'User has reviews' }, { status: 409 })
+          : HttpResponse.json({ message: ['OK'] })
+      )
+    );
+    const wrapper = await mountComponent();
+    const vm = wrapper.vm as unknown as {
+      userToDelete: { user_id: number; user_name: string };
+      handleRowSelect: (id: number) => void;
+      confirmDeleteUser: () => Promise<void>;
+      getSelectedArray: () => number[];
+    };
+    vm.handleRowSelect(2);
+    vm.handleRowSelect(3);
+    vm.userToDelete = { user_id: 2, user_name: 'bob' };
+    await vm.confirmDeleteUser();
+    expect(vm.getSelectedArray()).toEqual([2, 3]);
+
+    refuse = false;
+    vm.userToDelete = { user_id: 2, user_name: 'bob' };
+    await vm.confirmDeleteUser();
+    expect(vm.getSelectedArray()).toEqual([3]);
+  });
+
   it('blocks bulk delete of an Administrator selected on another page', async () => {
     const wrapper = await mountComponent();
     const vm = wrapper.vm as unknown as {

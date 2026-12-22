@@ -102,7 +102,9 @@ describe('api/client — typed wrapper smoke tests', () => {
       // coalesce concurrent login redirects. `isApiError` must return
       // `false` for that tagged error — by the time a call site sees a 401
       // rejection, the redirect is already in flight and there is no
-      // AxiosError left to inspect. This assertion pins that contract.
+      // AxiosError left to inspect. This assertion pins that contract. Only a
+      // session (or a page that needs one) is redirected, so start with one.
+      primeAuth();
       let caught: unknown;
       try {
         await apiClient.post('/api/auth/authenticate', {

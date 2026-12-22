@@ -106,6 +106,7 @@ batches wait.
 | --- | --- |
 | **User** | the assigned user, or **Unassigned** |
 | **Batch** | the batch number |
+| **Name** | the batch name, or **Unnamed** for a batch without one |
 | **Saved**, **Status** | entities whose review or status the user has saved |
 | **Submitted**, **Approved** | entities submitted by the user, and approved by a curator |
 | **Total** | entities in the batch |
@@ -115,8 +116,8 @@ batches wait.
 :::
 
 ::: {.marker-legend}
-1. **Search batches or users**, **Assigned user**, **Assignment status**: filter the
-   table.
+1. **Search batches or users** (number, batch name or user), **Assigned user**,
+   **Assignment status**: filter the table.
 2. **Assign next legacy batch**: gives the lowest-numbered unassigned batch to the
    selected user.
 3. **Reassign to different user**: moves an assigned batch to another user.

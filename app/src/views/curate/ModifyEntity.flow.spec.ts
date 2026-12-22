@@ -25,6 +25,10 @@ vi.mock('@/composables', () => ({
   useAriaLive: () => ({ message: '', politeness: 'polite', announce: vi.fn() }),
 }));
 
+vi.mock('@/router', () => ({
+  default: { push: vi.fn(), currentRoute: { value: { path: '/x', fullPath: '/x' } } },
+}));
+
 const DISCARD = 'modify-entity-confirm-discard';
 
 /** Read routes for any entity; paths in `fail` answer 500 until removed. */
@@ -181,6 +185,36 @@ describe('modify entity page flows', () => {
     expect(wrapper.find('textarea').exists()).toBe(false);
   });
 
+  it('offers a review and a status back after the session expired, for that entity only', async () => {
+    serveReads();
+    recordWrites(() => ({ status: 401, json: { error: 'Authentication required' } }));
+    const texts = () => wrapper.findAll('textarea').map((area) => area.element.value);
+    await mountPage();
+    await selectEntity(11);
+    await openWorkflow('Modify status and review together');
+    const loaded = texts();
+    for (const area of wrapper.findAll('textarea'))
+      await area.setValue(`Typed: ${area.element.value}`);
+    const typed = texts();
+    await submit();
+    expect(useAuth().isAuthenticated.value).toBe(false);
+    expect(makeToast.mock.calls.filter((call) => call[2] === 'warning')).toHaveLength(1);
+    wrapper.unmount();
+
+    primeAuth();
+    await mountPage();
+    await selectEntity(22);
+    await openWorkflow('Modify review');
+    expect(wrapper.text()).not.toContain('Restore my changes');
+    await selectEntity(11);
+    await openWorkflow('Modify status and review together');
+    expect(texts()).toEqual(loaded);
+    const notices = wrapper.findAll('[data-testid="draft-restore-notice"]');
+    expect(notices).toHaveLength(2);
+    for (const notice of notices) await buttonIn(notice, 'Restore my changes').trigger('click');
+    expect(texts()).toEqual(typed);
+  });
+
   it('submits a rename for the entity on screen and never offers the disease picked for another', async () => {
     serveReads();
     const writes = recordWrites();
@@ -201,6 +235,24 @@ describe('modify entity page flows', () => {
     expect(writes[0].body).toMatchObject({
       rename_json: { entity: { entity_id: 22, disease_ontology_id_version: 'MONDO:7' } },
     });
+  });
+
+  it('shows why a rename was refused and keeps the workflow open', async () => {
+    serveReads();
+    const reason = 'The entity has a pending draft. Approve or dismiss it first.';
+    const writes = recordWrites(() => ({
+      status: 409,
+      json: { status: [409], message: [reason] },
+    }));
+    await mountPage();
+    await selectEntity(22);
+    await openWorkflow('Rename disease');
+    await pick('ontology-select', 'MONDO:7', 'Right disease');
+    await submit();
+
+    expect(writes).toHaveLength(1);
+    expect(makeToast.mock.calls.at(-1)).toEqual([reason, 'Error', 'danger']);
+    expect(submitButton().attributes('disabled')).toBeUndefined();
   });
 
   it('does not send a replacement entity after "replaced by" was unticked', async () => {

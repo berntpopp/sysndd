@@ -241,6 +241,10 @@ entity current again, deactivate the covering entity first, then reactivate.
 - **Rename fails with a conflict.** The destination entity already exists: deactivate this
   entity with that one as the replacement. Or the entity has no approved status yet:
   approve its status first.
+- **You were signed out while editing.** The text of an open review or status is kept in this
+  browser for your account for seven days. Sign in again, open the same entity and select
+  **Restore my changes**. If somebody changed the record in the meantime, the notice says so:
+  compare before you save.
 - **You need to change the gene or the inheritance.** Create a new entity, then deactivate
   this one with the new entity as its replacement.
 - **Reactivation fails with "Entity is already active."** The entity was never deactivated,
