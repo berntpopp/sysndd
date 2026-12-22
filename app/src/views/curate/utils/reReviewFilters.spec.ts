@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { filterReReviewBatches, sortReReviewBatches } from './reReviewFilters';
+import { filterReReviewBatches, normalizeReReviewBatch, sortReReviewBatches } from './reReviewFilters';
 
 const rows = [
   {
@@ -42,6 +42,31 @@ describe('reReviewFilters', () => {
         assignment: 'assigned',
       })
     ).toEqual([rows[0]]);
+  });
+
+  it('finds a batch by its name', () => {
+    const named = { ...rows[1], batch_name: 'ARID1B follow-up' };
+    expect(
+      filterReReviewBatches([rows[0], named], { text: 'arid', userName: null, assignment: null })
+    ).toEqual([named]);
+  });
+
+  it('reads null, "NA" and a missing key as "no user" and "no name"', () => {
+    const empty = { user_id: null, user_name: null, batch_name: null };
+    expect(normalizeReReviewBatch({ re_review_batch: 5, ...empty })).toMatchObject(empty);
+    expect(normalizeReReviewBatch({ re_review_batch: 5 })).toMatchObject(empty);
+    expect(
+      normalizeReReviewBatch({
+        re_review_batch: 5,
+        user_id: 'NA' as unknown as number,
+        user_name: 'NA',
+        batch_name: 'NA',
+      })
+    ).toMatchObject(empty);
+    expect(normalizeReReviewBatch({ ...rows[0], batch_name: 'Spring' })).toEqual({
+      ...rows[0],
+      batch_name: 'Spring',
+    });
   });
 
   it('sorts batches with null values last and numeric-aware string comparison', () => {

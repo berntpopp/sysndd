@@ -225,6 +225,7 @@ describe('api/re_review — getAssignmentTable', () => {
         user_id: 7,
         user_name: 'pw_curator',
         re_review_batch: 5,
+        batch_name: 'Spring check',
         re_review_review_saved: 0,
         re_review_status_saved: 0,
         re_review_submitted: 0,

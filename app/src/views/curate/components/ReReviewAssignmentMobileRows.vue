@@ -10,6 +10,7 @@
         <div class="mobile-record-row__topline re-review-mobile-row__topline">
           <div class="re-review-mobile-row__identity">
             <strong>Batch #{{ displayValue(item.re_review_batch) }}</strong>
+            <span class="re-review-mobile-row__name">{{ item.batch_name || 'Unnamed' }}</span>
             <span>
               <i :class="item.user_id ? 'bi bi-person-fill' : 'bi bi-person'" aria-hidden="true" />
               {{ item.user_name || 'Unassigned' }}

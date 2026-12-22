@@ -4,6 +4,7 @@ export interface ReReviewBatchRow {
   user_id?: number | null;
   user_name?: string | null;
   re_review_batch?: number | string | null;
+  batch_name?: string | null;
   [key: string]: unknown;
 }
 
@@ -18,6 +19,21 @@ export interface ReReviewSort {
   order?: 'asc' | 'desc' | string | null;
 }
 
+/**
+ * One shape for "nothing there". A batch without a user or a name arrives with
+ * null, with the string "NA" or without the key, depending on the API version.
+ */
+export function normalizeReReviewBatch<T extends ReReviewBatchRow>(row: T): T {
+  const orNull = <V>(value: V): V | null =>
+    value === undefined || value === null || (value as unknown) === 'NA' ? null : value;
+  return {
+    ...row,
+    user_id: orNull(row.user_id),
+    user_name: orNull(row.user_name),
+    batch_name: orNull(row.batch_name),
+  };
+}
+
 export function filterReReviewBatches<T extends ReReviewBatchRow>(
   rows: T[],
   filters: ReReviewBatchFilters
@@ -28,7 +44,8 @@ export function filterReReviewBatches<T extends ReReviewBatchRow>(
     if (searchTerm) {
       const userName = (row.user_name || '').toLowerCase();
       const batchId = String(row.re_review_batch || '');
-      if (!userName.includes(searchTerm) && !batchId.includes(searchTerm)) {
+      const batchName = (row.batch_name || '').toLowerCase();
+      if (![userName, batchId, batchName].some((value) => value.includes(searchTerm))) {
         return false;
       }
     }

@@ -191,6 +191,27 @@ describe('useManageReReview — apiClient Bearer header on every authed endpoint
     expect(sawCall).toBe(true);
   });
 
+  it('counts and filters batches without a user, in each shape the API sends', async () => {
+    primeAuth();
+    const row = { re_review_submitted: 0, re_review_approved: 0, entity_count: 3 };
+    server.use(
+      http.get('*/api/re_review/assignment_table', () =>
+        HttpResponse.json([
+          { ...row, assignment_id: 1, user_id: 7, user_name: 'pw_curator', re_review_batch: 1 },
+          { ...row, assignment_id: null, user_id: null, user_name: null, re_review_batch: 2 },
+          { ...row, assignment_id: 'NA', user_id: 'NA', user_name: 'NA', re_review_batch: 3 },
+        ])
+      )
+    );
+    const { ctrl } = makeController();
+    await ctrl.loadReReviewTableData();
+    expect(ctrl.assignedBatchCount.value).toBe(1);
+    expect(ctrl.unassignedBatchCount.value).toBe(2);
+    expect(ctrl.userFilterOptions.value).toEqual([{ value: 'pw_curator', text: 'pw_curator' }]);
+    ctrl.assignmentFilter.value = 'unassigned';
+    expect(ctrl.filteredItems.value.map((item) => item.re_review_batch)).toEqual([2, 3]);
+  });
+
   it('3/9 PUT /api/re_review/batch/assign carries Bearer + user_id', async () => {
     const { token } = primeAuth();
     let sawCall = false;

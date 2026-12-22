@@ -78,11 +78,17 @@ export interface AssignmentTableParams {
   offset?: number;
 }
 
+/**
+ * One batch. A batch that waits for a user has no assignment: `assignment_id`,
+ * `user_id` and `user_name` are null then. Batches created before names were
+ * stored have no `batch_name`; that arrives as null or as the string "NA".
+ */
 export interface AssignmentRow {
-  assignment_id: number;
-  user_id: number;
-  user_name: string;
+  assignment_id: number | null;
+  user_id: number | null;
+  user_name: string | null;
   re_review_batch: number;
+  batch_name: string | null;
   re_review_review_saved: number;
   re_review_status_saved: number;
   re_review_submitted: number;

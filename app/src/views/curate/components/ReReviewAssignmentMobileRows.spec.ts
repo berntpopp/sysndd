@@ -6,6 +6,7 @@ const assignedRow = {
   user_id: 4,
   user_name: 'curator_one',
   re_review_batch: 12,
+  batch_name: 'Spring check',
   re_review_review_saved: 3,
   re_review_status_saved: 2,
   re_review_submitted: 1,
@@ -17,6 +18,7 @@ const unassignedRow = {
   ...assignedRow,
   user_id: null,
   user_name: null,
+  batch_name: null,
   re_review_batch: 13,
 };
 
@@ -27,6 +29,7 @@ describe('ReReviewAssignmentMobileRows', () => {
     });
 
     expect(wrapper.text()).toContain('Batch #12');
+    expect(wrapper.text()).toContain('Spring check');
     expect(wrapper.text()).toContain('curator_one');
     expect(wrapper.text()).toContain('Assigned');
     expect(wrapper.text()).toContain('14 entities');
@@ -47,6 +50,7 @@ describe('ReReviewAssignmentMobileRows', () => {
 
     expect(wrapper.text()).toContain('Batch #13');
     expect(wrapper.text()).toContain('Unassigned');
+    expect(wrapper.text()).toContain('Unnamed');
     expect(wrapper.find('[aria-label="Reassign batch 13"]').exists()).toBe(false);
     expect(wrapper.find('[aria-label="Unassign batch 13"]').exists()).toBe(false);
 

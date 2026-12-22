@@ -156,6 +156,12 @@
             <span class="font-monospace"> #{{ row.re_review_batch }} </span>
           </template>
 
+          <!-- Batches created before names were stored have none -->
+          <template #cell-batch_name="{ row }">
+            <span v-if="row.batch_name">{{ row.batch_name }}</span>
+            <span v-else class="text-muted fst-italic">Unnamed</span>
+          </template>
+
           <!-- Progress columns with mini badges -->
           <template #cell-re_review_review_saved="{ row }">
             <BBadge

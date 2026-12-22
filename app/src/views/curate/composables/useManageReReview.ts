@@ -34,6 +34,7 @@ import { listStatusCategories, type StatusCategoryRow } from '@/api/list';
 import { useUiStore } from '@/stores/ui';
 import {
   filterReReviewBatches,
+  normalizeReReviewBatch,
   sortReReviewBatches,
   type ReReviewBatchRow,
   type ReReviewAssignmentFilter,
@@ -213,7 +214,7 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
     try {
       const data: unknown = await getAssignmentTable();
       if (Array.isArray(data)) {
-        items_ReReviewTable.value = data as ReReviewBatchRow[];
+        items_ReReviewTable.value = (data as ReReviewBatchRow[]).map(normalizeReReviewBatch);
         totalRows.value = data.length;
       } else if (
         data &&
@@ -224,7 +225,7 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
           data: ReReviewBatchRow[];
           meta?: Array<{ totalItems?: number }>;
         };
-        items_ReReviewTable.value = paginated.data;
+        items_ReReviewTable.value = paginated.data.map(normalizeReReviewBatch);
         totalRows.value = paginated.meta?.[0]?.totalItems || paginated.data.length;
       } else {
         console.error('Unexpected re-review table response format:', data);
