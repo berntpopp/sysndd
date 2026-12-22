@@ -37,6 +37,9 @@ require(jsonlite) # JSON parsing
 #' - exons: Array of exon objects, each with:
 #'   - id: Exon ID (ENSE...)
 #'   - start, end: Exon coordinates
+#' - cds_start, cds_end: Genomic bounds of the coding region, start codon to stop
+#'   codon, with cds_start < cds_end on both strands. Left out for transcripts
+#'   without a translation.
 #'
 #' Uses rate limiting (15 req/sec documented), retry with exponential backoff, and 30s timeout.
 #' Cached with 14-day TTL via memoised wrapper (fetch_ensembl_gene_structure_mem).
@@ -158,6 +161,14 @@ fetch_ensembl_gene_structure <- function(gene_symbol) {
               biotype = transcript$biotype,
               exons = exons_list
             )
+
+            # `expand=1` nests the translation in the transcript, so the coding
+            # bounds cost no extra request.
+            translation <- transcript$Translation
+            if (!is.null(translation$start) && !is.null(translation$end)) {
+              canonical_transcript$cds_start <- translation$start
+              canonical_transcript$cds_end <- translation$end
+            }
             break
           }
         }

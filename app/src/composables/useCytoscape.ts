@@ -226,9 +226,6 @@ export function useCytoscape(options: CytoscapeOptions): CytoscapeState {
     cy.resize();
     if (fit) fitToGenes(cy);
 
-    console.log(
-      `[useCytoscape] Layout complete: ${cy.nodes().length} nodes, zoom=${cy.zoom().toFixed(3)}`
-    );
     options.onLayoutReady?.();
   };
 
@@ -274,8 +271,6 @@ export function useCytoscape(options: CytoscapeOptions): CytoscapeState {
 
     isLoading.value = true;
     const initialElements = elements || options.elements || [];
-    console.log('[useCytoscape] Initializing with', initialElements.length, 'elements');
-    const startTime = performance.now();
     lastElements = initialElements;
     lastUsedPreset = shouldUsePresetLayout(lastElements);
     startLayoutReadyCycle();
@@ -320,9 +315,6 @@ export function useCytoscape(options: CytoscapeOptions): CytoscapeState {
     syncLabels(true);
     cy.on('zoom', () => syncLabels());
 
-    const elapsed = performance.now() - startTime;
-    console.log(`[useCytoscape] Initialized in ${elapsed.toFixed(0)}ms`);
-
     // Event handlers - node click
     if (options.onNodeClick || options.onClusterClick) {
       cy.on('tap', 'node', (event) => {
@@ -350,31 +342,6 @@ export function useCytoscape(options: CytoscapeOptions): CytoscapeState {
         }
       });
     }
-
-    // Hover highlighting - user decision: dim other nodes, show connections
-    cy.on('mouseover', 'node', (event) => {
-      if (!cy) return;
-      const node = event.target;
-
-      // Highlight the hovered node
-      node.addClass('highlighted');
-
-      // Highlight connected edges
-      node.connectedEdges().addClass('highlighted');
-
-      // Highlight neighbor nodes
-      const neighbors = node.neighborhood('node');
-      neighbors.addClass('highlighted');
-
-      // Dim all other nodes and edges
-      cy.elements().not(node).not(neighbors).not(node.connectedEdges()).addClass('dimmed');
-    });
-
-    cy.on('mouseout', 'node', () => {
-      if (!cy) return;
-      // Clear all highlights
-      cy.elements().removeClass('highlighted dimmed');
-    });
 
     // Layout complete handler
     // Use cy.fit() for reliable centering after layout completes
@@ -408,8 +375,6 @@ export function useCytoscape(options: CytoscapeOptions): CytoscapeState {
       return;
     }
 
-    console.log(`[useCytoscape] Updating with ${elements.length} elements`);
-    const startTime = performance.now();
     isLoading.value = true;
 
     cy.batch(() => {
@@ -425,9 +390,6 @@ export function useCytoscape(options: CytoscapeOptions): CytoscapeState {
     const layout = cy.layout(lastUsedPreset ? presetLayoutOptions() : updateFcoseLayoutOptions());
 
     layout.run();
-
-    const elapsed = performance.now() - startTime;
-    console.log(`[useCytoscape] Update started in ${elapsed.toFixed(0)}ms (layout animating)`);
   };
 
   /**
@@ -447,7 +409,6 @@ export function useCytoscape(options: CytoscapeOptions): CytoscapeState {
   const resetLayout = (): void => {
     if (!cy) return;
 
-    console.log('[useCytoscape] Resetting layout');
     isLoading.value = true;
     lastUsedPreset = shouldUsePresetLayout(lastElements);
     if (lastUsedPreset) {

@@ -60,6 +60,26 @@
       </BContainer>
     </div>
 
+    <div v-if="geneRecordFailed" class="container-fluid pt-2" role="alert">
+      <BContainer fluid>
+        <div
+          class="alert alert-warning d-flex align-items-center gap-2 py-2 mb-0"
+          data-testid="gene-record-error"
+        >
+          <i class="bi bi-exclamation-triangle" aria-hidden="true" />
+          <span>The gene record could not be loaded, so some details are missing.</span>
+          <BButton
+            class="ms-auto"
+            variant="outline-primary"
+            size="sm"
+            @click="geneRecord.refresh()"
+          >
+            Retry
+          </BButton>
+        </div>
+      </BContainer>
+    </div>
+
     <!-- 2. Associated Entities — mounted on tick 0 from URL-shape filter -->
     <TablesEntities
       :show-filter-controls="false"
@@ -81,7 +101,7 @@
               frameless
               :loading="geneRecord.loading.value"
               :empty="false"
-              :error="null"
+              :error="geneRecordFailed ? 'Gene constraint scores could not be loaded.' : null"
               title="Gene Constraint (gnomAD)"
               min-height="var(--gene-external-reserve)"
             >
@@ -96,14 +116,18 @@
               frameless
               :loading="clinvarCounts.loading.value"
               :empty="false"
-              :error="clinvarCounts.error.value ? clinvarCounts.error.value.message : null"
+              :error="null"
               title="ClinVar Variants"
               min-height="var(--gene-external-reserve)"
             >
               <GeneClinVarCard
                 :gene-symbol="geneSymbol"
                 :loading="false"
-                :error="null"
+                :error="
+                  clinvarCounts.error.value && !clinvarCounts.data.value
+                    ? 'ClinVar counts could not be loaded.'
+                    : null
+                "
                 :counts="clinvarCounts.data.value?.counts ?? null"
                 :class-breakdowns="clinvarCounts.data.value?.class_breakdowns ?? null"
                 :consequence-counts="clinvarCounts.data.value?.consequence_counts ?? null"
@@ -125,10 +149,10 @@
                 :gene-symbol="geneSymbol"
                 :mgi-loading="mgi.loading.value"
                 :mgi-error="mgi.error.value ? mgi.error.value.message : null"
-                :mgi-data="mgiCardData"
+                :mgi-data="mgi.data.value"
                 :rgd-loading="rgd.loading.value"
                 :rgd-error="rgd.error.value ? rgd.error.value.message : null"
-                :rgd-data="rgdCardData"
+                :rgd-data="rgd.data.value"
               />
             </SectionCard>
           </BCol>
@@ -156,7 +180,7 @@
               :alphafold-loading="alphafold.loading.value"
               :alphafold-error="alphafold.error.value ? alphafold.error.value.message : null"
               @request-3d="needAlphaFold = true"
-              @retry="retryAllExternalData"
+              @retry="retryFailedSources"
             />
           </BCol>
         </BRow>
@@ -169,7 +193,7 @@
 import { computed, watch, ref, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useHead } from '@unhead/vue';
-import { BContainer, BRow, BCol, BCard } from 'bootstrap-vue-next';
+import { BContainer, BRow, BCol, BCard, BButton } from 'bootstrap-vue-next';
 import IdentifierCard from '@/components/gene/IdentifierCard.vue';
 import ClinicalResourcesCard from '@/components/gene/ClinicalResourcesCard.vue';
 import GeneConstraintCard from '@/components/gene/GeneConstraintCard.vue';
@@ -185,7 +209,6 @@ import { useGeneAlphaFold } from '@/composables/useGeneAlphaFold';
 import { useGeneUniProt } from '@/composables/useGeneUniProt';
 import { useGeneMGI } from '@/composables/useGeneMGI';
 import { useGeneRGD } from '@/composables/useGeneRGD';
-import type { MGIPhenotypeData, RGDPhenotypeData } from '@/types/external';
 import { returnToFromRoute } from '@/utils/returnNavigation';
 
 const route = useRoute();
@@ -208,6 +231,10 @@ const entityFilter = computed(() =>
 // Per-source hooks — all fire on tick 0. Gene record drives the header card +
 // constraint card; ClinVar/AlphaFold/UniProt/MGI/RGD each own a SectionCard.
 const geneRecord = useGeneRecord(routeParam);
+
+const geneRecordFailed = computed(
+  () => geneRecord.error.value !== null && !geneRecord.data.value && !geneRecord.loading.value
+);
 
 // Computed projections from the gene record (must be declared before hooks
 // that depend on geneSymbol).
@@ -261,28 +288,12 @@ const uniprot = useGeneUniProt(symbolForExternal);
 const mgi = useGeneMGI(symbolForExternal);
 const rgd = useGeneRGD(symbolForExternal);
 
-// The W1 hook payload types are structurally narrower than the card props
-// (the card expects the full MGI/RGD response shape from /api/external).
-// The runtime payload matches; cast through `unknown` to satisfy TS without
-// duplicating type definitions.
-const mgiCardData = computed<MGIPhenotypeData | null>(
-  () => mgi.data.value as unknown as MGIPhenotypeData | null
-);
-const rgdCardData = computed<RGDPhenotypeData | null>(
-  () => rgd.data.value as unknown as RGDPhenotypeData | null
-);
-
-async function retryAllExternalData(): Promise<void> {
-  const promises: Promise<unknown>[] = [
-    clinvar.refresh(),
-    uniprot.refresh(),
-    mgi.refresh(),
-    rgd.refresh(),
-  ];
-  if (needAlphaFold.value) {
-    promises.push(alphafold.refresh());
-  }
-  await Promise.all(promises);
+/** Load the external sources that failed again; the ones that worked stay as they are. */
+async function retryFailedSources(): Promise<void> {
+  const failed = [clinvarCounts, clinvar, uniprot, alphafold, mgi, rgd].filter(
+    (source) => source.error.value
+  );
+  await Promise.all(failed.map((source) => source.refresh()));
 }
 
 // 404 redirect: watch [loading, data] so it fires both on the cold loading→resolved

@@ -23,9 +23,6 @@ export { default as useColorAndSymbols } from './useColorAndSymbols';
 // Text label mappings
 export { default as useText } from './useText';
 
-// Scrollbar utilities
-export { default as useScrollbar } from './useScrollbar';
-
 // URL parsing utilities
 export { default as useUrlParsing } from './useUrlParsing';
 

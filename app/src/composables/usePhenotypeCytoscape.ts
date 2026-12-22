@@ -1,7 +1,9 @@
 // composables/usePhenotypeCytoscape.ts
 /**
  * Simplified Cytoscape composable for phenotype cluster visualization
- * Shows clusters as nodes with optional edges for relationships
+ * Shows clusters as nodes, sized by their number of entities. There are no edges:
+ * the clustering result says nothing about how clusters relate to each other, and
+ * the position of a node carries no meaning.
  */
 
 import { ref, onBeforeUnmount, type Ref } from 'vue';
@@ -20,8 +22,6 @@ interface FcoseLayoutOptions {
   animationDuration?: number;
   randomize?: boolean;
   nodeRepulsion?: number | ((node: unknown) => number);
-  idealEdgeLength?: number | ((edge: unknown) => number);
-  edgeElasticity?: number | ((edge: unknown) => number);
   gravity?: number;
   fit?: boolean;
   padding?: number;
@@ -122,15 +122,6 @@ export function usePhenotypeCytoscape(options: PhenotypeCytoscapeOptions) {
             'overlay-padding': 8,
           },
         },
-        {
-          selector: 'edge',
-          style: {
-            'curve-style': 'bezier',
-            width: 2,
-            'line-color': '#999',
-            opacity: 0.4,
-          },
-        },
       ],
       layout: { name: 'preset' }, // We'll position manually or use fcose
       minZoom: 0.3,
@@ -174,18 +165,6 @@ export function usePhenotypeCytoscape(options: PhenotypeCytoscapeOptions) {
       },
     }));
 
-    // Add edges between adjacent clusters (simple proximity-based)
-    // This creates a visual structure showing cluster relationships
-    for (let i = 0; i < clusters.length - 1; i++) {
-      elements.push({
-        data: {
-          id: `edge-${i}-${i + 1}`,
-          source: `cluster-${clusters[i].cluster}`,
-          target: `cluster-${clusters[i + 1].cluster}`,
-        },
-      });
-    }
-
     cy.elements().remove();
     cy.add(elements);
 
@@ -196,8 +175,6 @@ export function usePhenotypeCytoscape(options: PhenotypeCytoscapeOptions) {
       animationDuration: 500,
       randomize: true,
       nodeRepulsion: () => 8000,
-      idealEdgeLength: () => 100,
-      edgeElasticity: () => 0.1,
       gravity: 0.5,
     } as FcoseLayoutOptions).run();
 

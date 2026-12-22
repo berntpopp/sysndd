@@ -1,6 +1,6 @@
 // app/src/composables/__tests__/useGeneClinVarCounts.spec.ts
 import { setActivePinia, createPinia } from 'pinia';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { defineComponent, h, nextTick, ref } from 'vue';
 import { mount, flushPromises } from '@vue/test-utils';
@@ -108,8 +108,7 @@ describe('useGeneClinVarCounts', () => {
       })
     );
     const { w, hook } = mountHook('MECP2');
-    await flushPromises();
-    await nextTick();
+    await vi.waitFor(() => expect(hook.data.value).not.toBeNull());
     // The data shape proves we hit the summary branch (not the empty variants branch).
     expect(hook.data.value?.counts.benign).toBe(5);
     expect(hook.data.value?.variant_count).toBe(15);

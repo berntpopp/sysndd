@@ -77,6 +77,8 @@ import { addAxisTitle, countAxis, styleAxisText } from './chartAxes';
 
 // Typed API client (W5)
 import { getPublicationStats } from '@/api/statistics';
+import { escapeHtml } from '@/utils/escapeHtml';
+import { createTableRequestOwner } from '@/utils/tableRequestCoordinator';
 
 export default {
   name: 'PublicationsNDDTimePlot',
@@ -88,6 +90,7 @@ export default {
     return {
       makeToast,
       ...text,
+      requestOwner: createTableRequestOwner(),
     };
   },
   data() {
@@ -118,21 +121,26 @@ export default {
   async mounted() {
     await this.loadData();
   },
+  beforeUnmount() {
+    this.requestOwner.dispose();
+  },
   methods: {
     async loadData() {
+      const intent = this.requestOwner.beginIntent();
       this.loading = true;
 
       try {
         const data = await getPublicationStats({
           time_aggregate: this.timeAggregation,
         });
+        if (!this.requestOwner.isCurrent(intent)) return;
         this.statsData = data;
         // Now we generate the graph
         this.generateGraph();
       } catch (err) {
-        this.makeToast(err, 'Error', 'danger');
+        if (this.requestOwner.isCurrent(intent)) this.makeToast(err, 'Error', 'danger');
       } finally {
-        this.loading = false;
+        if (this.requestOwner.isCurrent(intent)) this.loading = false;
       }
     },
 
@@ -499,7 +507,7 @@ export default {
 
         tooltip
           .html(
-            `<strong>${d.publication_type}</strong><br/>` +
+            `<strong>${escapeHtml(d.publication_type)}</strong><br/>` +
               `Count: <strong>${d.count.toLocaleString()}</strong>`
           )
           .style('left', `${left}px`)

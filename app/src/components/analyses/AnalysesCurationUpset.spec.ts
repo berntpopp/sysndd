@@ -157,3 +157,87 @@ describe('AnalysesCurationUpset responsive plot', () => {
     wrapper.unmount();
   });
 });
+
+describe('AnalysesCurationUpset requests and interaction', () => {
+  const genes = (...sources: string[][]) =>
+    sources.map((sets, i) => ({ name: `GENE${i}`, sets })) as never;
+
+  beforeEach(async () => {
+    const api = await import('@/api/comparisons');
+    vi.mocked(api.getUpsetData)
+      .mockReset()
+      .mockResolvedValue(genes(['SysNDD', 'panelapp'], ['SysNDD']));
+  });
+
+  it('ignores an older response that arrives after a newer source selection', async () => {
+    const { wrapper } = await renderedOptions();
+    const api = await import('@/api/comparisons');
+    const pending: Array<(value: never) => void> = [];
+    vi.mocked(api.getUpsetData).mockImplementation(
+      () => new Promise((resolve) => pending.push(resolve))
+    );
+    wrapper.vm.selected_columns = ['SysNDD', 'panelapp', 'gene2phenotype'];
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    wrapper.vm.selected_columns = ['SysNDD', 'panelapp'];
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+
+    pending[1](genes(['SysNDD', 'panelapp'], ['SysNDD', 'panelapp'], ['SysNDD']));
+    await flushPromises();
+    pending[0](genes(['SysNDD', 'panelapp', 'gene2phenotype']));
+    await flushPromises();
+
+    expect(wrapper.vm.elems).toHaveLength(3);
+    expect(wrapper.vm.coreOverlapCount).toBe(2);
+    wrapper.unmount();
+  });
+
+  it('draws the hovered set as the selection', async () => {
+    const { wrapper, options } = await renderedOptions();
+    renderMock.mockClear();
+    options.onHover(options.sets[0]);
+    expect(renderMock).toHaveBeenCalledTimes(1);
+    const redrawn = renderMock.mock.calls[0][1];
+    expect(redrawn.selection).toBe(options.sets[0]);
+    expect(redrawn.sets).toBe(options.sets);
+    wrapper.unmount();
+  });
+
+  it('redraws when the width of the chart changes, also after a reload', async () => {
+    const observers: Array<{ target: Element | null; notify: () => void }> = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        private entry = { target: null as Element | null, notify: () => {} };
+        constructor(callback: () => void) {
+          this.entry.notify = callback;
+          observers.push(this.entry);
+        }
+        observe(target: Element) {
+          this.entry.target = target;
+        }
+        unobserve() {}
+        disconnect() {
+          this.entry.target = null;
+        }
+      }
+    );
+    const { wrapper } = await renderedOptions();
+    await wrapper.vm.loadComparisonsUpsetData();
+    await flushPromises();
+
+    const plot = wrapper.get('[data-testid="comparisons-upset-plot"]').element;
+    const active = observers.filter((observer) => observer.target);
+    expect(active.map((observer) => observer.target)).toEqual([plot]);
+
+    renderMock.mockClear();
+    active[0].notify();
+    expect(renderMock).not.toHaveBeenCalled(); // same width
+    Object.defineProperty(plot, 'clientWidth', { configurable: true, value: 640 });
+    active[0].notify();
+    expect(renderMock.mock.calls.at(-1)?.[1].width).toBe(640);
+
+    wrapper.unmount();
+    expect(observers.every((observer) => observer.target === null)).toBe(true);
+    vi.unstubAllGlobals();
+  });
+});

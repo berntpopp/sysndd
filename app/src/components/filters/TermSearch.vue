@@ -27,8 +27,12 @@
           class="suggestion-item"
           @mousedown.prevent="selectSuggestion(suggestion)"
         >
-          <!-- eslint-disable-next-line vue/no-v-html -- content is generated internally by highlightMatch(), no user input -->
-          <span class="suggestion-text" v-html="highlightMatch(suggestion)"></span>
+          <span class="suggestion-text">
+            <template v-for="(part, index) in splitMatch(suggestion)" :key="index">
+              <strong v-if="index === 1">{{ part }}</strong>
+              <template v-else>{{ part }}</template>
+            </template>
+          </span>
         </li>
         <li v-if="filteredSuggestions.length > 8" class="suggestion-more">
           <small class="text-muted">+{{ filteredSuggestions.length - 8 }} more...</small>
@@ -110,20 +114,16 @@ const filteredSuggestions = computed(() => {
 });
 
 /**
- * Highlight the matching portion of a suggestion
+ * Split a suggestion into the text before, in and after the match, so the template
+ * can highlight the match without building HTML from API text.
  */
-function highlightMatch(suggestion: string): string {
+function splitMatch(suggestion: string): [string, string, string] {
   const pattern = props.modelValue.replace(/[*?]/g, '');
-  if (!pattern) return suggestion;
+  const index = pattern ? suggestion.toLowerCase().indexOf(pattern.toLowerCase()) : -1;
+  if (index === -1) return [suggestion, '', ''];
 
-  const idx = suggestion.toLowerCase().indexOf(pattern.toLowerCase());
-  if (idx === -1) return suggestion;
-
-  const before = suggestion.slice(0, idx);
-  const match = suggestion.slice(idx, idx + pattern.length);
-  const after = suggestion.slice(idx + pattern.length);
-
-  return `${before}<strong>${match}</strong>${after}`;
+  const end = index + pattern.length;
+  return [suggestion.slice(0, index), suggestion.slice(index, end), suggestion.slice(end)];
 }
 
 /**

@@ -41,4 +41,4 @@ make lint-app                         # ESLint + MSW↔OpenAPI drift check
 
 Authoritative detail, extracted from `AGENTS.md`:
 
-- `references/frontend-gotchas.md` — BVN dotted keys and tooltip reactivity, ontology tag parsing, review-form submit rules, ClinVar significance vocabulary, Playwright tag matching.
+- `references/frontend-gotchas.md` — BVN dotted keys and tooltip reactivity, ontology tag parsing, review-form submit rules, ClinVar significance vocabulary, Playwright tag matching, gene-page provider data (missing vs failed), variant positions, and chart/3D rules (escaping, PNG export, WebGL, Cytoscape batches).

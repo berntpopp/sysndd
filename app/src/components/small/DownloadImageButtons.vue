@@ -30,6 +30,8 @@
 
 <script>
 import { saveAs } from 'file-saver';
+import useToast from '@/composables/useToast';
+import { canvasToPngBlob, svgToCanvas } from '@/utils/svgToPng';
 
 export default {
   name: 'DownloadImageButtons',
@@ -43,6 +45,10 @@ export default {
       default: 'plot',
     },
   },
+  setup() {
+    const { makeToast } = useToast();
+    return { makeToast };
+  },
   data() {
     return {
       downloadingPNG: false,
@@ -50,35 +56,20 @@ export default {
     };
   },
   methods: {
+    /** The chart SVG itself, or the one inside the element carrying the id. */
+    findSvg() {
+      const element = document.getElementById(this.svgId);
+      const svg = element?.matches('svg') ? element : element?.querySelector('svg');
+      if (!svg) throw new Error('The chart is not ready yet');
+      return svg;
+    },
     async downloadPNG() {
       this.downloadingPNG = true;
       try {
-        const svgElement = document.getElementById(this.svgId);
-        const svgString = new XMLSerializer().serializeToString(svgElement);
-
-        const canvas = document.createElement('canvas');
-        const canvasWidth = 760;
-        const canvasHeight = 500;
-        canvas.width = canvasWidth;
-        canvas.height = canvasHeight;
-        const context = canvas.getContext('2d');
-
-        const img = new Image();
-        const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
-        const url = URL.createObjectURL(svgBlob);
-
-        img.onload = () => {
-          context.drawImage(img, 0, 0, canvasWidth, canvasHeight);
-          URL.revokeObjectURL(url);
-
-          canvas.toBlob((blob) => {
-            saveAs(blob, `${this.fileName}.png`);
-          });
-        };
-
-        img.src = url;
+        const canvas = await svgToCanvas(this.findSvg());
+        saveAs(await canvasToPngBlob(canvas), `${this.fileName}.png`);
       } catch (error) {
-        console.error(error);
+        this.makeToast(error, 'PNG download failed', 'danger');
       } finally {
         this.downloadingPNG = false;
       }
@@ -86,12 +77,11 @@ export default {
     async downloadSVG() {
       this.downloadingSVG = true;
       try {
-        const svgElement = document.getElementById(this.svgId);
-        const svgString = new XMLSerializer().serializeToString(svgElement);
+        const svgString = new XMLSerializer().serializeToString(this.findSvg());
         const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
         saveAs(svgBlob, `${this.fileName}.svg`);
       } catch (error) {
-        console.error(error);
+        this.makeToast(error, 'SVG download failed', 'danger');
       } finally {
         this.downloadingSVG = false;
       }

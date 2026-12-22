@@ -204,7 +204,9 @@ function(symbol, res) {
 
 #* Get Ensembl gene structure for a gene
 #*
-#* Returns gene coordinates, transcripts, exons, and UTR regions from Ensembl REST API.
+#* Returns gene coordinates and the canonical transcript with its exons and, for
+#* protein-coding transcripts, the genomic bounds of its coding region
+#* (`cds_start`, `cds_end`) from the Ensembl REST API.
 #* Data is cached for 14 days.
 #*
 #* @tag external-proxy

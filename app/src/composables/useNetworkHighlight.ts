@@ -43,7 +43,7 @@
  */
 
 import { ref, type Ref } from 'vue';
-import type { Core, NodeSingular } from 'cytoscape';
+import type { Core, NodeCollection, NodeSingular } from 'cytoscape';
 
 /**
  * Source of the hover interaction
@@ -125,14 +125,17 @@ export function useNetworkHighlight(cyGetter: () => Core | null): NetworkHighlig
     const cy = cyGetter();
     if (!cy) return;
 
-    cy.elements().removeClass(
-      [
-        CSS_CLASSES.HOVER_HIGHLIGHT,
-        CSS_CLASSES.NEIGHBOR_HIGHLIGHT,
-        CSS_CLASSES.TABLE_HOVER_HIGHLIGHT,
-        CSS_CLASSES.DIMMED,
-      ].join(' ')
-    );
+    cy.batch(() => cy.elements().removeClass(Object.values(CSS_CLASSES).join(' ')));
+  };
+
+  /** Mark `node`, its neighbours and their edges, and dim everything else. */
+  const focusNode = (cy: Core, node: NodeCollection, nodeClass: string): void => {
+    const neighbours = node.neighborhood();
+    cy.batch(() => {
+      node.addClass(nodeClass);
+      neighbours.addClass(CSS_CLASSES.NEIGHBOR_HIGHLIGHT);
+      cy.elements().difference(neighbours.union(node)).addClass(CSS_CLASSES.DIMMED);
+    });
   };
 
   /**
@@ -172,21 +175,8 @@ export function useNetworkHighlight(cyGetter: () => Core | null): NetworkHighlig
       highlightState.value.hoverSource = 'network';
       highlightState.value.hoveredNodeId = nodeId;
 
-      // Apply visual highlighting on network
-      node.addClass(CSS_CLASSES.HOVER_HIGHLIGHT);
-      node.connectedEdges().addClass(CSS_CLASSES.NEIGHBOR_HIGHLIGHT);
-      node.neighborhood('node').addClass(CSS_CLASSES.NEIGHBOR_HIGHLIGHT);
-
-      // Dim other elements for focus
       const currentCy = cyGetter();
-      if (currentCy) {
-        currentCy
-          .elements()
-          .not(node)
-          .not(node.neighborhood())
-          .not(node.connectedEdges())
-          .addClass(CSS_CLASSES.DIMMED);
-      }
+      if (currentCy) focusNode(currentCy, node, CSS_CLASSES.HOVER_HIGHLIGHT);
     };
 
     /**
@@ -239,18 +229,7 @@ export function useNetworkHighlight(cyGetter: () => Core | null): NetworkHighlig
       }
 
       if (node.length > 0) {
-        node.addClass(CSS_CLASSES.TABLE_HOVER_HIGHLIGHT);
-
-        // Also highlight neighbors for context
-        node.connectedEdges().addClass(CSS_CLASSES.NEIGHBOR_HIGHLIGHT);
-        node.neighborhood('node').addClass(CSS_CLASSES.NEIGHBOR_HIGHLIGHT);
-
-        // Dim other elements
-        cy.elements()
-          .not(node)
-          .not(node.neighborhood())
-          .not(node.connectedEdges())
-          .addClass(CSS_CLASSES.DIMMED);
+        focusNode(cy, node, CSS_CLASSES.TABLE_HOVER_HIGHLIGHT);
       }
     }
   };
