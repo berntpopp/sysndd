@@ -61,9 +61,21 @@ CREATE TABLE IF NOT EXISTS `disease_ontology_mapping_meta` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-ALTER TABLE `disease_ontology_set`
+-- Re-runnable: MySQL commits every DDL statement on its own, so a crash between
+-- two statements leaves the file half applied and unrecorded. Each step checks
+-- information_schema first, so the next start continues instead of failing.
+SET @step_done := (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'disease_ontology_set' AND COLUMN_NAME = 'UMLS'
+);
+SET @ddl := IF(@step_done > 0, 'SELECT 1',
+  'ALTER TABLE `disease_ontology_set`
   ADD COLUMN `UMLS`   varchar(200) DEFAULT NULL,
   ADD COLUMN `MedGen` varchar(200) DEFAULT NULL,
   ADD COLUMN `NCIT`   varchar(200) DEFAULT NULL,
   ADD COLUMN `GARD`   varchar(200) DEFAULT NULL,
-  ADD COLUMN `ontology_mapping_release` varchar(32) DEFAULT NULL;
+  ADD COLUMN `ontology_mapping_release` varchar(32) DEFAULT NULL');
+PREPARE stmt FROM @ddl;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;

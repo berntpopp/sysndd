@@ -5,6 +5,19 @@
 -- defaulted), 'medline_date' (parsed from <MedlineDate>), 'unknown' (no
 -- parseable date). NULL on legacy rows until the backfill script runs.
 
-ALTER TABLE `publication`
+-- Re-runnable: MySQL commits every DDL statement on its own, so a crash between
+-- two statements leaves the file half applied and unrecorded. Each step checks
+-- information_schema first, so the next start continues instead of failing.
+
+SET @step_done := (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'publication' AND COLUMN_NAME = 'publication_date_source'
+);
+SET @ddl := IF(@step_done > 0, 'SELECT 1',
+  'ALTER TABLE `publication`
   ADD COLUMN `publication_date_source` VARCHAR(20) NULL DEFAULT NULL
-  AFTER `Publication_date`;
+  AFTER `Publication_date`');
+PREPARE stmt FROM @ddl;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
