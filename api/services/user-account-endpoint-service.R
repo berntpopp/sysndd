@@ -46,10 +46,19 @@ svc_user_approval_apply <- function(req, res, user_table, user_id_approval, stat
 
   # Handle rejection (simpler path first)
   if (!isTRUE(status_approval)) {
-    # The account may have been approved since the caller looked it up, so the
-    # condition is repeated in the statement that deletes it.
+    # `approved = 0` is also what a deactivated account looks like, so the rule of
+    # the delete routes applies here too, whoever asks.
+    if ("Administrator" %in% user_table$user_role) {
+      res$status <- 403
+      return(list(error = "Cannot delete an Administrator account. Change the role first."))
+    }
+    # The account may have been approved or promoted since the caller looked it
+    # up, so both conditions are repeated in the statement that deletes it.
     deleted <- db_execute_statement(
-      "DELETE FROM user WHERE user_id = ? AND COALESCE(approved, 0) <> 1",
+      paste(
+        "DELETE FROM user WHERE user_id = ? AND COALESCE(approved, 0) <> 1",
+        "AND COALESCE(user_role, '') <> 'Administrator'"
+      ),
       list(user_id_approval)
     )
     if (deleted == 0) {
@@ -66,7 +75,7 @@ svc_user_approval_apply <- function(req, res, user_table, user_id_approval, stat
     if (nrow(user) == 0 || user$approved[1] %in% 1) {
       return(NULL)
     }
-    svc_user_grant_access(user, credential, txn_conn, reissue_password = TRUE)
+    svc_user_grant_access(user, credential, txn_conn)
   }, pool_obj = pool)
 
   if (is.null(approval)) {
@@ -240,14 +249,16 @@ svc_user_update_details <- function(req, res) {
   failure <- tryCatch(
     {
       approval <- db_with_transaction(function(txn_conn) {
+        before <- if (approving) svc_user_lock_for_approval(user_details$user_id, txn_conn)
         user_update(user_details$user_id, updates, conn = txn_conn)
-        if (!approving) {
+        # The edit form sends `approved` with every change, so an account that is
+        # already in use must not be welcomed again.
+        in_use <- approving && any(before$approved %in% 1 & svc_user_has_value(before$password))
+        if (!approving || nrow(before) == 0 || in_use) {
           return(NULL)
         }
+        # Read again: the name or address may just have been corrected.
         user <- svc_user_lock_for_approval(user_details$user_id, txn_conn)
-        if (nrow(user) == 0 || svc_user_has_value(user$password)) {
-          return(NULL)
-        }
         svc_user_grant_access(user, svc_user_new_credential(), txn_conn)
       }, pool_obj = pool)
       NULL
@@ -275,8 +286,8 @@ svc_user_update_details <- function(req, res) {
   }
   list(
     message = paste(
-      "User details updated and account approved, but the email with the temporary",
-      "password could not be delivered. Please contact the user manually."
+      "User details updated and account approved, but the user could not be",
+      "notified by email. Please contact the user manually."
     ),
     email_sent = FALSE,
     email_error = email_result$error

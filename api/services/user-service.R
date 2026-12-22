@@ -49,7 +49,7 @@ svc_user_delete_rows <- function(user_id, conn) {
 #' Bulk approve multiple users atomically
 #'
 #' Approves multiple users in a single transaction: all of them or none. Users
-#' without a password get a temporary one, mailed after the commit.
+#' without a password get a temporary one. Everybody is mailed after the commit.
 #'
 #' @param user_ids Integer vector of user IDs to approve (at most 20)
 #' @param approving_user_id Integer user ID performing the approval
@@ -97,7 +97,7 @@ user_bulk_approve <- function(user_ids, approving_user_id, pool) {
 
   logger::log_info("Bulk approved users: ids={paste(user_ids, collapse = ',')}, by={approving_user_id}")
 
-  email_failed <- svc_user_send_approval_emails(Filter(Negate(is.null), approvals))
+  email_failed <- svc_user_send_approval_emails(approvals)
   message <- paste(length(user_ids), "users approved successfully")
   if (length(email_failed) > 0) {
     message <- paste0(
