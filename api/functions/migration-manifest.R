@@ -2,8 +2,8 @@
 #
 # Strict migration manifest validation for startup/readiness.
 
-EXPECTED_LATEST_MIGRATION <- "057_about_citation_preprint.sql"
-EXPECTED_MIGRATION_COUNT <- 55L
+EXPECTED_LATEST_MIGRATION <- "059_about_author_fk_and_empty_orcid.sql"
+EXPECTED_MIGRATION_COUNT <- 56L
 
 #' Validate the migration manifest for strict startup/readiness checks
 #'
