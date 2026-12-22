@@ -311,7 +311,8 @@ if (!exists(
     mode_of_inheritance_list = payload$mode_of_inheritance_list,
     max_file_age = 0,
     output_path = "data/",
-    progress_callback = progress
+    progress_callback = progress,
+    existing_versions = .async_job_ontology_state()$current
   )
   progress("complete", "Ontology update complete", current = 4, total = 4)
 

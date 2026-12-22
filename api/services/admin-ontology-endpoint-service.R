@@ -17,8 +17,9 @@
 
 #' PUT /admin/update_ontology_async body.
 #'
-#' Pre-fetches the tables the daemon worker cannot reach directly, then
-#' submits (or returns the existing) `omim_update` durable job.
+#' Submits (or returns the existing) `omim_update` durable job. The job carries
+#' only the lookup lists; the worker reads the current ontology set and the
+#' entities itself, so it never decides on data as old as the queue.
 #'
 #' @export
 svc_admin_ontology_update_async <- function(req, res, pool,
@@ -34,18 +35,6 @@ svc_admin_ontology_update_async <- function(req, res, pool,
     dplyr::select(hgnc_id, symbol) %>%
     collect()
 
-  ndd_entity_view <- pool %>%
-    tbl("ndd_entity_view") %>%
-    collect()
-
-  disease_ontology_set_current <- pool %>%
-    tbl("disease_ontology_set") %>%
-    collect()
-
-  ndd_entity <- pool %>%
-    tbl("ndd_entity") %>%
-    collect()
-
   dup_check <- duplicate_check_fn("omim_update", list())
   if (dup_check$duplicate) {
     return(list(
@@ -59,10 +48,7 @@ svc_admin_ontology_update_async <- function(req, res, pool,
     operation = "omim_update",
     params = list(
       mode_of_inheritance_list = mode_of_inheritance_list,
-      non_alt_loci_set = non_alt_loci_set,
-      ndd_entity_view = ndd_entity_view,
-      disease_ontology_set_current = disease_ontology_set_current,
-      ndd_entity = ndd_entity
+      non_alt_loci_set = non_alt_loci_set
     )
   )
 
@@ -144,22 +130,12 @@ svc_admin_force_apply_ontology_prepare <- function(req, res, blocked_job_id, ass
 
   requesting_user_id <- if (!is.null(assigned_user_id)) assigned_user_id else req$user_id
 
-  ndd_entity_view <- pool %>%
-    tbl("ndd_entity_view") %>%
-    collect()
-
-  disease_ontology_set_current <- pool %>%
-    tbl("disease_ontology_set") %>%
-    collect()
-
   list(
     early_return = NULL,
     params = list(
       csv_path = csv_path,
       auto_fixes_raw = job_result$auto_fixes,
       critical_entities_raw = job_result$critical_entities,
-      disease_ontology_set_current = disease_ontology_set_current,
-      ndd_entity_view = ndd_entity_view,
       requesting_user_id = requesting_user_id
     )
   )

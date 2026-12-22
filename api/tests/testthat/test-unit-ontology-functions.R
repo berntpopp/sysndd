@@ -33,6 +33,7 @@ tryCatch({
 # Helper: try to source ontology functions, skip if deps missing
 source_ontology <- function() {
   tryCatch({
+    source(file.path(api_dir, "functions", "omim-functions.R"))
     source(file.path(api_dir, "functions", "ontology-functions.R"))
     TRUE
   }, error = function(e) {
@@ -377,7 +378,7 @@ stub_omim_runtime <- function(runtime, mim2gene_args = new.env(parent = emptyenv
       hpo_mode_of_inheritance_term_name = "Autosomal dominant inheritance"
     )
   }
-  runtime$build_omim_from_genemap2 <- function(genemap2_parsed, hgnc_list, moi_list) {
+  runtime$build_omim_from_genemap2 <- function(genemap2_parsed, hgnc_list, moi_list, existing_versions) {
     tibble(
       disease_ontology_id_version = "OMIM:123456",
       disease_ontology_id = "OMIM:123456",
@@ -481,7 +482,8 @@ test_that("process_combine_ontology sends a message for MONDO SSSOM progress", {
     hgnc_list,
     moi_list,
     max_file_age,
-    progress_callback
+    progress_callback,
+    existing_versions = NULL
   ) {
     tibble(
       disease_ontology_id_version = "OMIM:123456",
@@ -751,31 +753,6 @@ test_that("ontology type extraction from xref works", {
 # =============================================================================
 # Versioning logic tests
 # =============================================================================
-
-test_that("versioning logic for duplicate ontology entries", {
-  # Test the versioning pattern used when same ontology ID appears multiple times
-  test_data <- tibble(
-    disease_ontology_id = c("OMIM:123456", "OMIM:123456", "OMIM:123456", "OMIM:789012"),
-    hgnc_id = c("HGNC:1", "HGNC:2", "HGNC:3", "HGNC:4")
-  )
-
-  # Replicate versioning logic
-  versioned <- test_data %>%
-    group_by(disease_ontology_id) %>%
-    mutate(n = 1) %>%
-    mutate(count = n()) %>%
-    mutate(version = cumsum(n)) %>%
-    ungroup() %>%
-    mutate(disease_ontology_id_version = case_when(
-      count == 1 ~ disease_ontology_id,
-      count >= 1 ~ paste0(disease_ontology_id, "_", version)
-    ))
-
-  expect_equal(versioned$disease_ontology_id_version[1], "OMIM:123456_1")
-  expect_equal(versioned$disease_ontology_id_version[2], "OMIM:123456_2")
-  expect_equal(versioned$disease_ontology_id_version[3], "OMIM:123456_3")
-  expect_equal(versioned$disease_ontology_id_version[4], "OMIM:789012")
-})
 
 # =============================================================================
 # build_omim_from_genemap2() integration tests

@@ -226,7 +226,8 @@
     mode_of_inheritance_list = payload$mode_of_inheritance_list,
     max_file_age = 0,
     output_path = "data/",
-    progress_callback = progress
+    progress_callback = progress,
+    existing_versions = .async_job_ontology_state()$current
   )
 
   progress("validate", "Validating ontology update...", 4, 5)
@@ -235,12 +236,18 @@
     stop(paste("Validation failed:", paste(validation$errors, collapse = "; ")), call. = FALSE)
   }
 
-  ndd_entity_view_ontology_set <- payload$ndd_entity_view |>
-    dplyr::select(entity_id, disease_ontology_id_version, disease_ontology_name)
+  # Read again: the downloads above take minutes, and curators keep working.
+  ontology_state <- .async_job_ontology_state()
+  import_require_rows(
+    "disease_ontology_set",
+    nrow(disease_ontology_set_update),
+    nrow(ontology_state$current)
+  )
   safeguard <- identify_critical_ontology_changes(
     disease_ontology_set_update,
-    payload$disease_ontology_set_current,
-    ndd_entity_view_ontology_set
+    ontology_state$current,
+    ontology_state$entities,
+    blocking_versions = ontology_state$visible_entities$disease_ontology_id_version
   )
 
   if (safeguard$summary$truly_critical > 0) {
@@ -256,7 +263,7 @@
     )
     readr::write_csv(disease_ontology_set_update, file = csv_path, na = "NULL")
 
-    additive <- apply_additive_terms_on_block(payload, disease_ontology_set_update)
+    additive <- apply_additive_terms_on_block(ontology_state$current, disease_ontology_set_update)
 
     progress("blocked", "Critical ontology changes require manual review", 5, 5)
 
@@ -292,7 +299,7 @@
   }
 
   progress("write", "Writing ontology update to the database...", 5, 5)
-  auto_fixes_applied <- .async_job_omim_db_write(
+  refresh_result <- .async_job_omim_db_write(
     disease_ontology_set_update = disease_ontology_set_update,
     safeguard = safeguard
   )
@@ -300,7 +307,8 @@
   list(
     status = "success",
     rows_written = nrow(disease_ontology_set_update),
-    auto_fixes_applied = auto_fixes_applied,
+    auto_fixes_applied = refresh_result$auto_fixes_applied,
+    compatibility_rows = refresh_result$compatibility_rows,
     total_affected = safeguard$summary$total_affected
   )
 }
@@ -321,22 +329,10 @@
   auto_fixes <- .async_job_force_apply_auto_fixes(payload$auto_fixes_raw)
   critical_versions <- .async_job_force_apply_critical_versions(payload$critical_entities_raw)
 
-  critical_entity_ids <- if (length(critical_versions) > 0) {
-    payload$ndd_entity_view |>
-      dplyr::filter(disease_ontology_id_version %in% critical_versions) |>
-      dplyr::pull(entity_id) |>
-      unique()
-  } else {
-    integer(0)
-  }
-
-  compatibility_rows <- if (length(critical_versions) > 0) {
-    payload$disease_ontology_set_current |>
-      dplyr::filter(disease_ontology_id_version %in% critical_versions) |>
-      dplyr::mutate(is_active = FALSE)
-  } else {
-    tibble::tibble()
-  }
+  visible_entities <- .async_job_ontology_state()$visible_entities
+  critical_entity_ids <- unique(
+    visible_entities$entity_id[visible_entities$disease_ontology_id_version %in% critical_versions]
+  )
 
   # Resolve DB creds from the worker runtime config at run time (#535 S2b).
   sysndd_db <- async_job_db_connect()
@@ -347,8 +343,7 @@
       refresh_result <- refresh_disease_ontology_set(
         conn = sysndd_db,
         disease_ontology_set_update = disease_ontology_set_update,
-        auto_fixes = auto_fixes,
-        compatibility_rows = compatibility_rows
+        auto_fixes = auto_fixes
       )
 
       auto_fixes_applied <- refresh_result$auto_fixes_applied

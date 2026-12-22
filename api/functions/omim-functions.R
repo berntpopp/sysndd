@@ -283,6 +283,94 @@ check_entities_for_deprecation <- function(pool, deprecated_mim_numbers) {
 }
 
 
+#' Do two disease rows describe the same gene and inheritance?
+#'
+#' A missing value is compatible with any value: OMIM fills in a gene or an
+#' inheritance mode later, which refines the row instead of replacing it.
+#'
+#' @param hgnc_a,moi_a,hgnc_b,moi_b Character vectors.
+#' @return Logical vector.
+ontology_same_meaning <- function(hgnc_a, moi_a, hgnc_b, moi_b) {
+  same <- function(a, b) is.na(a) | is.na(b) | a == b
+  same(hgnc_a, hgnc_b) & same(moi_a, moi_b)
+}
+
+#' Give every OMIM row its version id, keeping the ids already in use
+#'
+#' Entities reference `disease_ontology_id_version`, so an id must keep its gene
+#' and inheritance for good. A row that exists already keeps its id, found by
+#' (1) gene, inheritance and name, (2) gene and inheritance, when only the name
+#' changed, (3) a gene or inheritance that was missing on one side. Steps 2 and 3
+#' need exactly one candidate on both sides. Every other row gets a suffix above
+#' the highest one in use for its disease; an id without suffix counts as 1.
+#'
+#' @param rows Tibble with disease_ontology_id, hgnc_id, disease_ontology_name
+#'   and hpo_mode_of_inheritance_term; one row per combination, sorted.
+#' @param existing Current disease_ontology_set rows (NULL when there are none).
+#' @return Character vector of version ids, one per row.
+ontology_assign_versions <- function(rows, existing = NULL) {
+  ids <- as.character(rows$disease_ontology_id)
+  versions <- rep(NA_character_, nrow(rows))
+  columns <- c(
+    "disease_ontology_id", "disease_ontology_id_version", "hgnc_id",
+    "hpo_mode_of_inheritance_term", "disease_ontology_name"
+  )
+  old <- if (is.null(existing)) {
+    data.frame(matrix(character(), 0, length(columns), dimnames = list(NULL, columns)))
+  } else {
+    data.frame(lapply(existing[columns], as.character))
+  }
+  old <- old[old$disease_ontology_id %in% ids, , drop = FALSE]
+  suffix <- suppressWarnings(as.numeric(sub("^[^_]*_", "", old$disease_ontology_id_version)))
+  suffix[is.na(suffix)] <- 1
+  old <- old[order(suffix), , drop = FALSE]
+  highest <- tapply(suffix[order(suffix)], old$disease_ontology_id, max)
+
+  exact_key <- function(x) {
+    paste(x$disease_ontology_id, x$hgnc_id, x$hpo_mode_of_inheritance_term,
+          x$disease_ontology_name, sep = "\r")
+  }
+  exact <- match(exact_key(rows), exact_key(old))
+  versions <- old$disease_ontology_id_version[exact]
+  old <- old[!seq_len(nrow(old)) %in% exact, , drop = FALSE]
+
+  # Rows and remaining old ids of one disease that match only each other.
+  match_unique <- function(row_index, old_index, matches) {
+    hits <- outer(row_index, old_index, Vectorize(matches))
+    pairs <- which(hits & rowSums(hits) == 1 & rep(colSums(hits) == 1, each = nrow(hits)), arr.ind = TRUE)
+    versions[row_index[pairs[, 1]]] <<- old$disease_ontology_id_version[old_index[pairs[, 2]]]
+    old_index[!seq_along(old_index) %in% pairs[, 2]]
+  }
+  for (id in intersect(unique(ids[is.na(versions)]), old$disease_ontology_id)) {
+    left <- which(old$disease_ontology_id == id)
+    open_rows <- function() which(ids == id & is.na(versions))
+    left <- match_unique(open_rows(), left, function(i, j) {
+      identical(as.character(rows$hgnc_id[i]), old$hgnc_id[j]) &&
+        identical(as.character(rows$hpo_mode_of_inheritance_term[i]), old$hpo_mode_of_inheritance_term[j])
+    })
+    if (length(left) > 0 && length(open_rows()) > 0) {
+      match_unique(open_rows(), left, function(i, j) {
+        ontology_same_meaning(
+          rows$hgnc_id[i], rows$hpo_mode_of_inheritance_term[i],
+          old$hgnc_id[j], old$hpo_mode_of_inheritance_term[j]
+        )
+      })
+    }
+  }
+
+  fresh <- which(is.na(versions))
+  start <- unname(highest[ids[fresh]])
+  is_new_disease <- is.na(start)
+  position <- stats::ave(seq_along(fresh), ids[fresh], FUN = seq_along)
+  rows_per_disease <- stats::ave(seq_along(fresh), ids[fresh], FUN = length)
+  versions[fresh] <- ifelse(
+    is_new_disease & rows_per_disease == 1,
+    ids[fresh],
+    paste0(ids[fresh], "_", ifelse(is_new_disease, 0, start) + position)
+  )
+  versions
+}
+
 #' Build OMIM ontology set from genemap2 data
 #'
 #' Creates disease_ontology_set entries from parsed genemap2 data with inheritance
@@ -296,6 +384,8 @@ check_entities_for_deprecation <- function(pool, deprecated_mim_numbers) {
 #' @param hgnc_list Tibble with columns: symbol, hgnc_id
 #' @param moi_list Tibble with columns: hpo_mode_of_inheritance_term_name,
 #'   hpo_mode_of_inheritance_term
+#' @param existing_versions Current disease_ontology_set rows. Rows that exist
+#'   already keep their version id; see `ontology_assign_versions()`.
 #' @return Tibble matching disease_ontology_set schema
 #'
 #' @details
@@ -313,7 +403,7 @@ check_entities_for_deprecation <- function(pool, deprecated_mim_numbers) {
 #' Maps genemap2's 15 short forms (e.g., "Autosomal dominant") to full HPO term names
 #' (e.g., "Autosomal dominant inheritance"). Unknown modes become NA with a warning.
 #'
-#' Versioning logic (ONTO-04):
+#' Versioning logic, for a MIM number that is not in `existing_versions`:
 #' - If MIM number appears once: OMIM:123456
 #' - If MIM number appears multiple times: OMIM:123456_1, OMIM:123456_2, etc.
 #' - Versioning occurs AFTER inheritance expansion and deduplication
@@ -333,7 +423,7 @@ check_entities_for_deprecation <- function(pool, deprecated_mim_numbers) {
 #' }
 #'
 #' @export
-build_omim_from_genemap2 <- function(genemap2_parsed, hgnc_list, moi_list) { # nolint: line_length_linter
+build_omim_from_genemap2 <- function(genemap2_parsed, hgnc_list, moi_list, existing_versions = NULL) {
   current_date <- format(Sys.Date(), "%Y-%m-%d")
 
   # Ensure disease_ontology_id exists (handle both MIM_Number and disease_ontology_id)
@@ -425,15 +515,8 @@ build_omim_from_genemap2 <- function(genemap2_parsed, hgnc_list, moi_list) { # n
     ) %>%
     unique() %>%
     arrange(disease_ontology_id, hgnc_id, disease_ontology_name,
-            hpo_mode_of_inheritance_term) %>%
-    group_by(disease_ontology_id) %>%
-    mutate(n = 1, count = n(), version = cumsum(n)) %>%
-    ungroup() %>%
-    mutate(disease_ontology_id_version = case_when(
-      count == 1 ~ disease_ontology_id,
-      count >= 1 ~ paste0(disease_ontology_id, "_", version)
-    )) %>%
-    dplyr::select(-n, -count, -version)
+            hpo_mode_of_inheritance_term)
+  result$disease_ontology_id_version <- ontology_assign_versions(result, existing_versions)
 
   # Add metadata columns and select final schema
   result <- result %>%
