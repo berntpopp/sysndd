@@ -18,6 +18,7 @@ library(jsonlite)
 # errors.R provides stop_for_bad_request(), which validate_query_column() uses
 # to signal a 400 (rather than a bare stop() that the global handler maps to 500).
 source_api_file("core/errors.R", local = FALSE)
+source_api_file("functions/filter-parser.R", local = FALSE)
 source_api_file("functions/response-helpers.R", local = FALSE)
 
 cols <- c("symbol", "entity_id", "category", "any", "all")

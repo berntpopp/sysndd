@@ -39,6 +39,10 @@ select_tibble_fields <- function(
   fields_requested,
   unique_id = "entity_id"
 ) {
+  if (length(fields_requested) > 1L) {
+    stop_for_bad_request("The fields parameter may be given only once")
+  }
+
   # get column names from selection_tibble
   tibble_colnames <- colnames(selection_tibble)
 
@@ -85,6 +89,9 @@ select_tibble_fields <- function(
 #' Clients send 0 (or leave the parameter empty) to ask for the first page.
 #' @noRd
 .is_first_page_cursor <- function(page_after) {
+  if (length(page_after) > 1L) {
+    stop_for_bad_request("The page_after parameter may be given only once")
+  }
   length(page_after) == 0L || as.character(page_after[[1]]) %in% c("0", "")
 }
 
@@ -121,7 +128,9 @@ select_tibble_fields <- function(
 #' A cursor that is not in `source` either is returned unchanged;
 #' `generate_cursor_pag_inf()` rejects it.
 #'
-#' @param rows The filtered, sorted tibble, before columns are dropped.
+#' @param rows The filtered, sorted tibble with one row per listed item, before
+#'   columns are dropped. A list that nests rows (entities per gene) has to
+#'   reduce them first, or the page boundary is computed in the wrong unit.
 #' @param page_after The cursor sent by the client.
 #' @param pagination_identifier Identifier column of `rows` and `source`.
 #' @param source The unfiltered table (tibble or lazy).
@@ -334,6 +343,10 @@ field_key_label <- function(key) {
 #'
 #' @export
 generate_tibble_fspec <- function(field_tibble, fspecInput) {
+  if (length(fspecInput) > 1L) {
+    stop_for_bad_request("The fspec parameter may be given only once")
+  }
+
   # get column names from field_tibble
   tibble_colnames <- colnames(field_tibble)
 

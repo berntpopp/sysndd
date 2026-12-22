@@ -27,6 +27,7 @@
 
 source_api_file("core/errors.R", local = FALSE, envir = .GlobalEnv)
 source_api_file("functions/db-helpers.R", local = FALSE, envir = .GlobalEnv)
+source_api_file("functions/filter-parser.R", local = FALSE, envir = .GlobalEnv)
 source_api_file("functions/response-helpers.R", local = FALSE, envir = .GlobalEnv)
 source_api_file("functions/pagination-helpers.R", local = FALSE, envir = .GlobalEnv)
 source_api_file("functions/response-fields-helpers.R", local = FALSE, envir = .GlobalEnv)

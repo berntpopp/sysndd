@@ -203,6 +203,7 @@ bootstrap_load_modules <- function() {
     "functions/entity-helpers.R",
     "functions/filter-apply.R",
     "functions/search-ranking.R",
+    "functions/filter-parser.R",
     "functions/response-helpers.R",
     "functions/response-fields-helpers.R",
     "functions/email-templates.R",

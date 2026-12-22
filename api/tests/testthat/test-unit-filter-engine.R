@@ -15,6 +15,7 @@ suppressPackageStartupMessages({
 })
 
 source_api_file("core/errors.R", local = FALSE)
+source_api_file("functions/filter-parser.R", local = FALSE)
 source_api_file("functions/response-helpers.R", local = FALSE)
 source_api_file("functions/filter-apply.R", local = FALSE)
 
@@ -173,8 +174,8 @@ test_that("a clause that is not understood is a 400, never a broader result", {
   expect_bad_request("and()", "must contain")
   expect_bad_request("and(foo,equals(symbol,MECP2))", "must contain")
   expect_bad_request("equals(symbol,A)garbage")
-  expect_bad_request("contains(symbol,)", "needs a value")
-  expect_bad_request("any(category,)", "needs a value")
+  expect_bad_request("contains(symbol,'')", "needs a value")
+  expect_bad_request("any(category,'')", "needs a value")
   expect_bad_request("contains(symbol,\xff)", "UTF-8")
 })
 
@@ -229,8 +230,122 @@ test_that("columns that are not text are compared as MySQL shows them", {
   expect_equal(matching("equals(score,abc)", data), integer(0))
   expect_equal(matching("equals(flag,1)", data), 1L)
   expect_equal(matching("contains(stamp,03:04)", data), 2L)
-  expect_equal(matching("greaterThan(stamp,2024-01-02)", data), 2L)
+  expect_equal(matching("greaterThan(stamp,2024-01-02 00:00:00)", data), 2L)
   expect_equal(matching("greaterOrEqual(stamp,2024-01-02T03:04:05)", data), 2L)
+})
+
+test_that("a date stands for its whole day", {
+  data <- tibble::tibble(
+    entity_id = 1:4,
+    stamp = as.POSIXct(c("2020-01-01 00:00:00", "2020-01-01 05:00:00", "2020-01-02 00:00:00", NA), tz = "UTC"),
+    day = as.Date(c("2020-01-01", "2020-01-01", "2020-01-02", NA))
+  )
+  for (column in c("stamp", "day")) {
+    on_day <- function(op) matching(sprintf("%s(%s,2020-01-01)", op, column), data)
+    expect_equal(on_day("equals"), 1:2, info = column)
+    expect_equal(on_day("lessOrEqual"), 1:2, info = column)
+    expect_equal(on_day("lessThan"), integer(0), info = column)
+    expect_equal(on_day("greaterOrEqual"), 1:3, info = column)
+    expect_equal(on_day("greaterThan"), 3L, info = column)
+  }
+  expect_equal(matching("equals(stamp,2020-01-01T05:00:00Z)", data), 2L)
+  expect_equal(matching("equals(stamp,2020-01-01 05:00)", data), 2L)
+  expect_equal(matching("lessThan(stamp,2020-01-01T05:00:00Z)", data), 1L)
+  expect_equal(matching("equals(stamp,abc)", data), integer(0))
+  expect_bad_request("lessThan(entry_date,2020-01-01T25:99)", "a date")
+})
+
+test_that("a blank value from an empty form field does not filter", {
+  for (filter in c("contains(any,)", "contains(any, )", "any(category, , )", "all(symbol,)", "not(contains(symbol, ))")) {
+    expect_equal(matching(filter), c(1:4, 57L), info = filter)
+  }
+  expect_equal(matching("contains(any, ),equals(category,Limited)"), 3L)
+  expect_equal(matching("contains(any, ),and(contains(symbol, )),equals(category,Limited)"), 3L)
+  expect_bad_request("contains(nope, )", "Column not allowed", allowed_columns = "symbol")
+})
+
+test_that("a doubled quote inside a quoted value is one apostrophe", {
+  values <- function(filter) parse_filter_string(filter)$args[[1]]$values
+  expect_equal(values("contains(any,'a''),b')"), "a'),b")
+  expect_equal(values("any(term,'patients'', and',x)"), c("patients', and", "x"))
+  expect_equal(values("any(term,x,'it''s','''')"), c("x", "it's", "'"))
+  expect_equal(values("equals(term,'')"), "")
+  # Written by hand, without doubling.
+  expect_equal(values("equals(term,'it's')"), "it's")
+  expect_equal(values("equals(term,'patients'')"), "patients'")
+  expect_equal(filter_unquote("'a''b'"), "a'b")
+  expect_equal(filter_unquote("a''b'"), "a''b'")
+})
+
+test_that("reading a filter takes time proportional to its length", {
+  n <- 30000L
+  texts <- c(
+    strrep("a", n), paste0("contains(any,", strrep("a", n), ")"),
+    paste0("contains(any", strrep(",'a", n %/% 3L), ")"),
+    paste0("contains(any,'", strrep("a ' ", n %/% 4L), "')"),
+    paste0("contains(any,a", strrep(" ", n), "b)"),
+    paste0("contains(any,a", strrep(",", n), "b)"),
+    paste0("contains(any,", strrep(")", n), "b)"),
+    paste0("contains(any,", strrep("a(", n %/% 2L), ")"),
+    paste0(strrep("a", n), "%20")
+  )
+  elapsed <- system.time(for (text in texts) {
+    tryCatch(generate_filter_expressions(text), error_400 = identity)
+  })[["elapsed"]]
+  # Quadratic time is about half a minute for each of them.
+  expect_lt(elapsed, 20)
+
+  too_long <- paste0("contains(any,", strrep("a", FILTER_MAX_LENGTH), ")")
+  expect_bad_request(too_long, "filter parameter is too long")
+  expect_error(generate_sort_expressions(strrep("a", 5000)), "sort parameter is too long", class = "error_400")
+})
+
+test_that("a filter that would search too much is a 400", {
+  some <- function(n) paste0("~", seq_len(n), collapse = ",")
+  expect_bad_request(sprintf("any(any,%s)", some(300)), "too large")
+  expect_bad_request(sprintf("all(any,%s)", some(300)), "too large")
+  expect_bad_request(paste(rep("contains(any,x)", 60), collapse = ","), "too large")
+  expect_bad_request(sprintf("any(symbol,%s)", some(4500)), "too large")
+  expect_bad_request(paste(rep("equals(hash,x)", 60), collapse = ","), "too large")
+  # A free-text search, every phenotype with every modifier, the PMIDs of a gene.
+  expect_equal(matching("contains(any,GRIN)"), 2:3)
+  expect_equal(matching(sprintf("any(modifier_phenotype_id,1-HP:0001249,%s)", some(200))), c(1L, 3L))
+  expect_equal(matching(sprintf("any(entity_id,57,%s)", paste(39000000 + 1:3000, collapse = ","))), 57L)
+})
+
+test_that("a long list of values finds what each value alone finds", {
+  letters <- c("a", "b", "c", ".", "\\", "(", "[", "*", " ", "|", "+", "{", "^", "$", "\u00e9", "\u0439")
+  words <- function(n, longest) {
+    vapply(seq_len(n), function(i) paste(sample(letters, sample(longest, 1), TRUE), collapse = ""), "")
+  }
+  withr::with_seed(11, {
+    for (i in 1:40) {
+      texts <- c(NA, "", words(100, 12))
+      values <- words(sample(5:80, 1), 6)
+      one_by_one <- Reduce(`|`, lapply(values, function(value) filter_text_any(texts, value)))
+      expect_identical(filter_text_any(texts, values), one_by_one)
+    }
+  })
+  nested <- vapply(1:200, function(n) paste0(strrep("s", n), "b"), "")
+  expect_equal(filter_text_any(c("xssb", "sss", NA), nested), c(TRUE, FALSE, NA))
+})
+
+test_that("a column is folded once for all clauses of a filter", {
+  folded <- 0L
+  fold <- .filter_fold
+  env <- environment(filter_text_any)
+  assign(".filter_fold", function(text) {
+    if (length(text) > 1L) folded <<- folded + 1L
+    fold(text)
+  }, envir = env)
+  withr::defer(assign(".filter_fold", fold, envir = env))
+  expect_equal(matching("contains(any,GRIN),contains(any,HGNC),contains(symbol,1),not(contains(any,zzz))"), 3L)
+  expect_equal(folded, ncol(entities))
+})
+
+test_that("a filter given twice is a 400", {
+  expect_bad_request(list("equals(symbol,A)", "equals(symbol,B)"), "only once")
+  expect_error(generate_sort_expressions(c("symbol", "category")), "only once", class = "error_400")
 })
 
 test_that("missing values never match, negated or not", {

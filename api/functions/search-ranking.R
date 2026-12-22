@@ -1,10 +1,29 @@
 # functions/search-ranking.R
 #### Ranking and response shape shared by the /search routes.
 ####
-#### Dependencies: dplyr, tidyr, stringr, stringdist
+#### Dependencies: dplyr, tidyr, stringr, stringdist, core/errors.R
 
 SEARCH_MIN_RESULTS <- 10L
 SEARCH_NEAR_MATCH <- 0.1
+# Longer than any searchable name. The distance to every candidate takes time in
+# proportion to this length.
+SEARCH_TERM_MAX_LENGTH <- 500L
+
+
+#' Read the search term from the path
+#'
+#' @param searchterm The path segment, still percent-encoded.
+#' @return The term without surplus spaces; stops with a 400 if it is too long.
+#' @export
+read_search_term <- function(searchterm) {
+  term <- stringr::str_squish(utils::URLdecode(searchterm))
+  if (nchar(term) > SEARCH_TERM_MAX_LENGTH) {
+    stop_for_bad_request(sprintf(
+      "The search term is too long (at most %d characters)", SEARCH_TERM_MAX_LENGTH
+    ))
+  }
+  term
+}
 
 
 #' Rank search candidates by their distance to the search term

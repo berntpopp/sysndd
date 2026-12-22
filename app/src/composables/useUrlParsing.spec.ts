@@ -66,6 +66,15 @@ describe('useUrlParsing', () => {
       expect(result).toBe('');
     });
 
+    it('filters out blank content', () => {
+      const { filterObjToStr } = useUrlParsing();
+      const field = (content: string | string[]) => ({ content, operator: 'any', join_char: ',' });
+      expect(filterObjToStr({ any: field('  '), symbol: field([' ', '']) })).toBe('');
+      expect(filterObjToStr({ any: field(' '), symbol: field([' ', 'x']) })).toBe(
+        'any(symbol, ,x)'
+      );
+    });
+
     it('filters out "null" string content', () => {
       const { filterObjToStr } = useUrlParsing();
 
@@ -376,6 +385,7 @@ describe('useUrlParsing', () => {
       ['text that looks like the next clause', 'a),contains(symbol,b'],
       ['a leading quote', "'quoted' text"],
       ['an apostrophe', "Rett's syndrome"],
+      ['an apostrophe in front of a parenthesis', "a'),b"],
     ])('keeps a search text with %s', (_label, text) => {
       const { filterObjToStr, filterStrToObj } = useUrlParsing();
       const empty = {
@@ -399,7 +409,7 @@ describe('useUrlParsing', () => {
       const { filterObjToStr, filterStrToObj } = useUrlParsing();
       const filter = {
         inheritance: {
-          content: ['X-linked, dominant', 'a,b', 'c'],
+          content: ['X-linked, dominant', 'a,b', "patients',and", 'c'],
           operator: 'any',
           join_char: ',',
         },
@@ -407,7 +417,7 @@ describe('useUrlParsing', () => {
 
       const str = filterObjToStr(filter);
 
-      expect(str).toBe("any(inheritance,'X-linked, dominant','a,b',c)");
+      expect(str).toBe("any(inheritance,'X-linked, dominant','a,b','patients'',and',c)");
       expect(filterStrToObj(str, {})).toEqual(filter);
     });
   });

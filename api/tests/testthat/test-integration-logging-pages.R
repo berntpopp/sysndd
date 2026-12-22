@@ -6,7 +6,7 @@ logs_stack <- function(frame = parent.frame()) {
   env <- local_account_stack(frame)
   for (file in c(
     "functions/pagination-helpers.R", "functions/response-fields-helpers.R",
-    "functions/logging-query-builders.R", "functions/logging-repository.R"
+    "functions/filter-parser.R", "functions/logging-query-builders.R", "functions/logging-repository.R"
   )) {
     source_api_file(file, local = FALSE, envir = env)
   }

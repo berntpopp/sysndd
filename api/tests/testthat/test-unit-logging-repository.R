@@ -16,6 +16,7 @@ library(testthat)
 # database query functions (get_logs_page) in logging-repository.R since
 # the WP8 (#401) split; the repository functions call the builders, so both
 # are sourced here.
+source_api_file("functions/filter-parser.R", local = FALSE)
 source_api_file("functions/logging-query-builders.R", local = FALSE)
 source_api_file("functions/logging-repository.R", local = FALSE)
 
@@ -654,6 +655,12 @@ describe("parse_logging_filter", {
     result <- parse_logging_filter("contains(agent,Mozilla/5.0 (X11, Linux) (KHTML),contains(status,200)")
     expect_equal(result, list(agent_contains = "Mozilla/5.0 (X11, Linux) (KHTML", status = 200L))
     expect_equal(parse_logging_filter("contains(path,)a)")$path_contains, ")a")
+  })
+
+  it("undoes the quoting of the log table", {
+    expect_equal(parse_logging_filter("contains(query,'a''),b')")$column_contains$query, "a'),b")
+    expect_equal(parse_logging_filter("contains(path,'x')")$path_contains, "x")
+    expect_equal(parse_logging_filter("contains(path,\"x\")")$path_contains, "x")
   })
 
   it("supports every column of the table", {

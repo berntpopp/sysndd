@@ -13,7 +13,8 @@ suppressPackageStartupMessages({
 
 for (file in c(
   "core/errors.R", "functions/db-helpers.R", "functions/observed-annotations.R",
-  "functions/entity-helpers.R", "functions/filter-apply.R", "functions/response-helpers.R",
+  "functions/entity-helpers.R", "functions/filter-parser.R", "functions/filter-apply.R",
+  "functions/response-helpers.R",
   "functions/response-fields-helpers.R", "functions/pagination-helpers.R", "functions/publication-endpoint-helpers.R",
   "functions/review-repository.R", "functions/endpoint-functions.R",
   "functions/phenotype-endpoint-functions.R", "functions/hash-repository.R",
@@ -117,7 +118,7 @@ test_that("the entity list gives the same rows in full and compact mode", {
       "contains(symbol,FX),any(category,definitive),lessThan(entry_date,2021-01-01)" = 990002:990001,
       "contains(symbol,FX),not(equals(category,Definitive))" = c(990005L, 990003L),
       "contains(any,FXC3)" = 990005L,
-      "contains(any,[)" = integer(0)
+      "contains(symbol,FX),contains(any,[)" = integer(0)
     )
     for (filter in names(cases)) {
       expect_equal(ids(filter, "false"), cases[[filter]], info = filter)
@@ -161,6 +162,36 @@ test_that("genes can be sorted and filtered by their number of entities", {
       expect_equal(genes("contains(symbol,FX),greaterThan(entities_count,1)", compact = compact)$symbol, "FXA1")
       expect_equal(genes("contains(symbol,FX),equals(entities_count,1)", compact = compact)$symbol, c("FXB2", "FXC3"))
     }
+  })
+})
+
+test_that("a cursor whose gene is filtered out opens a page with genes", {
+  with_public_entities(function(con) {
+    handler <- endpoint_handler("gene_endpoints.R", "/")
+    genes <- function(filter, page_after, compact) {
+      handler(
+        req = list(argsQuery = list()), res = list(), sort = "symbol", filter = filter, page_after = page_after,
+        page_size = "2", compact = compact
+      )$data$symbol
+    }
+    for (compact in c("false", "true")) {
+      # FXA1 has three entities, more than a page has genes.
+      expect_equal(genes("equals(symbol,FXA1)", "FXC3", compact), "FXA1")
+      expect_equal(genes("any(symbol,FXA1,FXB2)", "FXC3", compact), c("FXA1", "FXB2"))
+    }
+  })
+})
+
+test_that("SEO pages name only observed phenotypes and variants", {
+  with_public_entities(function(con) {
+    ids <- function(terms) vapply(terms, function(term) as.character(term$id), character(1))
+    first <- svc_seo_entity("990001", conn = con)
+    expect_equal(ids(first$hpoTerms), "HP:9991250") # the other one is uncertain
+    expect_equal(ids(first$variationTerms), "VariO:9901")
+    expect_setequal(ids(svc_seo_entity("990002", conn = con)$hpoTerms), c("HP:9991250", "HP:9991251"))
+    absent <- svc_seo_entity("990004", conn = con)
+    expect_length(absent$hpoTerms, 0)
+    expect_length(absent$variationTerms, 0)
   })
 })
 

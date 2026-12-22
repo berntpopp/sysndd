@@ -103,6 +103,7 @@ bootstrap_mount_endpoints <- function(api_spec, pool, logging_temp_file) {
     # Attach filters
     ####################################################################
     plumber::pr_filter("cors", corsFilter) %>%
+    plumber::pr_filter("path_length", pathLengthFilter) %>%
     plumber::pr_filter("require_auth", require_auth) %>%
     ####################################################################
     # Attach exit hook

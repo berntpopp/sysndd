@@ -151,11 +151,13 @@ test_that("generate_filter_expressions handles equals operation (single column)"
   expect_equal(generate_filter_expressions("equals(status,'active')"), "filter_text_equals(status, 'active')")
 })
 
-test_that("equals reaches MySQL as a plain comparison that can use an index", {
+test_that("equals with an identifier reaches MySQL as a plain comparison that can use an index", {
   # test-integration-filter-paths.R runs the pushdown.
   for (filter in c("equals(symbol,GRIN2B)", "and(equals(symbol,GRIN2B),equals(category,Definitive))")) {
     sql <- filter_expression_for_sql(rlang::parse_expr(generate_filter_expressions(filter)))
-    expect_match(rlang::expr_deparse(sql), 'symbol == "GRIN2B"', fixed = TRUE)
+    sql <- paste(rlang::expr_deparse(sql), collapse = " ")
+    expect_match(sql, '(symbol == "GRIN2B")', fixed = TRUE)
+    expect_no_match(sql, "LENGTH(symbol)", fixed = TRUE)
   }
 })
 

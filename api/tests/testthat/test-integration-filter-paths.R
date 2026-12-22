@@ -15,6 +15,7 @@ suppressPackageStartupMessages({
 source_api_file("core/errors.R", local = FALSE)
 source_api_file("functions/db-helpers.R", local = FALSE)
 source_api_file("functions/hash-repository.R", local = FALSE)
+source_api_file("functions/filter-parser.R", local = FALSE)
 source_api_file("functions/response-helpers.R", local = FALSE)
 source_api_file("functions/filter-apply.R", local = FALSE)
 
@@ -90,7 +91,13 @@ test_that("SQL pushdown and in-R filtering return the same rows", {
     "lessThan(day,2020-01-02)" = 1L,
     "greaterOrEqual(day,2024-01-01)" = 8:11,
     "contains(stamp,12:00)" = 2L,
-    "greaterThan(stamp,2020-01-01)" = c(2L, 3L, 5:11),
+    "greaterThan(stamp,2020-01-01)" = c(3L, 5:11),
+    "equals(stamp,2020-01-01)" = 1:2,
+    "equals(stamp,2020-01-01T12:00:00Z)" = 2L,
+    "lessOrEqual(stamp,2020-01-01)" = 1:2,
+    "lessOrEqual(day,2020-01-01)" = 1L,
+    "lessThan(stamp,2020-01-01T12:00:00Z)" = 1L,
+    "any(id,1,2,3,99999999)" = c(1:3, 10:11),
     "equals(id,1)" = 1L,
     "or(equals(id,1),contains(name,early))" = c(1L, 6L),
     "and(contains(name,rett),lessThan(score,1))" = 2L,
@@ -120,6 +127,41 @@ test_that("SQL pushdown and in-R filtering return the same rows", {
       expect_equal(collect_with_filter_pushdown(lazy, exprs, "test")$id, 3L)
     }
   })
+})
+
+test_that("SQL keeps rows whose text MySQL and R fold differently", {
+  # Cyrillic short i, dotless i, and a mark that stands apart from its letter.
+  texts <- c("\u0439", "\u0438", "Kad\u0131n", "Me\u0301nie\u0301re", "x\u0301y", "\u03a3\u03bf\u03c6\u03cc\u03c2", "8")
+  filters <- list(
+    c("contains(name,\u0438)", 1:2), c("contains(name,\u0439)", 1:2), c("equals(name,\u0438)", 1:2),
+    c("equals(name,8\u0301)", 7), c("contains(name,\u0131)", 3), c("contains(name,kad)", 3), c("contains(name,meni)", 4),
+    c("contains(name,xy)", 5), c("any(name,xy,\u0439)", 1, 2, 5), c("all(name,x,y)", 5), c("contains(any,xy)", 5),
+    c("contains(name,\u03bf\u03c6\u03bf\u03c3)", 6)
+  )
+  with_filter_table(function(lazy) {
+    con <- dbplyr::remote_con(lazy)
+    DBI::dbExecute(con, "DELETE FROM filter_paths")
+    for (i in seq_along(texts)) {
+      DBI::dbExecute(con, "INSERT INTO filter_paths (id, name) VALUES (?, ?)", params = list(i, texts[i]))
+    }
+    everything <- dplyr::collect(lazy)
+    for (case in filters) {
+      exprs <- generate_filter_expressions(case[1])
+      expect_equal(sort(apply_filter_expressions(everything, exprs)$id), as.integer(case[-1]), info = case[1])
+      expect_equal(sort(collect_with_filter_pushdown(lazy, exprs, "test")$id), as.integer(case[-1]), info = case[1])
+    }
+  })
+})
+
+test_that("a filter with many values is not sent to MySQL value by value", {
+  many <- function(column, values) {
+    expr <- rlang::parse_expr(generate_filter_expressions(sprintf("any(%s,%s)", column, paste(values, collapse = ","))))
+    filter_expression_for_sql(expr)
+  }
+  expect_null(many("name", paste0("v", 1:500)))
+  expect_null(many("any", paste0("v", 1:50)))
+  # Identifiers are one search, however many there are.
+  expect_length(gregexpr("%REGEXP%", paste(deparse(many("id", 39000001:39000500)), collapse = ""))[[1]], 1L)
 })
 
 test_that("filters without a negation really run in MySQL", {

@@ -86,7 +86,8 @@ const hasContent = (field: unknown): field is FilterField => {
   if (field !== Object(field)) return false;
   const { content } = field as FilterField;
   if (content === null || content === undefined || content === 'null') return false;
-  return typeof content === 'string' || Array.isArray(content) ? content.length !== 0 : true;
+  if (Array.isArray(content)) return content.some((value) => String(value).trim() !== '');
+  return typeof content === 'string' ? content.trim() !== '' : true;
 };
 
 /**

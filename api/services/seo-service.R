@@ -222,6 +222,8 @@ entity_review_sql <- function() "
   LIMIT 1
 "
 
+# Crawlers get the term without its modifier, so only terms that state the
+# feature was observed may appear (see functions/observed-annotations.R).
 entity_hpo_sql <- function() "
   SELECT DISTINCT pc.phenotype_id AS id, pl.HPO_term AS label
   FROM ndd_review_phenotype_connect pc
@@ -229,7 +231,9 @@ entity_hpo_sql <- function() "
     ON pc.review_id = er.review_id
     AND er.is_primary = 1 AND er.review_approved = 1
   JOIN phenotype_list pl ON pc.phenotype_id = pl.phenotype_id
+  JOIN modifier_list ml ON pc.modifier_id = ml.modifier_id
   WHERE pc.entity_id = ? AND pc.is_active = 1
+    AND LOWER(ml.modifier_name) IN ('present', 'variable', 'rare')
   ORDER BY pl.HPO_term
 "
 
@@ -262,7 +266,9 @@ entity_variation_sql <- function() "
     AND er.entity_id = vc.entity_id
     AND er.is_primary = 1 AND er.review_approved = 1
   JOIN variation_ontology_list vl ON vc.vario_id = vl.vario_id
+  JOIN modifier_list ml ON vc.modifier_id = ml.modifier_id
   WHERE vc.entity_id = ? AND vc.is_active = 1
+    AND LOWER(ml.modifier_name) IN ('present', 'variable', 'rare')
   ORDER BY vl.vario_name
 "
 
