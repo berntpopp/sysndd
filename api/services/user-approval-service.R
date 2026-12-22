@@ -19,8 +19,8 @@ svc_user_has_value <- function(password) {
 
 #' A fresh temporary password with its hash.
 svc_user_new_credential <- function() {
-  password <- random_password()
-  list(password = password, hash = hash_password(password))
+  temp_password <- random_password()
+  list(temp_password = temp_password, hash = hash_password(temp_password))
 }
 
 #' Read and lock the rows about to be approved.
@@ -68,7 +68,7 @@ svc_user_grant_access <- function(user, credential, conn, reissue_password = FAL
     user_id = user$user_id,
     user_name = user$user_name,
     email = user$email,
-    password = credential$password
+    temp_password = credential$temp_password
   )
 }
 
@@ -85,7 +85,7 @@ svc_user_send_approval_email <- function(approval) {
       send_noreply_email(
         email_body = email_account_approved(
           user_name = approval$user_name,
-          temp_password = approval$password,
+          temp_password = approval$temp_password,
           login_url = paste0(dw$base_url, "/Login")
         ),
         email_subject = "Welcome to SysNDD - Your Account Has Been Approved!",

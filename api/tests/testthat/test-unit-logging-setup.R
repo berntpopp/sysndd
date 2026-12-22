@@ -5,6 +5,10 @@ library(logger)
 
 source_api_file("core/logging_setup.R", local = FALSE)
 
+# Other files stub these globally, and an earlier one may have set a threshold.
+log_info <- logger::log_info
+log_warn <- logger::log_warn
+
 reset_logger <- function() {
   log_formatter(formatter_glue)
   log_appender(appender_console)
@@ -14,6 +18,8 @@ reset_logger <- function() {
 capture_log <- function(expr) {
   withr::defer(reset_logger())
   lines <- character(0)
+  withr::defer(log_threshold(log_threshold()))
+  log_threshold(INFO)
   log_formatter(log_formatter_fields)
   log_layout(layout_simple)
   log_appender(function(line) lines <<- c(lines, line))

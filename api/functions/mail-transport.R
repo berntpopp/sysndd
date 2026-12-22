@@ -152,8 +152,8 @@ run_after_response <- function(work, label) {
     mail_rcpt = c(to, bcc),
     use_ssl = as.integer(use_ssl),
     username = credentials$user,
-    password = credentials$password,
     connecttimeout = MAIL_CONNECT_TIMEOUT_SECONDS,
-    timeout = MAIL_TOTAL_TIMEOUT_SECONDS
+    timeout = MAIL_TOTAL_TIMEOUT_SECONDS,
+    .list = credentials["password"]
   )
 }
