@@ -17,7 +17,7 @@
  * this component actually depends on.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { defineComponent, nextTick } from 'vue';
 import StatusApprovalModals from './StatusApprovalModals.vue';
@@ -32,7 +32,7 @@ import type { StatusInfoShape, EntityInfoShape, StatusOption } from './EditStatu
 const BModalStub = defineComponent({
   name: 'BModal',
   props: ['id'],
-  emits: ['ok'],
+  emits: ['ok', 'hide'],
   data() {
     return { visible: false };
   },
@@ -111,6 +111,9 @@ const baseEntityInfo: EntityInfoShape = {
 
 const baseStatusOptions: StatusOption[] = [{ id: 1, label: 'Definitive' }];
 
+/** The preventable event BModal passes to `@ok`. */
+const clickEvent = () => ({ trigger: 'ok', preventDefault: vi.fn() });
+
 function mountModals(props: Record<string, unknown> = {}) {
   return mount(StatusApprovalModals, {
     props: {
@@ -140,8 +143,23 @@ describe('StatusApprovalModals', () => {
     const approveModal = wrapper
       .findAllComponents(BModalStub)
       .find((c) => c.props('id') === 'approve-modal')!;
-    await approveModal.vm.$emit('ok');
+    await approveModal.vm.$emit('ok', clickEvent());
     expect(wrapper.emitted('approve-ok')).toHaveLength(1);
+  });
+
+  it('keeps a confirmation open until its request is answered', async () => {
+    const wrapper = mountModals({ confirming: true });
+    const approveModal = wrapper
+      .findAllComponents(BModalStub)
+      .find((c) => c.props('id') === 'approve-modal')!;
+
+    const ok = clickEvent();
+    await approveModal.vm.$emit('ok', ok);
+    expect(ok.preventDefault).toHaveBeenCalled();
+
+    const cancel = { trigger: 'cancel', preventDefault: vi.fn() };
+    (approveModal.vm.$emit as (name: string, event: unknown) => void)('hide', cancel);
+    expect(cancel.preventDefault).toHaveBeenCalled();
   });
 
   it('renders the dismiss-modal title and emits dismiss-ok on confirm', async () => {
@@ -152,7 +170,7 @@ describe('StatusApprovalModals', () => {
     const dismissModal = wrapper
       .findAllComponents(BModalStub)
       .find((c) => c.props('id') === 'dismiss-modal')!;
-    await dismissModal.vm.$emit('ok');
+    await dismissModal.vm.$emit('ok', clickEvent());
     expect(wrapper.emitted('dismiss-ok')).toHaveLength(1);
   });
 
@@ -196,7 +214,7 @@ describe('StatusApprovalModals', () => {
     const approveAllModal = wrapper
       .findAllComponents(BModalStub)
       .find((c) => c.props('id') === 'approveAllModal')!;
-    await approveAllModal.vm.$emit('ok');
+    await approveAllModal.vm.$emit('ok', clickEvent());
     expect(wrapper.emitted('approve-all-ok')).toHaveLength(1);
   });
 

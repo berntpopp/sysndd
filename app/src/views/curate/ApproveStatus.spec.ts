@@ -334,8 +334,7 @@ const mountApproveStatus = async (): Promise<VueWrapper> => {
 interface ApproveStatusVm {
   items_StatusTable: StatusTableRow[];
   totalRows: number;
-  approveModal: { title: string; hasDuplicates: boolean };
-  status_info: { status_id: number };
+  approveModal: { title: string; hasDuplicates: boolean; statusId: number | null };
   infoApproveStatus: (item: StatusTableRow, index: number, button: unknown) => void;
   handleStatusOk: (event: unknown) => Promise<void>;
 }
@@ -415,17 +414,14 @@ describe('ApproveStatus — functional flow (Phase C3)', () => {
     expect(vmHappy.totalRows).toBe(2);
 
     // Open the approve flow for the first row. `infoApproveStatus` populates
-    // `approveModal.title`, calls `loadStatusInfo` (GET /api/status/:id from
-    // the B1 locked table), and then shows the modal. We call it directly
+    // `approveModal` with the row's title and id, and then shows the modal. We call it directly
     // to skip click-synthesis on a stubbed button.
     vmHappy.infoApproveStatus(pendingRows[0], 0, null);
     await flushRequests();
 
-    // The modal should now be wired to the first pending row. The GET
-    // /api/status/:id handler in B1 returns status_id=201 for any non-999
-    // id, which matches our first row.
+    // The modal should now be wired to the first pending row.
     expect(vmHappy.approveModal.title).toBe('sysndd:501');
-    expect(vmHappy.status_info.status_id).toBe(statusByIdOk.status_id);
+    expect(vmHappy.approveModal.statusId).toBe(201);
 
     // Simulate the post-approval state: the API will have moved this row
     // out of the pending queue, so the reload should yield only the second
@@ -456,7 +452,7 @@ describe('ApproveStatus — functional flow (Phase C3)', () => {
 
     vmErr.infoApproveStatus(pendingRows[0], 0, null);
     await flushRequests();
-    expect(vmErr.status_info.status_id).toBe(statusByIdOk.status_id);
+    expect(vmErr.approveModal.statusId).toBe(201);
 
     // Override PUT /api/status/approve/:id to return the stale-token shape
     // from B1's auth fixture. The path+method pair is in the B1 locked
@@ -542,12 +538,12 @@ describe('ApproveStatus — functional flow (Phase C3)', () => {
     ]);
 
     // (2) The status flow still drives the B1 locked handlers unchanged —
-    // `infoApproveStatus` → GET /api/status/:id → approveModal is populated
+    // `infoApproveStatus` populates approveModal
     // with the same status row as the happy-path test (id 201).
     vmConverge.infoApproveStatus(pendingRows[0], 0, null);
     await flushRequests();
     expect(vmConverge.approveModal.title).toBe('sysndd:501');
-    expect(vmConverge.status_info.status_id).toBe(statusByIdOk.status_id);
+    expect(vmConverge.approveModal.statusId).toBe(201);
 
     // (3) The PUT path is the B1 `PUT /api/status/approve/:id` handler, the
     // same one the happy-path test uses. The convergence does not introduce

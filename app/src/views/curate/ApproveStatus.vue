@@ -26,7 +26,10 @@
               :approve-title="approveModal.title"
               :dismiss-title="dismissModal.title"
               :approve-has-duplicates="approveModal.hasDuplicates"
-              :loading-edit="loading_status_modal"
+              :loading-edit="statusSession.loading.value"
+              :edit-load-failed="statusSession.failed.value"
+              :saving-edit="statusSession.saving.value"
+              :confirming="confirming"
               :status-info="status_info"
               :entity-info="entity_info"
               :status-options="status_options"
@@ -41,6 +44,7 @@
               @approve-ok="handleStatusOk(null)"
               @dismiss-ok="handleDismissOk(null)"
               @edit-ok="submitStatusChange"
+              @edit-hide="onStatusModalHide"
               @approve-all-ok="handleAllStatusOk"
               @refresh="loadStatusTableData"
               @items-synced="
@@ -54,6 +58,12 @@
           </BCol>
         </BRow>
         <AriaLiveRegion :message="a11yMessage" :politeness="a11yPoliteness" />
+        <ConfirmDiscardDialog
+          ref="confirmDiscardDialog"
+          modal-id="approve-status-confirm-discard"
+          @discard="onConfirmDiscard"
+          @keep-editing="onKeepEditing"
+        />
       </BContainer>
     </div>
   </AuthenticatedPageShell>
@@ -66,9 +76,13 @@ import { apiClient } from '@/api/client';
 import { useToast, useColorAndSymbols, useAriaLive } from '@/composables';
 import { useUiStore } from '@/stores/ui';
 import AriaLiveRegion from '@/components/accessibility/AriaLiveRegion.vue';
+import ConfirmDiscardDialog from '@/components/ui/ConfirmDiscardDialog.vue';
 import ApprovalTableView from '@/components/ApprovalTableView.vue';
-import Status from '@/assets/js/classes/submission/submissionStatus';
-import type { StatusInfoShape, EntityInfoShape } from '@/components/review/EditStatusModal.vue';
+import type { ModalHideEvent } from '@/utils/modalEvents';
+import { useApprovalConfirm } from './composables/useApprovalConfirm';
+import { useApprovalStatusEditor } from './composables/useApprovalStatusEditor';
+import { useEditorDiscardGuard } from './composables/useEditorDiscardGuard';
+import { useEntityHeader } from './composables/useEntityHeader';
 
 const { makeToast } = useToast();
 const { stoplights_style, user_style, user_icon } = useColorAndSymbols();
@@ -89,29 +103,62 @@ const apiBase = (): string => import.meta.env.VITE_API_URL || '';
 // singleton; every `ax()` call here routes through that same singleton
 // (either via the `this.axios` test proxy or `axios` itself). See
 // `.planning/_archive/legacy-plans/v11.0/closeout.md` §3 F2a.
-const initialEntity: EntityInfoShape = {
-  entity_id: 0,
-  symbol: '',
-  hgnc_id: '',
-  disease_ontology_id_version: '',
-  disease_ontology_name: '',
-  hpo_mode_of_inheritance_term_name: '',
-  hpo_mode_of_inheritance_term: '',
-};
 const items_StatusTable = ref<Array<Record<string, unknown>>>([]);
 const totalRows = ref(0);
 const isBusy = ref(true);
 const loading_status_approve = ref(true);
-const loading_status_modal = ref(true);
 const approve_all_selected = ref(false);
 const status_options = ref<Array<{ id: number | string; label: string }>>([]);
-const status_info = ref<StatusInfoShape>(new Status() as unknown as StatusInfoShape);
-const entity_info = ref<EntityInfoShape>({ ...initialEntity });
-const approveModal = reactive({ id: 'approve-modal', title: '', hasDuplicates: false });
+const approveModal = reactive({
+  id: 'approve-modal',
+  title: '',
+  hasDuplicates: false,
+  statusId: null as number | null,
+});
 const dismissModal = reactive({ id: 'dismiss-modal', title: '', statusId: null as number | null });
 const statusModal = reactive({ id: 'status-modal', title: '' });
-const tableView = ref<{ showModal: (id: string) => void } | null>(null);
+const tableView = ref<{
+  showModal: (id: string) => void;
+  hideModal: (id: string) => void;
+} | null>(null);
 const showModal = (id: string) => tableView.value?.showModal(id);
+const hideModal = (id: string) => tableView.value?.hideModal(id);
+
+const toast = makeToast as unknown as (m: unknown, title?: string, variant?: string) => void;
+const { entity_info, ...header } = useEntityHeader(ax, (e) => toast(e, 'Error', 'danger'));
+const {
+  status_info,
+  hasStatusChanges,
+  statusSession,
+  loadStatusInfo,
+  submitStatusChange,
+  ...editor
+} = useApprovalStatusEditor({
+  getAxios: ax,
+  makeToast: toast,
+  announce,
+  hide: () => hideModal(statusModal.id),
+  onSaved: () => loadStatusTableData(),
+});
+const { confirming, confirm, confirmAll } = useApprovalConfirm({
+  makeToast: toast,
+  announce,
+  hideModal,
+  reload: () => loadStatusTableData(),
+});
+function closeStatus(): void {
+  editor.closeStatus();
+  header.reset();
+}
+const { confirmDiscardDialog, onEditorHide, onConfirmDiscard, onKeepEditing } =
+  useEditorDiscardGuard({
+    status: {
+      isDirty: hasStatusChanges,
+      close: closeStatus,
+      hide: () => hideModal(statusModal.id),
+    },
+  });
+const onStatusModalHide = (event: ModalHideEvent) => onEditorHide('status', event);
 async function loadStatusList(): Promise<void> {
   try {
     const r = await ax().get(`${apiBase()}/api/list/status?tree=true`);
@@ -135,39 +182,12 @@ async function loadStatusTableData(): Promise<void> {
     loading_status_approve.value = false;
   }
 }
-async function loadStatusInfo(status_id: number): Promise<void> {
-  loading_status_modal.value = true;
-  try {
-    const r = await ax().get(`${apiBase()}/api/status/${status_id}`);
-    const row = r.data[0];
-    const s = new Status(
-      row.category_id,
-      row.comment,
-      row.problematic
-    ) as unknown as StatusInfoShape;
-    s.status_id = row.status_id;
-    s.status_user_role = row.status_user_role;
-    s.status_user_name = row.status_user_name;
-    s.entity_id = row.entity_id;
-    status_info.value = s;
-  } catch (e) {
-    makeToast(e, 'Error', 'danger');
-  } finally {
-    loading_status_modal.value = false;
-  }
-}
-async function getEntity(entity_id: number): Promise<void> {
-  try {
-    const r = await ax().get(`${apiBase()}/api/entity?filter=equals(entity_id,${entity_id})`);
-    if (r.data.data?.[0]) entity_info.value = r.data.data[0];
-  } catch (e) {
-    makeToast(e, 'Error', 'danger');
-  }
-}
+// Modal openers. Each one captures its row; the answer never depends on another
+// request or on what the table shows by then.
 function infoApproveStatus(item: Record<string, unknown>, _i: number, _b: unknown): void {
   approveModal.title = `sysndd:${item.entity_id}`;
   approveModal.hasDuplicates = item.duplicate === 'yes';
-  loadStatusInfo(item.status_id as number);
+  approveModal.statusId = (item.status_id as number) ?? null;
   showModal(approveModal.id);
 }
 function infoDismissStatus(item: Record<string, unknown>, _i: number, _b: unknown): void {
@@ -177,62 +197,39 @@ function infoDismissStatus(item: Record<string, unknown>, _i: number, _b: unknow
 }
 function infoStatus(item: Record<string, unknown>, _i: number, _b: unknown): void {
   statusModal.title = `sysndd:${item.entity_id}`;
-  getEntity(item.entity_id as number);
+  header.load(item.entity_id as number);
   loadStatusInfo(item.status_id as number);
   showModal(statusModal.id);
 }
+const decide = (statusId: number, ok: boolean) =>
+  ax().put(`${apiBase()}/api/status/approve/${statusId}?status_ok=${ok}`, {});
+
 async function handleStatusOk(_evt: unknown): Promise<void> {
-  try {
-    await ax().put(
-      `${apiBase()}/api/status/approve/${status_info.value.status_id}?status_ok=true`,
-      {}
-    );
-    announce('Status approved successfully');
-    loadStatusTableData();
-  } catch (e) {
-    makeToast(e, 'Error', 'danger');
-    announce('Error approving status', 'assertive');
-  }
+  const statusId = approveModal.statusId;
+  if (statusId === null) return;
+  await confirm(approveModal.id, () => decide(statusId, true), {
+    success: 'Status approved successfully',
+    failure: 'Error approving status',
+  });
 }
 async function handleDismissOk(_evt: unknown): Promise<void> {
-  try {
-    await ax().put(`${apiBase()}/api/status/approve/${dismissModal.statusId}?status_ok=false`, {});
-    announce('Status dismissed successfully');
-    loadStatusTableData();
-  } catch (e) {
-    makeToast(e, 'Error', 'danger');
-    announce('Error dismissing status', 'assertive');
-  }
-}
-async function submitStatusChange(): Promise<void> {
-  isBusy.value = true;
-  try {
-    status_info.value.status_user_name = null;
-    status_info.value.status_user_role = null;
-    status_info.value.entity_id = null;
-    await ax().put(`${apiBase()}/api/status/update`, { status_json: status_info.value });
-    const m = 'The new status for this entity has been submitted successfully.';
-    makeToast(m, 'Success', 'success');
-    announce(m);
-    status_info.value = new Status() as unknown as StatusInfoShape;
-    loadStatusTableData();
-  } catch (e) {
-    makeToast(e, 'Error', 'danger');
-    announce('Error submitting status', 'assertive');
-  } finally {
-    isBusy.value = false;
-  }
+  const statusId = dismissModal.statusId;
+  if (statusId === null) return;
+  await confirm(dismissModal.id, () => decide(statusId, false), {
+    success: 'Status dismissed successfully',
+    failure: 'Error dismissing status',
+  });
 }
 async function handleAllStatusOk(): Promise<void> {
   if (!approve_all_selected.value) return;
-  try {
-    await ax().put(`${apiBase()}/api/status/approve/all?status_ok=true`, {});
-    loadStatusTableData();
-  } catch (e) {
-    makeToast(e, 'Error', 'danger');
-  }
+  await confirmAll(
+    'approveAllModal',
+    () => ax().put(`${apiBase()}/api/status/approve/all?status_ok=true`, {}),
+    { fallback: 'All pending statuses were approved.', failure: 'Error approving statuses' }
+  );
 }
 function checkAllApprove(): void {
+  approve_all_selected.value = false;
   showModal('approveAllModal');
 }
 onMounted(() => {

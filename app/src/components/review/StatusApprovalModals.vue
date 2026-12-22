@@ -24,7 +24,12 @@
       header-class="border-bottom-0 pb-0"
       footer-class="border-top-0 pt-0"
       header-close-label="Close"
-      @ok="$emit('approve-ok')"
+      :busy="confirming"
+      @ok="
+        $event.preventDefault();
+        $emit('approve-ok');
+      "
+      @hide="holdOpenWhile(confirming, $event)"
     >
       <template #title>
         <div class="d-flex align-items-center">
@@ -63,7 +68,12 @@
       header-class="border-bottom-0 pb-0"
       footer-class="border-top-0 pt-0"
       header-close-label="Close"
-      @ok="$emit('dismiss-ok')"
+      :busy="confirming"
+      @ok="
+        $event.preventDefault();
+        $emit('dismiss-ok');
+      "
+      @hide="holdOpenWhile(confirming, $event)"
     >
       <template #title>
         <div class="d-flex align-items-center">
@@ -93,6 +103,8 @@
       :ref="editModalId"
       :modal-id="editModalId"
       :loading="loadingEdit"
+      :load-failed="editLoadFailed"
+      :saving="savingEdit"
       :status-info="statusInfo"
       :entity-info="entityInfo"
       :status-options="statusOptions"
@@ -114,7 +126,13 @@
       header-class="border-bottom-0 pb-0"
       footer-class="border-top-0 pt-0"
       header-close-label="Close"
-      @ok="$emit('approve-all-ok')"
+      :ok-disabled="!approveAllSelected"
+      :busy="confirming"
+      @ok="
+        $event.preventDefault();
+        $emit('approve-all-ok');
+      "
+      @hide="holdOpenWhile(confirming, $event)"
     >
       <template #title>
         <div class="d-flex align-items-center">
@@ -150,6 +168,7 @@
 
 <script setup lang="ts">
 import { getCurrentInstance, type PropType } from 'vue';
+import { holdOpenWhile, type ModalHideEvent } from '@/utils/modalEvents';
 import EditStatusModal, {
   type StatusInfoShape,
   type EntityInfoShape,
@@ -165,6 +184,12 @@ defineProps({
   approveHasDuplicates: { type: Boolean, default: false },
   /** EditStatus loading flag. */
   loadingEdit: { type: Boolean, default: false },
+  /** The status to edit could not be loaded. */
+  editLoadFailed: { type: Boolean, default: false },
+  /** The edited status is being saved. */
+  savingEdit: { type: Boolean, default: false },
+  /** An approve or dismiss request is running. */
+  confirming: { type: Boolean, default: false },
   /** EditStatus body data. */
   statusInfo: {
     type: Object as PropType<StatusInfoShape>,
@@ -200,7 +225,7 @@ defineEmits<{
   (e: 'approve-ok'): void;
   (e: 'dismiss-ok'): void;
   (e: 'edit-ok'): void;
-  (e: 'edit-hide', event: unknown): void;
+  (e: 'edit-hide', event: ModalHideEvent): void;
   (e: 'approve-all-ok'): void;
   (e: 'update:approveAllSelected', value: boolean): void;
   (e: 'update:statusInfo', value: StatusInfoShape): void;
