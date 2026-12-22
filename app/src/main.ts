@@ -4,7 +4,6 @@ import { createHead } from '@unhead/vue/client';
 import { createPinia } from 'pinia';
 
 // import custom js
-import './assets/js/functions';
 
 // Bootstrap-Vue-Next (Vue 3 native Bootstrap 5 components)
 import { createBootstrap, vBTooltip, vBToggle } from 'bootstrap-vue-next';
