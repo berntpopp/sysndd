@@ -31,8 +31,7 @@
 #* @get <searchterm>
 function(searchterm, helper = TRUE, limit = 50, offset = 0) {
   helper <- as.logical(helper)
-  searchterm <- URLdecode(searchterm) %>%
-    str_squish()
+  searchterm <- read_search_term(searchterm)
 
   # Entities of the same gene or disease share values, so each value is ranked
   # once; repeats would crowd the other hits out of the result.
@@ -96,8 +95,7 @@ function(searchterm, helper = TRUE, limit = 50, offset = 0) {
 #* @get ontology/<searchterm>
 function(searchterm, tree = FALSE, limit = 50, offset = 0) {
   tree <- as.logical(tree)
-  searchterm <- URLdecode(searchterm) %>%
-    str_squish()
+  searchterm <- read_search_term(searchterm)
 
   matches <- pool %>%
     tbl("search_disease_ontology_set") %>%
@@ -141,8 +139,7 @@ function(searchterm, tree = FALSE, limit = 50, offset = 0) {
 #* @get gene/<searchterm>
 function(searchterm, tree = FALSE, limit = 50, offset = 0) {
   tree <- as.logical(tree)
-  searchterm <- URLdecode(searchterm) %>%
-    str_squish()
+  searchterm <- read_search_term(searchterm)
 
   matches <- pool %>%
     tbl("search_non_alt_loci_view") %>%
@@ -186,8 +183,7 @@ function(searchterm, tree = FALSE, limit = 50, offset = 0) {
 #* @get inheritance/<searchterm>
 function(searchterm, tree = FALSE, limit = 50, offset = 0) {
   tree <- as.logical(tree)
-  searchterm <- URLdecode(searchterm) %>%
-    str_squish()
+  searchterm <- read_search_term(searchterm)
 
   # Read from the table: search_mode_of_inheritance_list_view only exists in
   # databases set up with the legacy scripts, no migration creates it.

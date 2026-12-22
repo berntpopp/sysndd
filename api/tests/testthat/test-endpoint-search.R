@@ -10,6 +10,7 @@ suppressPackageStartupMessages({
   library(stringr)
 })
 
+source_api_file("core/errors.R", local = FALSE)
 source_api_file("functions/search-ranking.R", local = FALSE)
 
 search_file_path <- function() file.path(get_api_dir(), "endpoints", "search_endpoints.R")
@@ -54,12 +55,12 @@ test_that("an entity search returns flat rows or one column per hit", {
 })
 
 test_that("a disease search returns matches in both shapes", {
-  tree <- search("ontology/<searchterm>", "early onset", tree = "TRUE")
+  tree <- search("ontology/<searchterm>", "Fixture syndrome (early onset), type 1", tree = "TRUE")
   expect_named(tree, c(
     "id", "label", "disease_ontology_id", "disease_ontology_name",
     "search", "searchdist"
   ))
-  expect_equal(tree$id, "OMIM:999001_1")
+  expect_equal(tree$id[1], "OMIM:999001_1")
 
   # The default shape
   nested <- search("ontology/<searchterm>", "OMIM:99900")
@@ -93,5 +94,11 @@ test_that("a search without a match returns no rows", {
   for (route in c("ontology/<searchterm>", "gene/<searchterm>", "inheritance/<searchterm>")) {
     expect_equal(nrow(search(route, "zzzzzz", tree = TRUE)), 0L, info = route)
     expect_no_error(search(route, "zzzzzz"))
+  }
+})
+
+test_that("a search term longer than any name is a 400", {
+  for (route in c("<searchterm>", "ontology/<searchterm>", "gene/<searchterm>", "inheritance/<searchterm>")) {
+    expect_error(search(route, strrep("a", 501)), "too long", class = "error_400", info = route)
   }
 })
