@@ -8,11 +8,11 @@ describe('downloadBlob', () => {
     const blob = new Blob(['x']);
     const createObjectURL = vi.spyOn(window.URL, 'createObjectURL').mockReturnValue('blob:one');
     const revokeObjectURL = vi.spyOn(window.URL, 'revokeObjectURL').mockReturnValue(undefined);
-    let clicked: HTMLAnchorElement | undefined;
+    const clicked: HTMLAnchorElement[] = [];
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
       this: HTMLAnchorElement
     ) {
-      clicked = this;
+      clicked.push(this);
       expect(document.body.contains(this)).toBe(true);
       expect(revokeObjectURL).not.toHaveBeenCalled();
     });
@@ -20,8 +20,8 @@ describe('downloadBlob', () => {
     downloadBlob(blob, 'genes.xlsx');
 
     expect(createObjectURL).toHaveBeenCalledWith(blob);
-    expect(clicked?.href).toBe('blob:one');
-    expect(clicked?.getAttribute('download')).toBe('genes.xlsx');
+    expect(clicked[0].href).toBe('blob:one');
+    expect(clicked[0].getAttribute('download')).toBe('genes.xlsx');
     expect(document.querySelector('a[download]')).toBeNull();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:one');
   });

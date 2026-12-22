@@ -168,7 +168,12 @@
               <template v-else-if="importJob.isLoading.value">Processing...</template>
             </BProgressBar>
           </BProgress>
-          <BAlert v-if="importJob.error.value" variant="danger" show class="mt-3 mb-0">
+          <BAlert
+            v-if="importJob.error.value"
+            :variant="importJob.status.value === 'failed' ? 'danger' : 'warning'"
+            show
+            class="mt-3 mb-0"
+          >
             <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true" />
             {{ importJob.error.value }}
           </BAlert>
@@ -356,7 +361,7 @@ onMounted(() => {
 watch(
   () => importJob.status.value,
   (nextStatus) => {
-    if (nextStatus === 'completed' || nextStatus === 'failed') {
+    if (!['idle', 'accepted', 'running'].includes(nextStatus)) {
       void loadStatus();
     }
   }
