@@ -57,7 +57,7 @@ export interface ClusteringSubmissionRequest {
 export interface JobHistoryEntry {
   job_id: string;
   operation: string;
-  status: 'pending' | 'running' | 'completed' | 'failed' | 'blocked' | string;
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'blocked' | string;
   submitted_at: string;
   completed_at: string | null;
   duration_seconds: number | null;
@@ -77,7 +77,7 @@ export interface JobHistoryResponse {
  */
 export interface JobStatusResponse {
   job_id: string;
-  status: 'pending' | 'running' | 'completed' | 'failed' | 'blocked' | string;
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'blocked' | string;
   operation?: string;
   submitted_at?: string;
   started_at?: string | null;

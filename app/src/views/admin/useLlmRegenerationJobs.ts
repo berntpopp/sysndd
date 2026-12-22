@@ -238,7 +238,7 @@ export function useLlmRegenerationJobs(
         regenerationFeedbackVariant.value = 'success';
         makeToast('Functional regeneration completed', 'Success', 'success');
         await fetchCacheStats();
-      } else if (newStatus === 'failed') {
+      } else if (newStatus === 'failed' || newStatus === 'cancelled') {
         clearPersistedRegenerationJob('functional');
         regenerationFeedback.value =
           functionalRegenerationJob.error.value || 'Functional regeneration failed.';
@@ -258,7 +258,7 @@ export function useLlmRegenerationJobs(
         regenerationFeedbackVariant.value = 'success';
         makeToast('Phenotype regeneration completed', 'Success', 'success');
         await fetchCacheStats();
-      } else if (newStatus === 'failed') {
+      } else if (newStatus === 'failed' || newStatus === 'cancelled') {
         clearPersistedRegenerationJob('phenotype');
         regenerationFeedback.value =
           phenotypeRegenerationJob.error.value || 'Phenotype regeneration failed.';

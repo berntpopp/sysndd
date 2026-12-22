@@ -39,7 +39,12 @@
       Comparisons data refreshed successfully. Check job history for details.
     </BAlert>
 
-    <BAlert v-if="job.status.value === 'failed'" variant="danger" show class="mt-2 mb-0">
+    <BAlert
+      v-if="['failed', 'cancelled'].includes(job.status.value)"
+      variant="danger"
+      show
+      class="mt-2 mb-0"
+    >
       {{ job.error.value || 'Comparisons refresh failed. Check job history for details.' }}
     </BAlert>
   </AdminOperationPanel>

@@ -19,18 +19,19 @@ interface JobStatusPayload {
     current?: number | string | Array<number | string>;
     total?: number | string | Array<number | string>;
   };
-  error?: string | { message?: string };
+  error?: string | { message?: string | string[] };
 }
 
 /**
- * Possible job status values
+ * Possible job status values. `completed`, `failed` and `cancelled` are final:
+ * polling stops, and `error` holds the reason for the last two.
  */
-export type JobStatus = 'idle' | 'accepted' | 'running' | 'completed' | 'failed';
+export type JobStatus = 'idle' | 'accepted' | 'running' | 'completed' | 'failed' | 'cancelled';
 
 /**
  * Bootstrap variant type for progress bars
  */
-export type ProgressVariant = 'primary' | 'success' | 'danger';
+export type ProgressVariant = 'primary' | 'success' | 'danger' | 'secondary';
 
 /**
  * Options for the useAsyncJob composable
@@ -182,6 +183,7 @@ export function useAsyncJob(
   const progressVariant = computed<ProgressVariant>(() => {
     if (status.value === 'failed') return 'danger';
     if (status.value === 'completed') return 'success';
+    if (status.value === 'cancelled') return 'secondary';
     return 'primary';
   });
 
@@ -195,6 +197,7 @@ export function useAsyncJob(
       running: 'bg-primary',
       completed: 'bg-success',
       failed: 'bg-danger',
+      cancelled: 'bg-secondary',
     };
     return classes[status.value] || 'bg-secondary';
   });
@@ -266,13 +269,14 @@ export function useAsyncJob(
       }
 
       // Handle terminal states
-      if (status.value === 'completed' || status.value === 'failed') {
+      if (status.value === 'completed') {
         stopPolling();
-        if (status.value === 'failed') {
-          // Extract specific error message
-          error.value =
-            typeof data.error === 'string' ? data.error : data.error?.message || 'Job failed';
-        }
+      } else if (status.value === 'failed' || status.value === 'cancelled') {
+        stopPolling();
+        const message = typeof data.error === 'string' ? data.error : data.error?.message;
+        error.value =
+          (message && unwrapValue(message)) ||
+          (status.value === 'cancelled' ? 'Job was cancelled' : 'Job failed');
       }
     } catch (err) {
       // A stale poll's rejection must not fail or stop the new job.

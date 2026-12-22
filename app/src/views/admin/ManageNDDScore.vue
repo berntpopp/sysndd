@@ -356,7 +356,7 @@ onMounted(() => {
 watch(
   () => importJob.status.value,
   (nextStatus) => {
-    if (nextStatus === 'completed' || nextStatus === 'failed') {
+    if (['completed', 'failed', 'cancelled'].includes(nextStatus)) {
       void loadStatus();
     }
   }

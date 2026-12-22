@@ -110,7 +110,7 @@ export function useBackupJobs(options: UseBackupJobsOptions) {
       if (newStatus === 'completed') {
         onToast?.('Backup created successfully', 'Success', 'success');
         onRefresh();
-      } else if (newStatus === 'failed') {
+      } else if (newStatus === 'failed' || newStatus === 'cancelled') {
         const errorMsg = backupJob.error.value || 'Backup failed';
         onToast?.(errorMsg, 'Error', 'danger');
       }
@@ -128,7 +128,7 @@ export function useBackupJobs(options: UseBackupJobsOptions) {
           'success'
         );
         onRefresh();
-      } else if (newStatus === 'failed') {
+      } else if (newStatus === 'failed' || newStatus === 'cancelled') {
         const errorMsg = restoreJob.error.value || 'Restore failed';
         onToast?.(errorMsg, 'Error', 'danger');
       }

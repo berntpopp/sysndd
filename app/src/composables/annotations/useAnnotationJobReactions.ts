@@ -91,7 +91,7 @@ export function useAnnotationJobReactions(deps: AnnotationJobReactionDeps): void
         }
         reload.annotationDates();
         reload.jobHistory();
-      } else if (newStatus === 'failed') {
+      } else if (newStatus === 'failed' || newStatus === 'cancelled') {
         toastFail(ontologyJob.error.value || 'Ontology update failed');
         reload.jobHistory();
       }
@@ -107,7 +107,7 @@ export function useAnnotationJobReactions(deps: AnnotationJobReactionDeps): void
           toastDone(doneMsg);
           onDone?.();
           reload.jobHistory();
-        } else if (newStatus === 'failed') {
+        } else if (newStatus === 'failed' || newStatus === 'cancelled') {
           toastFail(job.error.value || failMsg);
           reload.jobHistory();
         }
