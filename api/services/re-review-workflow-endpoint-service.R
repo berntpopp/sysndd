@@ -219,6 +219,10 @@ svc_re_review_batch_apply <- function(user_id, pool) {
 
 #' `PUT batch/assign` body: assign the next available (unassigned) batch
 #' to a user and email them.
+#'
+#' The assignment is stored before the mail goes out, so a mail problem is
+#' reported in a successful answer (`email_sent = FALSE`). As an error it would
+#' invite a retry, which assigns the user a second batch.
 svc_re_review_batch_assign <- function(user_id_assign, res, pool) {
   user_info <- pool %>%
     tbl("user") %>%
@@ -252,31 +256,39 @@ svc_re_review_batch_assign <- function(user_id_assign, res, pool) {
     list(user_id_assign, re_review_batch_next)
   )
 
-  email_html <- email_batch_assigned(
-    user_info = list(
-      user_name = user_info$user_name,
-      email = user_info$email
-    ),
-    batch_info = list(
-      batch_number = re_review_batch_next,
-      entity_count = entity_count
-    ),
-    review_url = paste0(dw$base_url, "/ReReview")
+  email_error <- tryCatch(
+    {
+      send_noreply_email(
+        email_body = email_batch_assigned(
+          user_info = list(user_name = user_info$user_name, email = user_info$email),
+          batch_info = list(batch_number = re_review_batch_next, entity_count = entity_count),
+          review_url = paste0(dw$base_url, "/ReReview")
+        ),
+        email_subject = "SysNDD Re-Review Batch Assigned",
+        email_recipient = user_info$email,
+        email_blind_copy = "curator@sysndd.org",
+        html_content = TRUE
+      )
+      NULL
+    },
+    error = function(e) conditionMessage(e)
   )
 
-  send_noreply_email(
-    email_body = email_html,
-    email_subject = "SysNDD Re-Review Batch Assigned",
-    email_recipient = user_info$email,
-    email_blind_copy = "curator@sysndd.org",
-    html_content = TRUE
-  )
-
-  list(
+  result <- list(
     message = "Batch assigned successfully.",
     batch_number = re_review_batch_next,
-    entity_count = entity_count
+    entity_count = entity_count,
+    user_name = user_info$user_name,
+    email_sent = is.null(email_error)
   )
+  if (!is.null(email_error)) {
+    logger::log_error(
+      "Batch assignment email failed for user_id={user_id_assign}, batch={re_review_batch_next}: {email_error}"
+    )
+    result$message <- "Batch assigned, but the user could not be notified by email. Please contact them manually."
+    result$email_error <- email_error
+  }
+  result
 }
 
 #' `DELETE batch/unassign` body: remove an existing batch assignment.
