@@ -17,6 +17,7 @@ import useToast from '@/composables/useToast';
 import { useExcelExport } from '@/composables/useExcelExport';
 import { usePubtatorGenePublications } from '@/composables/usePubtatorGenePublications';
 import { formatLongDate, parseApiDate } from '@/utils/dateUtils';
+import { warnAboutCutExport } from '@/utils/exportLimit';
 import {
   applyPubtatorGenePrioritizationFilters,
   createDefaultPubtatorGeneFilter,
@@ -188,8 +189,6 @@ export function usePubtatorGenesTable(
     defaultSort: { key: 'enrichment_ratio', order: 'desc' },
     makeToast,
     debounceMs: 0,
-    // This table never wrote its state to the address bar; it only offers links.
-    syncUrl: () => false,
     onBeforeLoad: resetPublicationCache,
     fetchPage: ({ sort: sortString, filter: filterString, pageAfter, pageSize }) =>
       listPubtatorGenes({
@@ -229,6 +228,13 @@ export function usePubtatorGenesTable(
     { value: '2', text: 'Last 2 years' },
     { value: '5', text: 'Last 5 years' },
   ];
+
+  // The filter is replaced as a whole when it comes from a link or is cleared.
+  watch(filter, (current) => {
+    const linked = readPubtatorGenePrioritization(current);
+    minPublications.value = linked.minPublications;
+    dateRange.value = linked.dateRangeYears;
+  });
 
   // sortBy as a properly typed array for BTable; "any" filter string binding.
   const sortByArray = computed(() => sortBy.value);
@@ -306,6 +312,7 @@ export function usePubtatorGenesTable(
     }
 
     isFetchingExport.value = true;
+    const matchingRows = table.totalRows.value;
     try {
       // All genes that match the filter, not only the page on screen.
       const { data: genes = [] } = await listPubtatorGenes({
@@ -346,7 +353,9 @@ export function usePubtatorGenesTable(
           pmids: 'PMIDs',
         },
       });
-      makeToast('Excel file downloaded', 'Success', 'success');
+      if (!warnAboutCutExport(matchingRows, makeToast)) {
+        makeToast('Excel file downloaded', 'Success', 'success');
+      }
     } catch (error) {
       makeToast(error, 'Export failed', 'danger');
     } finally {

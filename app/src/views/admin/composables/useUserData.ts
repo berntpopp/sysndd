@@ -5,6 +5,7 @@ import type { UserTableResponse } from '@/api/user';
 import { useCursorTableState } from '@/composables/useCursorTableState';
 import { useExcelExport } from '@/composables/useExcelExport';
 import { useFilterPresets } from '@/composables/useFilterPresets';
+import { warnAboutCutExport } from '@/utils/exportLimit';
 
 // Module-level TRANSPORT dedup + 500ms response cache (preserves the existing
 // cross-instance semantics from ManageUser.vue line 760). The cached response is
@@ -179,7 +180,7 @@ export function useUserData(options: UseUserDataOptions = {}) {
       try {
         await applyCurrentResponse(await sharedPromise, urlParam, stillOwner);
       } catch (e) {
-        if (stillOwner()) onToast?.(e, 'Error', 'danger');
+        if (stillOwner()) await handleLoadError(e);
       } finally {
         if (stillOwner()) tableData.isBusy.value = false;
       }
@@ -210,10 +211,15 @@ export function useUserData(options: UseUserDataOptions = {}) {
       await applyCurrentResponse(data, urlParam, stillOwner);
     } catch (e) {
       if (ownsSlot()) moduleInFlightByParams.delete(urlParam);
-      if (stillOwner()) onToast?.(e, 'Error', 'danger');
+      if (stillOwner()) await handleLoadError(e);
     } finally {
       if (stillOwner()) tableData.isBusy.value = false;
     }
+  }
+
+  async function handleLoadError(error: unknown): Promise<void> {
+    if (tableData.dropRejectedCursor(error)) await loadDataNow();
+    else onToast?.(error, 'Error', 'danger');
   }
 
   function loadData(): void {
@@ -273,6 +279,7 @@ export function useUserData(options: UseUserDataOptions = {}) {
   /** Excel export of all users that match the current filter. */
   async function handleExport(): Promise<void> {
     isFetchingExport.value = true;
+    const matchingRows = tableData.totalRows.value;
     try {
       const { data } = await getUserTable({
         sort: tableData.sort.value,
@@ -296,6 +303,7 @@ export function useUserData(options: UseUserDataOptions = {}) {
           created_at: 'Created',
         },
       });
+      warnAboutCutExport(matchingRows, (...args) => onToast?.(...args));
     } catch (e) {
       onToast?.(e, 'Export failed', 'danger');
     } finally {

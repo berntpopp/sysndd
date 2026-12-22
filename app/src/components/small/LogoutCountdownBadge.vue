@@ -42,6 +42,10 @@ export default {
   methods: {
     /** Ends the expired session. Public pages stay open; the rest needs a new sign-in. */
     endSession() {
+      // Another tab may have renewed the session in the meantime.
+      this.auth.syncFromStorage();
+      if (this.auth.user.value?.exp?.[0] > Date.now() / 1000) return;
+
       this.auth.logout();
       this.makeToast('Your session has ended. Sign in again to continue.', 'Signed out', 'warning');
       if (requiresSignIn(this.$route)) {

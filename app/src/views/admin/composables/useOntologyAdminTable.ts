@@ -20,6 +20,7 @@ import {
   type VariantOntologyListResponse,
   type UpdateVariantOntologyRequest,
 } from '@/api/ontology';
+import { warnAboutCutExport } from '@/utils/exportLimit';
 import { createTableRequestCoordinator } from '@/utils/tableRequestCoordinator';
 import {
   ONTOLOGY_TABLE_FIELDS,
@@ -128,6 +129,7 @@ export function useOntologyAdminTable() {
   /** Client-side Excel export of all terms that match the current filter. */
   async function handleExport(): Promise<void> {
     isFetchingExport.value = true;
+    const matchingRows = table.totalRows.value;
     try {
       const { data } = await listVariantOntology({
         sort: sort.value,
@@ -140,6 +142,7 @@ export function useOntologyAdminTable() {
         sheetName: 'Ontology',
         headers: ONTOLOGY_EXPORT_HEADERS,
       });
+      warnAboutCutExport(matchingRows, makeToast);
     } catch (e) {
       makeToast(e, 'Export failed', 'danger');
     } finally {

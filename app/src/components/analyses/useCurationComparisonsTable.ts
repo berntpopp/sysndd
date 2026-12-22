@@ -43,8 +43,6 @@ export function useCurationComparisonsTable(props: UseCurationComparisonsTablePr
     defaultSort: { key: 'symbol', order: 'asc' },
     makeToast,
     debounceMs: 0,
-    // This table never wrote its state to the address bar; it only offers links.
-    syncUrl: () => false,
     fetchPage: ({ sort, filter: filterString, pageAfter, pageSize }) =>
       browseComparisons({
         sort,
