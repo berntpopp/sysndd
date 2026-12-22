@@ -15,17 +15,8 @@
 # - llm-types.R: type specs and prompt builders
 # - llm-rate-limiter.R: GEMINI_RATE_LIMIT, calculate_derived_confidence()
 # - llm-cache-repository.R: generate_cluster_hash(), get_cached_summary(), save_summary_to_cache()
-# - llm-validation.R: validate_summary_entities()
 #
 # Split from the original monolithic llm-service.R as part of v11.0 Phase D (D1).
-#
-# Prompt-template persistence (get_prompt_template(), get_default_prompt_template(),
-# save_prompt_template(), get_all_prompt_templates()) moved out to the new
-# functions/llm-prompt-template-repository.R as part of the #346 refactor
-# (Wave 4, Task 7). This file's own functions never call them; consumers such
-# as services/llm-admin-endpoint-service.R depend on bootstrap/load_modules.R
-# sourcing the repository file (before llm-service.R, matching the existing
-# functions/* before services/* order) rather than a self-load guard here.
 
 require(logger)
 require(jsonlite)
@@ -39,12 +30,6 @@ log_threshold(INFO)
 # Load cache repository functions (if not already loaded)
 if (!exists("generate_cluster_hash", mode = "function")) {
   .p <- file.path(.funcs_dir, "llm-cache-repository.R")
-  if (file.exists(.p)) source(.p, local = FALSE)
-}
-
-# Load validation functions (if not already loaded)
-if (!exists("validate_summary_entities", mode = "function")) {
-  .p <- file.path(.funcs_dir, "llm-validation.R")
   if (file.exists(.p)) source(.p, local = FALSE)
 }
 
@@ -159,55 +144,7 @@ get_or_generate_summary <- function(
     model = model
   )
 
-  # Handle generation failure
   if (!result$success) {
-    # If we have a last result that failed validation, save it as rejected
-    if (!is.null(result$last_result) && !is.null(result$last_validation)) {
-      cluster_number <- cluster_data$cluster_number %||% 0L
-
-      # Add derived confidence even for rejected summaries
-      summary_with_confidence <- result$last_result
-      # Use appropriate data source for confidence calculation based on cluster type
-      confidence_data <- if (cluster_type == "phenotype") {
-        cluster_data$quali_inp_var
-      } else {
-        cluster_data$term_enrichment
-      }
-      summary_with_confidence$derived_confidence <- calculate_derived_confidence(confidence_data, cluster_type)
-
-      # Persist the judge verdict + reasoning on the rejected row (#443). Unify
-      # the blob keys (#490): write the SAME flat llm_judge_verdict /
-      # llm_judge_reasoning keys the batch path uses, and keep the nested
-      # `validation` block for backward compatibility.
-      verdict_value <- result$last_validation$verdict %||% NA_character_
-      reasoning_value <- result$last_validation$reasoning %||% NA_character_
-      summary_with_confidence$llm_judge_verdict <- verdict_value
-      summary_with_confidence$llm_judge_reasoning <- reasoning_value
-      summary_with_confidence$validation <- list(verdict = verdict_value, reasoning = reasoning_value)
-
-      cache_id <- save_summary_to_cache(
-        cluster_type = cluster_type,
-        cluster_number = as.integer(cluster_number),
-        cluster_hash = cluster_hash,
-        model_name = model,
-        prompt_version = LLM_SUMMARY_PROMPT_VERSION,
-        summary_json = summary_with_confidence,
-        tags = result$last_result$tags,
-        validation_status = "rejected"
-      )
-
-      log_warn("Saved rejected summary to cache (cache_id={cache_id}, verdict persisted)")
-
-      return(list(
-        success = FALSE,
-        error = result$error,
-        from_cache = FALSE,
-        cache_id = cache_id,
-        validation_status = "rejected",
-        validation = result$last_validation
-      ))
-    }
-
     return(list(
       success = FALSE,
       error = result$error,
@@ -248,8 +185,7 @@ get_or_generate_summary <- function(
     summary = summary_with_confidence,
     from_cache = FALSE,
     cache_id = cache_id,
-    validation_status = "pending",
-    validation = result$validation
+    validation_status = "pending"
   ))
 }
 
@@ -366,9 +302,10 @@ fetch_functional_cluster_data <- function(cluster_hash) {
     term_enrichment <- term_enrichment %>%
       dplyr::arrange(fdr) %>%
       dplyr::slice_head(n = 100) %>%
-      dplyr::select(category, term = term_name, p_value, fdr)
+      dplyr::select(category, term, description, number_of_genes, p_value, fdr)
   } else {
     term_enrichment <- tibble::tibble(category = character(), term = character(),
+                                       description = character(), number_of_genes = integer(),
                                        p_value = numeric(), fdr = numeric())
   }
 

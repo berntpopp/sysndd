@@ -18,6 +18,7 @@ async_job_worker_runtime_paths <- function() {
     file.path(api_dir, "functions", "async-job-maintenance-handlers.R"),
     file.path(api_dir, "functions", "clustering-gene-universe.R"),
     file.path(api_dir, "functions", "async-job-handlers.R"),
+    file.path(api_dir, "functions", "async-job-heartbeat.R"),
     file.path(api_dir, "functions", "async-job-worker.R"),
     file.path(api_dir, "functions", "async-job-worker-loop.R"),
     file.path(api_dir, "functions", "job-progress.R")
@@ -39,6 +40,10 @@ load_async_job_worker_runtime <- function() {
   for (path in runtime_paths) {
     sys.source(path, envir = runtime_env)
   }
+
+  # These tests have no job row to keep alive; the heartbeat process is covered
+  # against a real database in test-integration-async-job-heartbeat.R.
+  runtime_env$async_job_heartbeat_start <- function(...) NULL
 
   runtime_env
 }
@@ -543,7 +548,7 @@ test_that("worker main reaps stale jobs before attempting new claims", {
   expect_equal(call_order, c("recover", "claim"))
 })
 
-test_that("clustering durable handler preserves executor result shape and chains LLM generation", {
+test_that("clustering durable handler preserves executor result shape for payloads of older releases", {
   skip_if_not_installed("dplyr")
   skip_if_not_installed("tidyr")
   skip_if_not_installed("stringr")
@@ -556,22 +561,13 @@ test_that("clustering durable handler preserves executor result shape and chains
     identifiers = list(tibble::tibble(symbol = "GENE1", hgnc_id = 101L)),
     term_enrichment = list(tibble::tibble(category = c("HPO", "Process")))
   )
-  llm_call <- NULL
-
   runtime$gen_string_clust_obj <- function(genes, algorithm, string_id_table = NULL) {
     expect_equal(genes, c("GENE1", "GENE2"))
     expect_equal(algorithm, "walktrap")
     expect_equal(string_id_table$STRING_id, c("s1", "s2"))
     clusters
   }
-  runtime$trigger_llm_batch_generation <- function(clusters, cluster_type, parent_job_id) {
-    llm_call <<- list(
-      clusters = clusters,
-      cluster_type = cluster_type,
-      parent_job_id = parent_job_id
-    )
-    list(job_id = "llm-job")
-  }
+  runtime$trigger_llm_batch_generation <- function(...) stop("must not queue LLM generation")
   runtime$create_async_job_progress_reporter <- function(job_id, throttle_seconds = 2) {
     force(job_id)
     force(throttle_seconds)
@@ -616,6 +612,7 @@ test_that("clustering durable handler preserves executor result shape and chains
   expect_equal(progress_calls[[2]]$current, 1)
   expect_equal(progress_calls[[2]]$total, 1)
 
+  # Anyone can submit this job, so finishing it must not start LLM generation.
   handler$after_success(
     result = result,
     job = tibble::tibble(job_id = "job-clustering"),
@@ -623,13 +620,9 @@ test_that("clustering durable handler preserves executor result shape and chains
     state = runtime$async_job_worker_state(),
     worker_config = list(worker_id = "worker-clustering")
   )
-
-  expect_equal(llm_call$cluster_type, "functional")
-  expect_equal(llm_call$parent_job_id, "job-clustering")
-  expect_equal(llm_call$clusters, clusters)
 })
 
-test_that("phenotype clustering durable handler restores identifiers and chains LLM generation", {
+test_that("phenotype clustering durable handler restores identifiers for payloads of older releases", {
   skip_if_not_installed("dplyr")
   skip_if_not_installed("tidyr")
 
@@ -645,15 +638,7 @@ test_that("phenotype clustering durable handler restores identifiers and chains 
     )
   }
 
-  llm_call <- NULL
-  runtime$trigger_llm_batch_generation <- function(clusters, cluster_type, parent_job_id) {
-    llm_call <<- list(
-      clusters = clusters,
-      cluster_type = cluster_type,
-      parent_job_id = parent_job_id
-    )
-    list(job_id = "llm-job")
-  }
+  runtime$trigger_llm_batch_generation <- function(...) stop("must not queue LLM generation")
   runtime$create_async_job_progress_reporter <- function(job_id, throttle_seconds = 2) {
     force(job_id)
     force(throttle_seconds)
@@ -714,6 +699,7 @@ test_that("phenotype clustering durable handler restores identifiers and chains 
   expect_equal(progress_calls[[3]]$current, 2)
   expect_equal(progress_calls[[3]]$total, 2)
 
+  # Anyone can submit this job, so finishing it must not start LLM generation.
   handler$after_success(
     result = result,
     job = tibble::tibble(job_id = "job-phenotype"),
@@ -721,10 +707,6 @@ test_that("phenotype clustering durable handler restores identifiers and chains 
     state = runtime$async_job_worker_state(),
     worker_config = list(worker_id = "worker-phenotype")
   )
-
-  expect_equal(llm_call$cluster_type, "phenotype")
-  expect_equal(llm_call$parent_job_id, "job-phenotype")
-  expect_equal(llm_call$clusters, result)
 })
 
 test_that("legacy durable handlers inject the current durable job id into reused executors", {

@@ -315,7 +315,6 @@ function(req, res, query = "", max_pages = 10, clear_old = FALSE) {
 #* @response 202 Accepted - job submitted, returns job_id
 #* @response 400 Bad request - missing query parameter
 #* @response 409 Conflict - duplicate job already running
-#* @response 503 Service unavailable - job queue full
 #* @post /pubtator/update/submit
 function(req, res, query = "", max_pages = 10, clear_old = FALSE) {
   require_role(req, res, "Administrator")

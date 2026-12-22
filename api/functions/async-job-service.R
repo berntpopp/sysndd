@@ -164,7 +164,8 @@ async_job_service_payload_json <- function(request_payload) {
       auto_unbox = TRUE,
       null = "null",
       dataframe = "rows",
-      POSIXt = "ISO8601"
+      POSIXt = "ISO8601",
+      digits = NA # full precision: the default rounds 0.00012345 to 0.0001
     )
   )
 }
@@ -406,24 +407,49 @@ async_job_service_history <- function(limit = 20L, include_result = FALSE, conn 
   do.call(async_job_repository_history, args)
 }
 
-#' Request durable async job cancellation and return the refreshed row
+#' Cancel a durable async job
+#'
+#' A job that has not started is cancelled at once. A running job is asked to
+#' stop when its handler allows it (`cancel_mode = "best_effort"`); the heartbeat
+#' process of the worker acts on the request. Handlers marked
+#' "non_interruptible" replace whole tables or run a backup, so once running they
+#' are left to finish.
 #'
 #' @param job_id Character job id.
 #' @param cancelled_by Optional user id.
 #' @param conn Optional DB connection or pool.
 #'
-#' @return Tibble with zero or one durable job row after cancellation.
+#' @return List with `job_id`, `cancelled` (TRUE when the request was accepted)
+#'   and the resulting `status`; `status` is NULL for an unknown job.
 #' @export
 async_job_service_cancel <- function(job_id, cancelled_by = NULL, conn = NULL) {
   job_id <- .async_job_service_non_empty_string(job_id, "job_id")
 
-  async_job_repository_cancel(
+  job <- async_job_repository_get(job_id, conn = conn)
+  if (nrow(job) == 0) {
+    return(list(job_id = job_id, cancelled = FALSE, status = NULL))
+  }
+
+  handler <- async_job_handler_registry[[job$job_type[[1]]]]
+  affected <- async_job_repository_cancel(
     job_id = job_id,
-    cancelled_by = if (is.null(cancelled_by)) NULL else as.integer(cancelled_by),
+    cancelled_by = cancelled_by,
+    allow_running = identical(handler$cancel_mode, "best_effort"),
     conn = conn
   )
 
-  async_job_repository_get(job_id, conn = conn)
+  # Re-read: the job may have started or finished since the first read.
+  job <- async_job_repository_get(job_id, conn = conn)
+  if (affected > 0L) {
+    async_job_repository_append_event(
+      job_id = job_id,
+      event_type = "cancel_requested",
+      event_message = "Cancellation requested",
+      conn = conn
+    )
+  }
+
+  list(job_id = job_id, cancelled = affected > 0L, status = job$status[[1]])
 }
 
 #' Legacy duplicate response wrapper for endpoints not migrated yet
@@ -491,27 +517,4 @@ async_job_service_duplicate_by_type <- function(job_type, conn = NULL) {
     return(list(duplicate = FALSE))
   }
   list(duplicate = TRUE, existing_job_id = active$job_id[[1]])
-}
-
-#' Legacy cancellation wrapper for endpoints not migrated yet
-#'
-#' @inheritParams async_job_service_cancel
-#'
-#' @return List describing cancellation outcome.
-#' @export
-async_job_service_request_cancel <- function(job_id, cancelled_by = NULL, conn = NULL) {
-  cancelled <- async_job_service_cancel(
-    job_id = job_id,
-    cancelled_by = cancelled_by,
-    conn = conn
-  )
-
-  if (nrow(cancelled) == 0) {
-    return(list(
-      error = "JOB_NOT_FOUND",
-      message = "Job ID not found"
-    ))
-  }
-
-  list(job_id = job_id, status = cancelled$status[[1]])
 }

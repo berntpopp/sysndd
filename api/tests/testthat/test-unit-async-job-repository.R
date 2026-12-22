@@ -748,6 +748,27 @@ test_that("async job repository fail, cancel, and stale recovery follow durable 
     expect_equal(completed_after_cancel$status[[1]], "completed")
     expect_true(is.na(completed_after_cancel$cancelled_by[[1]]))
 
+    # A failure without a retry is final too: cancelling must not hide it.
+    seed_async_job(
+      conn,
+      job_id = "job-cancel-failed",
+      request_hash = "cancel-failed-hash",
+      status = "failed",
+      attempt_count = 1L,
+      max_attempts = 1L,
+      completed_at = Sys.time()
+    )
+    expect_equal(async_job_repository_cancel("job-cancel-failed", conn = conn), 0L)
+    expect_equal(async_job_repository_get("job-cancel-failed", conn = conn)$status[[1]], "failed")
+
+    seed_async_job(
+      conn, job_id = "job-cancel-refused", request_hash = "cancel-refused-hash", status = "running"
+    )
+    expect_equal(
+      async_job_repository_cancel("job-cancel-refused", allow_running = FALSE, conn = conn), 0L
+    )
+    expect_equal(async_job_repository_get("job-cancel-refused", conn = conn)$status[[1]], "running")
+
     seed_async_job(
       conn,
       job_id = "job-stale-retry",

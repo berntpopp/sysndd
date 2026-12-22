@@ -102,9 +102,8 @@ svc_admin_publication_refresh_estimate_seconds <- function(pmids) {
 #'
 #' Supports three modes: explicit `pmids`, a `not_updated_since` date filter,
 #' or opt-in `all=true` full-corpus refresh. Submits the durable
-#' `publication_refresh` job (202) unless a duplicate is already running,
-#' capacity is exceeded (503, surfaced by `create_job_fn`), or no PMIDs
-#' resolve (400/200 per the original contract).
+#' `publication_refresh` job (202) unless a duplicate is already running or no
+#' PMIDs resolve (400/200 per the original contract).
 #'
 #' @export
 svc_admin_publication_refresh_submit <- function(req, res,
@@ -159,12 +158,6 @@ svc_admin_publication_refresh_submit <- function(req, res,
     operation = "publication_refresh",
     params = list(pmids = pmids)
   )
-
-  # Check for capacity error
-  if (!is.null(result$error)) {
-    res$status <- 503
-    return(result)
-  }
 
   result$estimated_seconds <- estimated_seconds
   res$status <- 202

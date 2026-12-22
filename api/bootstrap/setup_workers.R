@@ -182,9 +182,9 @@ bootstrap_setup_workers <- function() {
     # Source LLM-related functions for async LLM batch generation jobs
     source("/app/functions/llm-summary-config.R", local = FALSE)
     source("/app/functions/llm-cache-repository.R", local = FALSE)
-    source("/app/functions/llm-validation.R", local = FALSE)
     source("/app/functions/llm-rate-limiter.R", local = FALSE)
     source("/app/functions/llm-types.R", local = FALSE)
+    source("/app/functions/llm-settings-repository.R", local = FALSE)
     source("/app/functions/llm-model-config.R", local = FALSE)
     source("/app/functions/llm-client.R", local = FALSE)
     source("/app/functions/llm-service.R", local = FALSE)

@@ -68,13 +68,13 @@ get_cache_statistics <- function() {
      WHERE is_current = TRUE"
   )
 
-  # Get token totals from generation logs (success only)
+  # Get token totals from generation logs. Calls whose answer was refused or
+  # could not be stored are paid for as well.
   token_stats <- db_execute_query(
     "SELECT
        COALESCE(SUM(tokens_input), 0) as total_tokens_input,
        COALESCE(SUM(tokens_output), 0) as total_tokens_output
-     FROM llm_generation_log
-     WHERE status = 'success'"
+     FROM llm_generation_log"
   )
 
   # Estimate cost via the active model's catalog pricing (not a hardcoded rate).

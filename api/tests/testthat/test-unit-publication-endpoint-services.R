@@ -397,25 +397,14 @@ test_that("synchronous update sets a 500 status and returns the error on failure
 # svc_publication_pubtator_update_submit
 # =============================================================================
 
-test_that("async submit returns 503 + Retry-After on capacity exceeded", {
-  res <- fake_res()
-  out <- svc_publication_pubtator_update_submit(
-    list(), res, "epilepsy", 10L, FALSE, "hash123",
-    submit_fn = function(...) list(error = "CAPACITY_EXCEEDED", message = "queue full", retry_after = 42)
-  )
-  expect_equal(res$status, 503)
-  expect_equal(res$headers[["Retry-After"]], "42")
-  expect_equal(out$error, "CAPACITY_EXCEEDED")
-})
-
 test_that("async submit returns 202 with Location/Retry-After and the job body on success", {
   res <- fake_res()
   seen_args <- NULL
   out <- svc_publication_pubtator_update_submit(
     list(), res, "epilepsy", 10L, FALSE, "hash123",
-    submit_fn = function(operation, params) {
-      seen_args <<- list(operation = operation, params = params)
-      list(job_id = "job-abc", status = "accepted", estimated_seconds = 30)
+    submit_fn = function(job_type, request_payload, hash_payload) {
+      seen_args <<- list(operation = job_type, params = request_payload, identity = hash_payload)
+      list(job = tibble::tibble(job_id = "job-abc", status = "queued"), duplicate = FALSE)
     }
   )
   expect_equal(res$status, 202)
@@ -432,6 +421,13 @@ test_that("async submit returns 202 with Location/Retry-After and the job body o
   expect_equal(seen_args$params$query, "epilepsy")
   expect_equal(seen_args$params$query_hash, "hash123")
   expect_null(seen_args$params$db_config)
+  # Exactly what the endpoint's duplicate check hashes; otherwise it never matches.
+  expect_equal(seen_args$identity, list(query_hash = "hash123", clear_old = FALSE))
+  endpoint <- readLines(file.path(get_api_dir(), "endpoints", "publication_endpoints.R"), warn = FALSE)
+  expect_match(
+    paste(endpoint, collapse = "\n"),
+    'check_duplicate_job\\("pubtator_update", list\\(\\s*query_hash = q_hash,\\s*clear_old = clear_old\\s*\\)\\)'
+  )
 })
 
 # =============================================================================

@@ -18,15 +18,9 @@
 # The job payload carries NO DB credential (#535 P1-1); the worker resolves it
 # at run time via async_job_worker_db_config().
 
-#' Shared 202/503 response shaping for the /create and /restore job
+#' Shared 202 response shaping for the /create and /restore job
 #' submissions, which differ only in the create_job() operation/params.
 .svc_backup_job_response <- function(res, result) {
-  if (!is.null(result$error)) {
-    res$status <- 503
-    res$setHeader("Retry-After", as.character(result$retry_after))
-    return(result)
-  }
-
   res$status <- 202
   res$setHeader("Location", paste0("/api/jobs/", result$job_id, "/status"))
   res$setHeader("Retry-After", "5")
@@ -142,7 +136,8 @@ svc_backup_list <- function(req, res, page = 1, sort = "newest", limit = NULL, o
 
 # ---- Backup Creation: POST /create ----
 # Submits a durable `backup_create` job via create_job(); 409 when a backup is
-# already in progress, 503 when job capacity is exceeded.
+# already in progress. The check goes by job type: the payload holds a
+# time-stamped file name, so two submissions never have the same hash.
 svc_backup_create <- function(req, res) {
   active <- .svc_backup_active_job()
   if (!is.null(active)) {

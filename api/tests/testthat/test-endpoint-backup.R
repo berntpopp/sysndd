@@ -178,26 +178,6 @@ test_that("POST /create returns 409 when backup already running", {
   expect_equal(result$existing_job_id, "existing-job-xyz")
 })
 
-test_that("POST /create returns 503 when job capacity exceeded", {
-  env <- make_backup_sandbox()
-  env$create_job <- function(operation, params, submitted_by = NULL) {
-    list(
-      error = "CAPACITY_EXCEEDED",
-      retry_after = 30L,
-      message = "All workers busy"
-    )
-  }
-  handler <- extract_post_create(env)
-
-  req <- admin_req()
-  res <- make_mock_res()
-  result <- handler(req = req, res = res)
-
-  expect_equal(res$status, 503L)
-  expect_equal(result$error, "CAPACITY_EXCEEDED")
-  expect_equal(res$headers[["Retry-After"]], "30")
-})
-
 test_that("POST /create rejects non-admin with 403", {
   env <- make_backup_sandbox()
   handler <- extract_post_create(env)

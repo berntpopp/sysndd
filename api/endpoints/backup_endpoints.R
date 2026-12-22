@@ -82,7 +82,6 @@ function(req, res, page = 1, sort = "newest", limit = NULL, offset = NULL) {
 #*   - estimated_seconds: Estimated completion time
 #*   - status_url: URL to poll job status
 #* - 409 Conflict: Backup already in progress
-#* - 503 Service Unavailable: Job capacity exceeded
 #*
 #* @tag backup
 #* @serializer json list(na="null")
@@ -122,7 +121,7 @@ function(req, res) {
 #* - 400 Bad Request: Missing or invalid filename
 #* - 404 Not Found: Backup file does not exist
 #* - 409 Conflict: Backup/restore already in progress
-#* - 503 Service Unavailable: Job capacity exceeded or pre-restore backup failed
+#* - 503 Service Unavailable: pre-restore backup failed
 #*
 #* @tag backup
 #* @serializer json list(na="null")

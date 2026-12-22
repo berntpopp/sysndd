@@ -504,21 +504,6 @@ test_that("submit returns 'already_running' when a duplicate job exists", {
   expect_equal(result$job_id, "existing-job")
 })
 
-test_that("submit returns 503 when job submission reports capacity exceeded", {
-  res <- fake_res()
-
-  result <- svc_admin_publication_refresh_submit(
-    req = list(body = list(pmids = list("12345"))), res = res,
-    duplicate_check_fn = function(...) list(duplicate = FALSE),
-    create_job_fn = function(operation, params, ...) {
-      list(error = "CAPACITY_EXCEEDED", message = "Too many jobs", retry_after = 60)
-    }
-  )
-
-  expect_equal(res$status, 503)
-  expect_equal(result$error, "CAPACITY_EXCEEDED")
-})
-
 test_that("submit succeeds with 202 and the 350ms-per-PMID estimate", {
   res <- fake_res()
   seen_params <- NULL

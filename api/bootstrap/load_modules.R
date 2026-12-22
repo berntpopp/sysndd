@@ -224,14 +224,14 @@ bootstrap_load_modules <- function() {
     "functions/llm-summary-config.R",
     "functions/llm-cache-repository.R",
     "functions/llm-cache-admin-repository.R",
-    "functions/llm-validation.R",
+    "functions/llm-settings-repository.R",
     "functions/llm-model-config.R",
     "functions/llm-client.R",
     "functions/llm-rate-limiter.R",
     "functions/llm-types.R",
-    "functions/llm-prompt-template-repository.R",
     "functions/llm-service.R",
     "functions/llm-judge-prompts.R",
+    "functions/llm-prompt-examples.R",
     "functions/llm-judge.R",
     "functions/llm-batch-cluster-data.R",
     "functions/llm-batch-generator.R",
@@ -251,12 +251,25 @@ bootstrap_load_modules <- function() {
     "functions/pubtatornidd-nightly.R",
     "functions/ensembl-functions.R",
     "functions/job-manager.R",
+    "functions/async-job-progress.R",
     "functions/job-progress.R",
     "functions/backup-functions.R",
     "functions/ols-functions.R",
     "functions/openapi-helpers.R",
     "functions/migration-manifest.R",
-    "functions/migration-runner.R"
+    "functions/migration-runner.R",
+    # Durable worker runtime. Last, because async_job_handler_registry (in
+    # async-job-handlers.R) binds the family handlers by bare symbol when it is
+    # built. The API needs the registry too: it decides whether a running job may
+    # be cancelled.
+    "functions/async-job-heartbeat.R",
+    "functions/async-job-omim-apply.R",
+    "functions/async-job-force-apply-payload.R",
+    "functions/async-job-provider-handlers.R",
+    "functions/async-job-maintenance-handlers.R",
+    "functions/async-job-handlers.R",
+    "functions/async-job-worker.R",
+    "functions/async-job-worker-loop.R"
   )
   # --- end source list ---
 

@@ -7,11 +7,13 @@
 # Shared primitives (library loads, db-helpers fallback, captured base::get
 # bindings, ASYNC_JOB_BASE_COLUMNS, SELECT builders, and the validation/
 # scalar/empty/queue/param-normalization helpers) live in the sibling
-# async-job-repository-helpers.R (#346 ceiling extraction). It is not
-# separately listed in the bootstrap loaders; this guard loads it, right
-# before this file's own functions, on first source of this file.
+# async-job-repository-helpers.R (#346 ceiling extraction). Lease renewal,
+# cancellation and stale-lease recovery live in async-job-repository-lifecycle.R.
+# Neither is separately listed in the bootstrap loaders; this guard loads both,
+# right before this file's own functions, on first source of this file.
 if (!exists("db_execute_query", mode = "function") ||
-    !exists(".async_job_build_select", mode = "function")) {
+    !exists(".async_job_build_select", mode = "function") ||
+    !exists("async_job_repository_heartbeat", mode = "function")) {
   # Resolve this file's own directory from the active source() frame so the
   # sibling loads regardless of cwd (testthat runs from tests/testthat/, where
   # the bare cwd-relative candidates below do not resolve).
@@ -23,15 +25,13 @@ if (!exists("db_execute_query", mode = "function") ||
       break
     }
   }
-  .candidates <- c(
-    if (!is.null(.self_dir)) file.path(.self_dir, "async-job-repository-helpers.R"),
-    "functions/async-job-repository-helpers.R",
-    "/app/functions/async-job-repository-helpers.R"
-  )
-  for (.p in .candidates) {
-    if (file.exists(.p)) {
-      source(.p, local = TRUE)
-      break
+  for (.sibling in c("async-job-repository-helpers.R", "async-job-repository-lifecycle.R")) {
+    .candidates <- file.path(c(.self_dir, "functions", "/app/functions"), .sibling)
+    for (.p in .candidates) {
+      if (file.exists(.p)) {
+        source(.p, local = TRUE)
+        break
+      }
     }
   }
 }
@@ -145,13 +145,21 @@ async_job_repository_create <- function(job, conn = NULL) {
 #'
 #' @param job_id Character job identifier.
 #' @param include_result Logical; include result_json on polling reads.
+#' @param include_payload Logical; include request_payload_json. Only the worker
+#'   needs it, so status and history reads leave the (possibly very large)
+#'   payload in the database.
 #' @param conn Optional connection or pool for dependency injection.
 #'
 #' @return Tibble with zero or one row.
 #' @export
-async_job_repository_get <- function(job_id, include_result = FALSE, conn = NULL) {
+async_job_repository_get <- function(
+  job_id,
+  include_result = FALSE,
+  include_payload = FALSE,
+  conn = NULL
+) {
   sql <- paste(
-    .async_job_build_select(include_result),
+    .async_job_build_select(include_result, include_payload),
     "FROM async_jobs WHERE job_id = ? LIMIT 1"
   )
 
@@ -286,7 +294,7 @@ async_job_repository_claim_next <- function(
       conn = txn_conn
     )
 
-    async_job_repository_get(job_id, conn = txn_conn)
+    async_job_repository_get(job_id, include_payload = TRUE, conn = txn_conn)
   }, pool_obj = conn)
 }
 
@@ -443,137 +451,6 @@ async_job_repository_fail <- function(
     ),
     conn = conn
   )
-}
-
-#' Request cancellation or finalize a queued job as cancelled
-#'
-#' @param job_id Character job identifier.
-#' @param cancelled_by Optional user_id.
-#' @param conn Optional connection or pool for dependency injection.
-#'
-#' @return Integer affected rows.
-#' @export
-async_job_repository_cancel <- function(job_id, cancelled_by = NULL, conn = NULL) {
-  db_execute_statement(
-    paste(
-      "UPDATE async_jobs",
-      "SET cancelled_by = CASE",
-      "  WHEN status IN ('running', 'queued', 'failed') THEN ?",
-      "  ELSE cancelled_by",
-      "END,",
-      "completed_at = CASE",
-      "  WHEN status IN ('queued', 'failed') THEN CURRENT_TIMESTAMP(6)",
-      "  ELSE completed_at",
-      "END,",
-      "claimed_by_worker = CASE",
-      "  WHEN status IN ('queued', 'failed') THEN NULL",
-      "  ELSE claimed_by_worker",
-      "END,",
-      "worker_hostname = CASE",
-      "  WHEN status IN ('queued', 'failed') THEN NULL",
-      "  ELSE worker_hostname",
-      "END,",
-      "worker_pid = CASE",
-      "  WHEN status IN ('queued', 'failed') THEN NULL",
-      "  ELSE worker_pid",
-      "END,",
-      "last_heartbeat_at = CASE",
-      "  WHEN status IN ('queued', 'failed') THEN NULL",
-      "  ELSE last_heartbeat_at",
-      "END,",
-      "claim_expires_at = CASE",
-      "  WHEN status IN ('queued', 'failed') THEN NULL",
-      "  ELSE claim_expires_at",
-      "END,",
-      "next_attempt_at = CASE",
-      "  WHEN status IN ('queued', 'failed') THEN NULL",
-      "  ELSE next_attempt_at",
-      "END,",
-      "status = CASE",
-      "  WHEN status = 'running' THEN 'cancel_requested'",
-      "  WHEN status IN ('queued', 'failed') THEN 'cancelled'",
-      "  ELSE status",
-      "END",
-      "WHERE job_id = ?"
-    ),
-    list(as.integer(.async_job_scalar(cancelled_by, NA_integer_)), job_id),
-    conn = conn
-  )
-}
-
-#' Extend the lease for a running job
-#'
-#' @param job_id Character job identifier.
-#' @param lease_seconds Integer lease duration.
-#' @param conn Optional connection or pool for dependency injection.
-#'
-#' @return Integer affected rows.
-#' @export
-async_job_repository_heartbeat <- function(job_id, lease_seconds, claim_token, conn = NULL) {
-  db_execute_statement(
-    paste(
-      "UPDATE async_jobs",
-      "SET last_heartbeat_at = CURRENT_TIMESTAMP(6),",
-      "claim_expires_at = DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL ? SECOND)",
-      "WHERE job_id = ? AND claim_token = ? AND status IN ('running', 'cancel_requested')"
-    ),
-    list(as.integer(lease_seconds), job_id, claim_token),
-    conn = conn
-  )
-}
-
-#' Recover stale leases for jobs whose worker heartbeat expired
-#'
-#' @param now POSIXct time used for stale detection.
-#' @param conn Optional connection or pool for dependency injection.
-#'
-#' @return Tibble with jobs_recovered count.
-#' @export
-async_job_repository_recover_stale <- function(now = Sys.time(), conn = NULL) {
-  recovered <- db_with_transaction(function(txn_conn) {
-    db_execute_statement(
-      paste(
-        "UPDATE async_jobs",
-        "SET completed_at = CASE",
-        "  WHEN status = 'cancel_requested' THEN CURRENT_TIMESTAMP(6)",
-        "  WHEN attempt_count < max_attempts THEN NULL",
-        "  ELSE CURRENT_TIMESTAMP(6)",
-        "END,",
-        "claimed_by_worker = NULL,",
-        "claim_token = NULL,",
-        "worker_hostname = NULL,",
-        "worker_pid = NULL,",
-        "last_heartbeat_at = NULL,",
-        "claim_expires_at = NULL,",
-        "scheduled_at = CASE",
-        "  WHEN status = 'cancel_requested' THEN scheduled_at",
-        "  WHEN attempt_count < max_attempts THEN ?",
-        "  ELSE scheduled_at",
-        "END,",
-        "next_attempt_at = NULL,",
-        "last_error_code = CASE",
-        "  WHEN status = 'cancel_requested' THEN last_error_code",
-        "  ELSE 'LEASE_EXPIRED'",
-        "END,",
-        "last_error_message = CASE",
-        "  WHEN status = 'cancel_requested' THEN last_error_message",
-        "  ELSE 'Job lease expired before completion'",
-        "END,",
-        "status = CASE",
-        "  WHEN status = 'cancel_requested' THEN 'cancelled'",
-        "  WHEN attempt_count < max_attempts THEN 'queued'",
-        "  ELSE 'failed'",
-        "END",
-        "WHERE status IN ('running', 'cancel_requested')",
-        "AND claim_expires_at IS NOT NULL",
-        "AND claim_expires_at <= ?"
-      ),
-      list(now, now),
-      conn = txn_conn
-    )
-  }, pool_obj = conn)
-
-  tibble::tibble(jobs_recovered = as.integer(recovered %||% 0L))
 }
 
 #' Return recent durable async jobs for operator history views

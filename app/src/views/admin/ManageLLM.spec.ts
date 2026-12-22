@@ -76,7 +76,7 @@ describe('ManageLLM — F2a Bearer-via-interceptor', () => {
           BNav: { template: '<nav><slot /></nav>' },
           BNavItem: { template: '<span><slot /></span>' },
           LlmConfigPanel: { template: '<div />' },
-          LlmPromptEditor: { template: '<div />' },
+          LlmPromptViewer: { template: '<div />' },
           LlmCacheManager: { template: '<div />' },
           LlmLogViewer: { template: '<div />' },
           RouterLink: routerLinkStub,

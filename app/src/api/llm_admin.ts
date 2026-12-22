@@ -38,7 +38,7 @@ export interface LlmRateLimit {
 export interface LlmConfig {
   gemini_configured: boolean;
   current_model: string;
-  source: 'env' | 'config' | 'default' | string;
+  source: 'admin' | 'env' | 'config' | 'default' | string;
   default_model: string;
   valid: boolean;
   operator_allowed: boolean;
@@ -118,9 +118,11 @@ export interface RegenerateLlmParams {
 }
 
 export interface RegenerateLlmResponse {
-  job_id: string;
-  status: 'accepted';
-  status_url: string;
+  /** First active job; absent when `status` is "skipped". */
+  job_id?: string;
+  /** "skipped": no job could be queued, see the reasons in `results`. */
+  status: 'accepted' | 'skipped';
+  status_url?: string;
   cluster_types: string[];
   results: Record<string, unknown>;
 }
@@ -158,10 +160,7 @@ export interface ValidateCacheResponse {
 }
 
 export type LlmPromptType =
-  | 'functional_generation'
-  | 'functional_judge'
-  | 'phenotype_generation'
-  | 'phenotype_judge';
+  'functional_generation' | 'functional_judge' | 'phenotype_generation' | 'phenotype_judge';
 
 export interface LlmPromptTemplate {
   template_id: number | null;
@@ -172,19 +171,6 @@ export interface LlmPromptTemplate {
 }
 
 export type LlmPromptTemplateMap = Record<LlmPromptType | string, LlmPromptTemplate>;
-
-export interface UpdateLlmPromptRequest {
-  template: string;
-  version: string;
-  description?: string;
-}
-
-export interface UpdateLlmPromptResponse {
-  success: boolean;
-  message: string;
-  type: string;
-  version: string;
-}
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -205,7 +191,7 @@ export async function getLlmConfig(config?: AxiosRequestConfig): Promise<LlmConf
  * PUT /api/llm/config
  * Mirrors api/endpoints/llm_admin_endpoints.R:138 (handler `@put /config`).
  *
- * Administrator-only. Switches the active Gemini model. The handler reads
+ * Administrator-only. Stores the Gemini model for the API and all workers. The handler reads
  * `model` as a query parameter (R signature: `function(req, res, model)`),
  * so the helper passes it via `config.params`.
  *
@@ -270,7 +256,7 @@ export async function clearLlmCache(
  * Mirrors api/endpoints/llm_admin_endpoints.R:351 (handler `@post /regenerate`).
  *
  * Administrator-only. Triggers async batch regeneration. Returns 202 with
- * a parent `job_id` plus per-type sub-results.
+ * the `job_id` of the first active job plus one result per cluster type.
  *
  * Throws AxiosError on non-2xx (400 invalid cluster_type, 503 GEMINI_NOT_CONFIGURED).
  */
@@ -323,28 +309,9 @@ export async function validateLlmCacheEntry(
  * GET /api/llm/prompts
  * Mirrors api/endpoints/llm_admin_endpoints.R:709 (handler `@get /prompts`).
  *
- * Administrator-only. Returns all prompt templates keyed by their type.
+ * Administrator-only. Returns the prompts sent to Gemini, filled with example
+ * data and keyed by their type. Prompts are part of the API code and read-only.
  */
 export async function getLlmPrompts(config?: AxiosRequestConfig): Promise<LlmPromptTemplateMap> {
   return apiClient.get<LlmPromptTemplateMap>('/api/llm/prompts', config);
-}
-
-/**
- * PUT /api/llm/prompts/<type>
- * Mirrors api/endpoints/llm_admin_endpoints.R:746 (handler `@put /prompts/<type>`).
- *
- * Administrator-only. Submits a new version of the named prompt template.
- * The R handler currently logs the update without persisting; the helper
- * surfaces the success envelope it returns.
- *
- * Throws AxiosError on non-2xx (400 invalid type, missing template, missing
- * version).
- */
-export async function updateLlmPrompt(
-  type: LlmPromptType,
-  body: UpdateLlmPromptRequest,
-  config?: AxiosRequestConfig
-): Promise<UpdateLlmPromptResponse> {
-  const path = `/api/llm/prompts/${encodeURIComponent(type)}`;
-  return apiClient.put<UpdateLlmPromptResponse, UpdateLlmPromptRequest>(path, body, config);
 }
