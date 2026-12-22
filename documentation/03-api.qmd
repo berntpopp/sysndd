@@ -203,7 +203,7 @@ entities whose disease is a neurodevelopmental disorder. The filter operations a
 | `contains(column,text)` | contains the text |
 | `any(column,a,b)` | contains at least one of the texts |
 | `all(column,a,b)` | contains every one of the texts |
-| `lessThan(column,value)` and the like | is below or above a number or a date (`YYYY-MM-DD`) |
+| `lessThan(column,value)` and the like | is below or above a number or a date |
 
 How values are read:
 
@@ -211,11 +211,19 @@ How values are read:
 - `any` in place of a column name searches all columns. It does not work with the comparisons
   such as `lessThan`.
 - In `any` and `all` a comma separates two values. Put a value that contains a comma in single
-  quotes: `any(disease_ontology_name,'Epilepsy, early onset','Rett syndrome')`.
+  quotes: `any(disease_ontology_name,'Epilepsy, early onset','Rett syndrome')`. Write an apostrophe
+  inside a quoted value twice: `'patients'' data, all'`.
+- A date (`2024-05-01`) stands for the whole day, also in `equals` and `lessOrEqual`. A time is in
+  UTC: `2024-05-01T10:30:00Z`.
+- A clause with a blank value, such as `contains(any,)`, does not filter.
 - `and(...)`, `or(...)` and `not(...)` group clauses, for example
   `or(equals(symbol,CHD8),equals(symbol,MECP2))`. `not` keeps rows that match none of its clauses.
 - A filter that cannot be read, an unknown operation and an unknown column give HTTP 400 with an
   explanation. No part of a filter is skipped.
+- A filter can be 32,768 characters long and have 100 clauses. There is also a limit on the work:
+  about 200 values when you search `any` or `all` columns, 4000 when you name the column, and 10
+  clauses on `vario_id` or `hash`. A larger filter gives HTTP 400. Store a long list of identifiers with
+  `/api/hash/create` and use `equals(hash,...)`.
 
 The evidence category values are `Definitive`, `Moderate`, `Limited`, `Refuted` and
 `not applicable`. The last one marks entities outside the NDD scope; it is not an evidence
