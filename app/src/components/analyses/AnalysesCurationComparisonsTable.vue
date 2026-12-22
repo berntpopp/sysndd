@@ -4,7 +4,7 @@
     title="Curation effort comparisons"
     description="Comparing the presence of a gene in different curation efforts for NDDs."
     :meta="'Genes: ' + formatCount(totalRows)"
-    :loading="loadingTable"
+    :loading="loading"
   >
     <template #title-actions>
       <InlineHelpBadge
@@ -43,7 +43,7 @@
     </template>
 
     <template #toolbar>
-      <BRow v-if="!loadingTable">
+      <BRow v-if="!loading">
         <BCol class="my-1" sm="6">
           <BFormGroup class="mb-1 border-dark">
             <BFormInput
@@ -68,6 +68,7 @@
             :initial-per-page="perPage"
             :page-options="pageOptions"
             :current-page="currentPage"
+            cursor-paging
             @page-change="handlePageChange"
             @per-page-change="handlePerPageChange"
           />
@@ -213,15 +214,11 @@
   </TableShell>
 </template>
 
-<script>
-// Treeselect temporarily disabled due to Vue 3 compatibility issues
-// TODO: Re-enable when vue3-treeselect compatibility is fixed
-// import Treeselect from '@zanmato/vue3-treeselect';
-// import '@zanmato/vue3-treeselect/dist/vue3-treeselect.min.css';
+<script lang="ts">
+// Thin shell: loading, filters, pagination and export live in
+// useCurationComparisonsTable.
+import { defineComponent } from 'vue';
 
-import { useToast, useUrlParsing, useColorAndSymbols, useColumnTooltip } from '@/composables';
-
-// Import the GenericTable component
 import GenericTable from '@/components/small/GenericTable.vue';
 import InlineHelpBadge from '@/components/small/InlineHelpBadge.vue';
 import TableDownloadLinkCopyButtons from '@/components/small/TableDownloadLinkCopyButtons.vue';
@@ -230,25 +227,14 @@ import TableLoadingState from '@/components/table/TableLoadingState.vue';
 import TableShell from '@/components/table/TableShell.vue';
 import CurationComparisonMobileRows from '@/components/analyses/CurationComparisonMobileRows.vue';
 import CurationSourcesPopover from '@/components/analyses/CurationSourcesPopover.vue';
-
-// Import badge components
 import CategoryIcon from '@/components/ui/CategoryIcon.vue';
-import { formatCount } from '@/utils/displayFormat';
 import GeneBadge from '@/components/ui/GeneBadge.vue';
+import { formatCount } from '@/utils/displayFormat';
+import { normalizeSelectOptions } from '@/utils/selectOptions';
+import { useCurationComparisonsTable } from './useCurationComparisonsTable';
 
-// Typed API client (W5)
-import { browseComparisons, browseComparisonsXlsx } from '@/api/comparisons';
-
-import {
-  createComparisonFields,
-  createComparisonFilter,
-  withCuratedComparisonLabels,
-  COMPARISON_SOURCE_COLUMNS,
-} from './curationComparisonsTableConfig';
-
-export default {
+export default defineComponent({
   name: 'AnalysesCurationComparisonsTable',
-  // register the GenericTable component (Treeselect temporarily disabled)
   components: {
     CurationSourcesPopover,
     GenericTable,
@@ -265,267 +251,18 @@ export default {
     showFilterControls: { type: Boolean, default: true },
     showPaginationControls: { type: Boolean, default: true },
     sortInput: { type: String, default: '+symbol' },
-    filterInput: { type: String, default: 'filter=' },
-    fieldsInput: { type: String, default: null },
-    pageAfterInput: { type: String, default: '' },
+    filterInput: { type: String, default: null },
+    pageAfterInput: { type: String, default: '0' },
     pageSizeInput: { type: Number, default: 10 },
-    fspecInput: {
-      type: String,
-      default:
-        'symbol,SysNDD,gene2phenotype,panelapp,radboudumc_ID,sfari,ndd_genehub,orphanet_id,omim_ndd',
-    },
   },
-  setup() {
-    const { makeToast } = useToast();
-    const { filterObjToStr, filterStrToObj, sortStringToVariables } = useUrlParsing();
-    const colorAndSymbols = useColorAndSymbols();
-    const { getTooltipText } = useColumnTooltip();
-
+  setup(props) {
     return {
-      makeToast,
-      filterObjToStr,
-      filterStrToObj,
-      sortStringToVariables,
-      ...colorAndSymbols,
-      getTooltipText,
+      ...useCurationComparisonsTable(props),
+      formatCount,
+      normalizeSelectOptions,
     };
   },
-  data() {
-    return {
-      items: [],
-      fields: createComparisonFields(),
-      totalRows: 0,
-      currentPage: 1,
-      currentItemID: this.pageAfterInput,
-      prevItemID: null,
-      nextItemID: null,
-      lastItemID: null,
-      executionTime: 0,
-      perPage: this.pageSizeInput,
-      pageOptions: [10, 25, 50, 200],
-      sortBy: 'symbol',
-      sortDesc: false,
-      sort: this.sortInput,
-      filter: createComparisonFilter(),
-      filter_string: '',
-      filterOn: [],
-      loadingTable: true,
-      isBusy: true,
-      downloading: false,
-      definitiveOnly: false,
-      // Monotonic id of the latest load; a response whose id is stale is
-      // dropped so an earlier request can't overwrite a newer filter (#467).
-      loadSerial: 0,
-    };
-  },
-  computed: {
-    removeFiltersButtonTitle() {
-      return (
-        'The table is ' +
-        (this.filter_string === '' ? 'not' : '') +
-        ' filtered.' +
-        (this.filter_string === '' ? '' : ' Click to remove all filters.')
-      );
-    },
-    removeFiltersButtonVariant() {
-      return this.filter_string === '' ? 'info' : 'warning';
-    },
-  },
-  watch: {
-    filter: {
-      handler(_value) {
-        this.filtered();
-      },
-      deep: true, // Vue 3 requires deep:true for object mutation watching
-    },
-    definitiveOnly(newValue) {
-      // Set all source column filters to "Definitive" when enabled, or null when disabled
-      // (source columns exclude `symbol`, which is a text search input)
-      COMPARISON_SOURCE_COLUMNS.forEach((col) => {
-        this.filter[col].content = newValue ? 'Definitive' : null;
-      });
-
-      // Reset to first page - the filter watcher will trigger loadTableData via filtered()
-      this.currentItemID = '0';
-    },
-    sortBy() {
-      this.handleSortByOrDescChange();
-    },
-    sortDesc() {
-      this.handleSortByOrDescChange();
-    },
-  },
-  created() {
-    this.filter = this.filterStrToObj(this.filterInput, this.filter);
-  },
-  mounted() {
-    const sort_object = this.sortStringToVariables(this.sortInput);
-    // Use sortColumn for string format, sortDesc for boolean
-    this.sortBy = sort_object.sortColumn;
-    this.sortDesc = sort_object.sortDesc;
-
-    setTimeout(() => {
-      this.loadingTable = false;
-    }, 500);
-  },
-  methods: {
-    copyLinkToClipboard() {
-      const urlParam = `sort=${this.sort}&filter=${this.filter_string}&page_after=${
-        this.currentItemID
-      }&page_size=${this.perPage}`;
-      navigator.clipboard.writeText(`${import.meta.env.VITE_URL + this.$route.path}?${urlParam}`);
-    },
-    async loadTableData() {
-      const serial = (this.loadSerial += 1);
-      this.isBusy = true;
-
-      try {
-        const data = await browseComparisons({
-          sort: this.sort,
-          filter: this.filter_string,
-          page_after: String(this.currentItemID),
-          page_size: String(this.perPage),
-          definitive_only: String(this.definitiveOnly),
-        });
-        // Drop a stale response superseded by a newer load (#467).
-        if (serial !== this.loadSerial) return;
-        this.items = data.data;
-
-        this.totalRows = data.meta[0].totalItems ?? 0;
-        this.$nextTick(() => {
-          this.currentPage = data.meta[0].currentPage;
-        });
-        this.totalPages = data.meta[0].totalPages;
-        this.prevItemID = data.meta[0].prevItemID;
-        this.currentItemID = data.meta[0].currentItemID;
-        this.nextItemID = data.meta[0].nextItemID;
-        this.lastItemID = data.meta[0].lastItemID;
-        this.executionTime = data.meta[0].executionTime;
-        // Keep the backend count facets but re-apply curated source labels
-        // ("Sysndd" -> "SysNDD", "Panelapp" -> "PanelApp", ...).
-        this.fields = withCuratedComparisonLabels(data.meta[0].fspec);
-
-        this.isBusy = false;
-      } catch (e) {
-        if (serial === this.loadSerial) this.makeToast(e, 'Error', 'danger');
-      }
-    },
-    async requestExcel() {
-      this.downloading = true;
-
-      try {
-        const blob = await browseComparisonsXlsx({
-          sort: this.sort,
-          filter: this.filter_string,
-          page_after: '0',
-          page_size: 'all',
-        });
-
-        const fileURL = window.URL.createObjectURL(blob);
-        const fileLink = document.createElement('a');
-
-        fileLink.href = fileURL;
-        fileLink.setAttribute('download', 'curation_comparisons.xlsx');
-        document.body.appendChild(fileLink);
-
-        fileLink.click();
-      } catch (e) {
-        this.makeToast(e, 'Error', 'danger');
-      }
-
-      this.downloading = false;
-    },
-    handleSortByOrDescChange() {
-      this.currentItemID = 0;
-      // Ensure sortBy is a string for the API URL
-      const sortColumn =
-        typeof this.sortBy === 'string' ? this.sortBy : this.sortBy[0]?.key || 'symbol';
-      this.sort = (!this.sortDesc ? '-' : '+') + sortColumn;
-      this.filtered();
-    },
-    /**
-     * Handle sort updates from GenericTable component
-     * @param {Object} ctx - Sort context with sortBy (string) and sortDesc (boolean)
-     */
-    handleSortUpdate(ctx) {
-      this.sortBy = ctx.sortBy;
-      this.sortDesc = ctx.sortDesc;
-    },
-    handlePerPageChange(newPerPage) {
-      if (newPerPage !== undefined) {
-        this.perPage = typeof newPerPage === 'string' ? parseInt(newPerPage, 10) : newPerPage;
-      }
-      this.currentItemID = 0;
-      this.filtered();
-    },
-    handlePageChange(value) {
-      if (value === 1) {
-        this.currentItemID = 0;
-        this.filtered();
-      } else if (value === this.totalPages) {
-        this.currentItemID = this.lastItemID;
-        this.filtered();
-      } else if (value > this.currentPage) {
-        this.currentItemID = this.nextItemID;
-        this.filtered();
-      } else if (value < this.currentPage) {
-        this.currentItemID = this.prevItemID;
-        this.filtered();
-      }
-    },
-    filtered() {
-      const filter_string_loc = this.filterObjToStr(this.filter);
-
-      if (filter_string_loc !== this.filter_string) {
-        this.filter_string = this.filterObjToStr(this.filter);
-      }
-
-      this.loadTableData();
-    },
-    removeFilters() {
-      this.filter = createComparisonFilter();
-    },
-    removeSearch() {
-      this.filter.any.content = null;
-    },
-    normalizer(node) {
-      return {
-        id: node,
-        label: node,
-      };
-    },
-    /**
-     * Normalize select options for BFormSelect
-     * Converts simple string arrays to { value, text } format
-     * @param {Array} options - Array of option values
-     * @returns {Array} - Array of { value, text } objects
-     */
-    normalizeSelectOptions(options) {
-      if (!options || !Array.isArray(options)) {
-        return [];
-      }
-      return options.map((opt) => {
-        if (typeof opt === 'string') {
-          return { value: opt, text: opt };
-        }
-        if (typeof opt === 'object' && opt !== null) {
-          return {
-            value: opt.value || opt.id || opt,
-            text: opt.text || opt.label || opt.name || opt,
-          };
-        }
-        return { value: opt, text: String(opt) };
-      });
-    },
-    // Function to truncate a string to a specified length.
-    // If the string is longer than the specified length, it adds '...' to the end.
-    formatCount,
-    /** Header text that may wrap: a soft hyphen lets "Gene2Phenotype" break after "Gene2". */
-    headerLabel(label) {
-      return String(label ?? '').replace(/(\d)(?=[A-Z])/g, '$1\u00AD');
-    },
-  },
-};
+});
 </script>
 
 <style scoped>

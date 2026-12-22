@@ -28,6 +28,7 @@
             :initial-per-page="perPage"
             :page-options="pageOptions"
             :current-page="currentPage"
+            cursor-paging
             label="Audit logs pagination"
             per-page-label="Logs per page"
             @page-change="$emit('page-change', $event)"

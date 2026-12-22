@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyPubtatorGenePrioritizationFilters,
   createDefaultPubtatorGeneFilter,
+  readPubtatorGenePrioritization,
 } from './pubtatorGeneFilters';
 
 describe('pubtatorGeneFilters', () => {
@@ -44,5 +45,22 @@ describe('pubtatorGeneFilters', () => {
 
     expect(updated.publication_count.content).toBeNull();
     expect(updated.oldest_pub_date.content).toBeNull();
+  });
+
+  it('reads the selects back from a linked filter', () => {
+    const today = new Date('2026-05-19T12:00:00Z');
+    const choice = { minPublications: '5', dateRangeYears: '2' };
+    const linked = applyPubtatorGenePrioritizationFilters(createDefaultPubtatorGeneFilter(), {
+      ...choice,
+      today,
+    });
+    expect(readPubtatorGenePrioritization(linked, today)).toEqual(choice);
+
+    linked.publication_count.content = '7';
+    linked.oldest_pub_date.content = null;
+    expect(readPubtatorGenePrioritization(linked, today)).toEqual({
+      minPublications: 'all',
+      dateRangeYears: 'all',
+    });
   });
 });

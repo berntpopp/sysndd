@@ -395,7 +395,7 @@ describe('initial load — URL-derived state', () => {
     expect(listEntitiesMock).toHaveBeenCalledWith({
       sort: '-symbol',
       filter: 'contains(symbol,ARID)',
-      page_after: 42,
+      page_after: '42',
       page_size: '71',
       compact: false,
     });

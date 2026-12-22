@@ -519,8 +519,11 @@ describe('TablesGenes — #346 Wave 2 useGenesTable controller', () => {
 
     vm.copyLinkToClipboard();
 
-    expect(writeTextSpy).toHaveBeenCalledWith(
-      expect.stringContaining('sort=+symbol&filter=&page_after=0&page_size=10')
-    );
+    // Read back as the router does: an unencoded "+" would come back as a space.
+    const copied = new URL(writeTextSpy.mock.calls[0][0]);
+    expect(Object.fromEntries(copied.searchParams)).toEqual({
+      sort: '+symbol',
+      page_size: '10',
+    });
   });
 });

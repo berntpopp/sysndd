@@ -6,7 +6,7 @@
  * This composable owns ONLY the ManageUser page orchestration: wiring the
  * five owning composables together, the cross-page bulk-selection helpers,
  * the mount/URL-restore lifecycle (including the one-time filter-preset
- * seed), the filter/sort watchers, and the legacy-named action aliases the
+ * seed), and the legacy-named action aliases the
  * pre-existing `ManageUser.spec.ts` pins.
  *
  * It deliberately does NOT own table data fetching/URL sync (`useUserData`),
@@ -16,14 +16,13 @@
  * remain the single owners of their respective responsibilities and are only
  * wired together here.
  */
-import { computed, nextTick, onMounted, shallowRef, watch } from 'vue';
+import { computed, nextTick, onMounted, shallowRef } from 'vue';
 import { useHead } from '@unhead/vue';
 import useToast from '@/composables/useToast';
 import { useBulkSelection } from '@/composables';
 import { useUiStore } from '@/stores/ui';
 
 import { useUserData } from './useUserData';
-import type { ManageUserFilter } from './useUserData';
 import { useUserMutations } from './useUserMutations';
 import type { UpdateUserPayload } from './useUserMutations';
 import { useBulkUserActions } from './useBulkUserActions';
@@ -130,24 +129,12 @@ export function useManageUserPage() {
   // ── Lifecycle ─────────────────────────────────────────────────────────────
   onMounted(() => {
     const urlParams = new URLSearchParams(window.location.search);
-    if (urlParams.get('sort')) {
-      const sortObj = data.sortStringToVariables(urlParams.get('sort')!);
-      data.sortBy.value = sortObj.sortBy;
-      data.sort.value = urlParams.get('sort') as string;
-    }
-    if (urlParams.get('filter')) {
-      data.filter.value = data.filterStrToObj(
-        urlParams.get('filter'),
-        data.filter.value
-      ) as ManageUserFilter;
-      data.filter_string.value = urlParams.get('filter') as string;
-    }
-    if (urlParams.get('page_after')) {
-      data.currentItemID.value = parseInt(urlParams.get('page_after') as string, 10) || 0;
-    }
-    if (urlParams.get('page_size')) {
-      data.perPage.value = parseInt(urlParams.get('page_size') as string, 10) || 25;
-    }
+    data.hydrate({
+      sortInput: urlParams.get('sort'),
+      filterInput: urlParams.get('filter'),
+      pageAfterInput: urlParams.get('page_after'),
+      pageSizeInput: parseInt(urlParams.get('page_size') ?? '', 10) || undefined,
+    });
 
     data.loadRoleList();
     data.loadUserList();
@@ -172,22 +159,6 @@ export function useManageUserPage() {
       });
     });
   });
-
-  // ── Watchers ──────────────────────────────────────────────────────────────
-  watch(
-    data.filter,
-    () => {
-      if (!data.isInitializing.value) data.filtered();
-    },
-    { deep: true }
-  );
-  watch(
-    data.sortBy,
-    () => {
-      if (!data.isInitializing.value) data.handleSortByOrDescChange();
-    },
-    { deep: true }
-  );
 
   // ── Exposed actions (plan aliases + legacy aliases for existing spec) ──────
   // Composables re-throw after toasting; swallow at the orchestration layer

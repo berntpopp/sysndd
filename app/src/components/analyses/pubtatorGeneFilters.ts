@@ -46,3 +46,25 @@ export function applyPubtatorGenePrioritizationFilters(
 
   return nextFilter;
 }
+
+/** Values the prioritization selects offer besides "all". */
+export const MIN_PUBLICATION_CHOICES = ['2', '5', '10'];
+export const DATE_RANGE_YEAR_CHOICES = ['1', '2', '5'];
+
+/**
+ * The select values that stand for a filter opened from a link. The inverse of
+ * `applyPubtatorGenePrioritizationFilters`: without it, changing one select
+ * would drop the other half of the linked filter.
+ */
+export function readPubtatorGenePrioritization(
+  filter: PubtatorGeneFilter,
+  today: Date = new Date()
+): { minPublications: string; dateRangeYears: string } {
+  const count = String(filter.publication_count.content ?? '');
+  const cutoffYear = parseInt(String(filter.oldest_pub_date.content ?? ''), 10);
+  const years = String(today.getFullYear() - cutoffYear);
+  return {
+    minPublications: MIN_PUBLICATION_CHOICES.includes(count) ? count : 'all',
+    dateRangeYears: DATE_RANGE_YEAR_CHOICES.includes(years) ? years : 'all',
+  };
+}

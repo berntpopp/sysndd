@@ -61,7 +61,6 @@ vi.mock('@/composables', async () => {
       isBusy: ref(false),
       totalPages: computed(() => 0),
     }),
-    useTableMethods: () => ({}),
   };
 });
 

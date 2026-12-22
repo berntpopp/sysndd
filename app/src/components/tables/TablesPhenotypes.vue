@@ -65,6 +65,7 @@
               :initial-per-page="perPage"
               :page-options="pageOptions"
               :current-page="currentPage"
+              cursor-paging
               @page-change="handlePageChange"
               @per-page-change="handlePerPageChange"
             />

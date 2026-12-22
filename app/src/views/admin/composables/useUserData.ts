@@ -1,11 +1,10 @@
-import { getCurrentInstance, nextTick, onBeforeUnmount, ref } from 'vue';
+import { computed, getCurrentInstance, nextTick, onBeforeUnmount, ref } from 'vue';
 
 import { getUserTable, getRoleList, listUsersByRole } from '@/api/user';
 import type { UserTableResponse } from '@/api/user';
-import useTableData from '@/composables/useTableData';
+import { useCursorTableState } from '@/composables/useCursorTableState';
 import { useExcelExport } from '@/composables/useExcelExport';
 import { useFilterPresets } from '@/composables/useFilterPresets';
-import useUrlParsing from '@/composables/useUrlParsing';
 
 // Module-level TRANSPORT dedup + 500ms response cache (preserves the existing
 // cross-instance semantics from ManageUser.vue line 760). The cached response is
@@ -40,6 +39,21 @@ export interface FilterEntry {
 
 export type ManageUserFilter = Record<string, FilterEntry>;
 
+export function createEmptyUserFilter(): ManageUserFilter {
+  return {
+    any: { content: null, join_char: null, operator: 'contains' },
+    user_name: { content: null, join_char: null, operator: 'contains' },
+    email: { content: null, join_char: null, operator: 'contains' },
+    user_role: { content: null, join_char: ',', operator: 'any' },
+    approved: { content: null, join_char: null, operator: 'equals' },
+    abbreviation: { content: null, join_char: null, operator: 'contains' },
+    first_name: { content: null, join_char: null, operator: 'contains' },
+    family_name: { content: null, join_char: null, operator: 'contains' },
+    orcid: { content: null, join_char: null, operator: 'contains' },
+    comment: { content: null, join_char: null, operator: 'contains' },
+  };
+}
+
 export interface RoleOption {
   value: string;
   text: string;
@@ -59,20 +73,22 @@ export interface UseUserDataOptions {
 export function useUserData(options: UseUserDataOptions = {}) {
   const { onToast, onScrollbarUpdate } = options;
 
-  const tableData = useTableData({
-    pageSizeInput: 25,
-    sortInput: '+user_name',
-    pageAfterInput: '0',
+  const tableData = useCursorTableState<ManageUserFilter>({
+    inputs: { pageSizeInput: 25, sortInput: '+user_name' },
+    createFilter: createEmptyUserFilter,
+    defaultSort: { key: 'user_name', order: 'asc' },
+    load: loadData,
+    makeToast: (...args) => onToast?.(...args),
   });
-  const { filterObjToStr, filterStrToObj, sortStringToVariables } = useUrlParsing();
+  const { filter, filtered, isInitializing, updateBrowserUrl } = tableData;
   const filterPresets = useFilterPresets('sysndd-manage-user-presets');
-  const { isExporting, exportToExcel } = useExcelExport();
+  const { isExporting: isWritingExcel, exportToExcel } = useExcelExport();
+  const isFetchingExport = ref(false);
+  const isExporting = computed(() => isFetchingExport.value || isWritingExcel.value);
 
   const users = ref<Array<Record<string, unknown>>>([]);
   const role_options = ref<RoleOption[]>([]);
   const user_options = ref<UserOption[]>([]);
-  const totalPages = ref(0);
-  const isInitializing = ref(true);
   let loadDataDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Instance-local request ownership (#535 S5b/S5c). Two orthogonal signals:
@@ -93,19 +109,6 @@ export function useUserData(options: UseUserDataOptions = {}) {
   let roleListGeneration = 0;
   let userListGeneration = 0;
 
-  const filter = ref<ManageUserFilter>({
-    any: { content: null, join_char: null, operator: 'contains' },
-    user_name: { content: null, join_char: null, operator: 'contains' },
-    email: { content: null, join_char: null, operator: 'contains' },
-    user_role: { content: null, join_char: ',', operator: 'any' },
-    approved: { content: null, join_char: null, operator: 'equals' },
-    abbreviation: { content: null, join_char: null, operator: 'contains' },
-    first_name: { content: null, join_char: null, operator: 'contains' },
-    family_name: { content: null, join_char: null, operator: 'contains' },
-    orcid: { content: null, join_char: null, operator: 'contains' },
-    comment: { content: null, join_char: null, operator: 'contains' },
-  });
-
   function buildUrlParam(): string {
     return `sort=${tableData.sort.value}&filter=${tableData.filter_string.value}&page_after=${tableData.currentItemID.value}&page_size=${tableData.perPage.value}`;
   }
@@ -115,18 +118,9 @@ export function useUserData(options: UseUserDataOptions = {}) {
     // scalars (Plumber may serialize numbers as strings, hence Number()).
     const meta = ((data.meta as Array<Record<string, unknown>>) ?? [])[0] ?? {};
     users.value = data.data as unknown as Array<Record<string, unknown>>;
-    tableData.totalRows.value = Number(meta.totalItems) || 0;
-    nextTick(() => {
-      // The deferred write must re-check ownership: a newer request or an unmount
-      // may have superseded this response between the sync apply and this tick.
-      if (stillOwner()) tableData.currentPage.value = Number(meta.currentPage) || 0;
-    });
-    totalPages.value = Number(meta.totalPages) || 0;
-    tableData.prevItemID.value = Number(meta.prevItemID) || 0;
-    tableData.currentItemID.value = Number(meta.currentItemID) || 0;
-    tableData.nextItemID.value = Number(meta.nextItemID) || 0;
-    tableData.lastItemID.value = Number(meta.lastItemID) || 0;
-    tableData.executionTime.value = Number(meta.executionTime) || 0;
+    // The page number is written a tick later, so it re-checks ownership: a newer
+    // request or an unmount may have superseded this response by then.
+    tableData.applyMeta(meta, stillOwner);
     onScrollbarUpdate?.();
   }
 
@@ -147,7 +141,13 @@ export function useUserData(options: UseUserDataOptions = {}) {
     if (stillOwner() && urlParam === latestIntent) tableData.isBusy.value = false;
   }
 
-  async function doLoadData({ generation, params: urlParam }: { generation: number; params: string }): Promise<void> {
+  async function doLoadData({
+    generation,
+    params: urlParam,
+  }: {
+    generation: number;
+    params: string;
+  }): Promise<void> {
     const now = Date.now();
     const stillOwner = (): boolean =>
       !disposed && generation === intentGeneration && urlParam === latestIntent;
@@ -165,7 +165,11 @@ export function useUserData(options: UseUserDataOptions = {}) {
         // A current cache hit is a completed current intent: apply, sync the URL,
         // and clear busy — otherwise a still-pending superseded request (A→B→cached-A)
         // could leave isBusy stuck true forever.
-        await applyCurrentResponse(moduleLastApiResponse as UserTableResponse, urlParam, stillOwner);
+        await applyCurrentResponse(
+          moduleLastApiResponse as UserTableResponse,
+          urlParam,
+          stillOwner
+        );
       }
       return;
     }
@@ -266,86 +270,37 @@ export function useUserData(options: UseUserDataOptions = {}) {
     }
   }
 
-  function updateBrowserUrl(): void {
-    if (isInitializing.value) return;
-    const searchParams = new URLSearchParams();
-    if (tableData.sort.value) searchParams.set('sort', tableData.sort.value);
-    if (tableData.filter_string.value) searchParams.set('filter', tableData.filter_string.value);
-    const currentItemID = String(tableData.currentItemID.value);
-    if (currentItemID !== '' && currentItemID !== '0') {
-      searchParams.set('page_after', String(tableData.currentItemID.value));
+  /** Excel export of all users that match the current filter. */
+  async function handleExport(): Promise<void> {
+    isFetchingExport.value = true;
+    try {
+      const { data } = await getUserTable({
+        sort: tableData.sort.value,
+        filter: tableData.filter_string.value,
+        page_after: 0,
+        page_size: 'all',
+      });
+      await exportToExcel(data as unknown as Array<Record<string, unknown>>, {
+        filename: `users_export_${new Date().toISOString().split('T')[0]}`,
+        sheetName: 'Users',
+        headers: {
+          user_name: 'User Name',
+          email: 'Email',
+          user_role: 'Role',
+          approved: 'Approved',
+          abbreviation: 'Abbreviation',
+          first_name: 'First Name',
+          family_name: 'Family Name',
+          orcid: 'ORCID',
+          comment: 'Comment',
+          created_at: 'Created',
+        },
+      });
+    } catch (e) {
+      onToast?.(e, 'Export failed', 'danger');
+    } finally {
+      isFetchingExport.value = false;
     }
-    searchParams.set('page_size', String(tableData.perPage.value));
-    const newUrl = `${window.location.pathname}?${searchParams.toString()}`;
-    window.history.replaceState({ ...window.history.state }, '', newUrl);
-  }
-
-  function filtered(): void {
-    const next = filterObjToStr(filter.value);
-    if (next !== tableData.filter_string.value) tableData.filter_string.value = next;
-    loadData();
-  }
-
-  function handlePageChange(value: number): void {
-    if (value === 1) tableData.currentItemID.value = 0;
-    else if (value === totalPages.value)
-      tableData.currentItemID.value = Number(tableData.lastItemID.value) || 0;
-    else if (value > tableData.currentPage.value)
-      tableData.currentItemID.value = Number(tableData.nextItemID.value) || 0;
-    else if (value < tableData.currentPage.value)
-      tableData.currentItemID.value = Number(tableData.prevItemID.value) || 0;
-    filtered();
-  }
-
-  function handlePerPageChange(newPerPage: number | string): void {
-    tableData.perPage.value = parseInt(String(newPerPage), 10);
-    tableData.currentItemID.value = 0;
-    filtered();
-  }
-
-  function handleSortByOrDescChange(): void {
-    tableData.currentItemID.value = 0;
-    const sortColumn = tableData.sortBy.value.length > 0 ? tableData.sortBy.value[0].key : '';
-    const sortOrder = tableData.sortBy.value.length > 0 ? tableData.sortBy.value[0].order : 'asc';
-    tableData.sort.value = (sortOrder === 'desc' ? '-' : '+') + sortColumn;
-    filtered();
-  }
-
-  function handleSortUpdate(newSortBy: Array<{ key: string; order: 'asc' | 'desc' }>): void {
-    tableData.sortBy.value = newSortBy;
-    handleSortByOrDescChange();
-  }
-
-  function removeFilters(): void {
-    Object.keys(filter.value).forEach((key) => {
-      const entry = filter.value[key];
-      if (entry && typeof entry === 'object' && 'content' in entry) entry.content = null;
-    });
-    filtered();
-  }
-
-  function clearFilter(key: string): void {
-    if (filter.value[key]) filter.value[key].content = null;
-    filtered();
-  }
-
-  function handleExport(): void {
-    exportToExcel(users.value, {
-      filename: `users_export_${new Date().toISOString().split('T')[0]}`,
-      sheetName: 'Users',
-      headers: {
-        user_name: 'User Name',
-        email: 'Email',
-        user_role: 'Role',
-        approved: 'Approved',
-        abbreviation: 'Abbreviation',
-        first_name: 'First Name',
-        family_name: 'Family Name',
-        orcid: 'ORCID',
-        comment: 'Comment',
-        created_at: 'Created',
-      },
-    });
   }
 
   function loadFilterPreset(name: string): boolean {
@@ -398,34 +353,23 @@ export function useUserData(options: UseUserDataOptions = {}) {
   }
 
   return {
-    // table-data passthrough (so the view doesn't need to re-pull useTableData)
+    // table state and handlers passthrough
     ...tableData,
+    // the header reports the whole sort array (`update:sort-by`)
+    handleSortUpdate: tableData.handleSortByUpdate,
     isExporting,
     exportToExcel,
     filterPresets,
-    filterObjToStr,
-    filterStrToObj,
-    sortStringToVariables,
     // owned state
     users,
     role_options,
     roleOptions: role_options, // canonical TS name
     user_options,
-    totalPages,
-    filter,
-    isInitializing,
     // actions
     loadData,
     loadDataNow,
     loadRoleList,
     loadUserList,
-    filtered,
-    handlePageChange,
-    handlePerPageChange,
-    handleSortByOrDescChange,
-    handleSortUpdate,
-    removeFilters,
-    clearFilter,
     handleExport,
     loadFilterPreset,
     deleteFilterPreset,
