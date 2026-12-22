@@ -23,6 +23,7 @@
 #*
 #* Allows users with roles (Administrator, Curator, Reviewer) to submit a
 #* re-review entry in the DB. Updates the re_review_entity_connect table.
+#* A Reviewer can only submit entries assigned to them (403 otherwise).
 #*
 #* @tag re_review
 #* @serializer json list(na="string")
@@ -31,7 +32,7 @@
 function(req, res) {
   require_role(req, res, "Reviewer")
 
-  svc_re_review_submit(req$argsBody$submit_json)
+  svc_re_review_submit(req$argsBody$submit_json, req$user_id, req$user_role)
 }
 
 #* Unsubmit a Re-Review Entry
@@ -55,6 +56,7 @@ function(req, res, re_review_id) {
 #* re_review_refused = 1 with the optional body reason, refusing user, and
 #* timestamp; the item leaves the reviewer queue and curator approve queue and
 #* surfaces in the curator "refused" view. Curated status/review unchanged.
+#* A Reviewer can only refuse entries assigned to them (403 otherwise).
 #* The optional reason is body-only: `{ "reason": "..." }`, never a query string.
 #*
 #* @tag re_review
@@ -64,7 +66,7 @@ function(req, res, re_review_id) {
 function(req, res, re_review_id) {
   require_role(req, res, "Reviewer")
 
-  svc_re_review_refuse(re_review_id, req$user_id, req$argsBody$reason)
+  svc_re_review_refuse(re_review_id, req$user_id, req$user_role, req$argsBody$reason)
 }
 
 #* Clear a Re-Review refusal (curator triage)
@@ -84,15 +86,17 @@ function(req, res, re_review_id) {
 
 #* Approve a Re-Review Entry
 #*
-#* Allows (Administrator, Curator) to approve a re-review entry. Depending
-#* on status_ok and review_ok, updates DB fields.
+#* Allows (Administrator, Curator) to approve the review, the status or both of
+#* a re-review entry in one transaction. A part that is FALSE or missing stays
+#* untouched; this route never rejects anything. 400 when neither part is TRUE,
+#* 409 when the entry was already approved.
 #*
 #* @tag re_review
 #* @serializer json list(na="string")
 #*
 #* @param re_review_id The ID of the re-review entry.
-#* @param status_ok Whether the status is approved.
-#* @param review_ok Whether the review is approved.
+#* @param status_ok TRUE approves the status.
+#* @param review_ok TRUE approves the review.
 #*
 #* @put approve/<re_review_id>
 function(req, res, re_review_id, status_ok = FALSE, review_ok = FALSE) {
@@ -294,7 +298,7 @@ function(req, res, q = "", page = 1L, page_size = 25L) {
 #* Reassign Re-Review Batch to different user
 #*
 #* Changes the assigned user for an existing batch.
-#* Can reassign at any time (per CONTEXT decision).
+#* Can reassign at any time (per CONTEXT decision), except an archived batch (409).
 #*
 #* @tag re_review
 #* @serializer json list(na="string")
@@ -317,8 +321,9 @@ function(req, res, re_review_batch, user_id) {
 
 #* Archive (soft delete) a Re-Review Batch
 #*
-#* Removes batch assignment, preserving entity connect records for audit.
-#* Only allowed for batches not yet completed (per CONTEXT decision).
+#* Removes the batch assignment, preserves the entity connect records for audit
+#* and marks the batch as archived. An archived batch is never assigned,
+#* reassigned or recalculated again; its entities can join a new batch.
 #*
 #* @tag re_review
 #* @serializer json list(na="string")
@@ -329,7 +334,7 @@ function(req, res, re_review_batch, user_id) {
 function(req, res, re_review_batch) {
   require_role(req, res, "Curator")
 
-  result <- svc_re_review_batch_archive(re_review_batch, pool)
+  result <- svc_re_review_batch_archive(re_review_batch, req$user_id, pool)
 
   if (result$status != 200) {
     res$status <- result$status
@@ -362,7 +367,8 @@ function(req, res) {
 #* Recalculate batch entity membership based on updated criteria
 #*
 #* Re-assigns entities to a batch based on new criteria.
-#* Only allowed for batches not yet assigned (unassigned batches only).
+#* Only allowed for unassigned batches nobody has worked on yet; 409 for an
+#* assigned, started or archived batch.
 #*
 #* @tag re_review
 #* @serializer json list(na="string")

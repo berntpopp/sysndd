@@ -284,19 +284,23 @@ svc_genereviews_attach_to_entity <- function(entity_id, pmid) {
   }
 
   # Link the publication to the entity's primary review.
-  link_result <- put_post_db_pub_con(
-    method = "POST",
-    publications = publications,
-    entity_id = entity_id,
-    review_id = review_id
+  linked <- tryCatch(
+    {
+      publication_connect_to_review(review_id, entity_id, publications)
+      TRUE
+    },
+    error = function(e) {
+      logger::log_error("GeneReviews attach failed for review {review_id}: {e$message}")
+      FALSE
+    }
   )
 
   list(
-    status = link_result$status,
-    message = if (link_result$status == 200) {
+    status = if (linked) 200 else 500,
+    message = if (linked) {
       "OK. GeneReviews reference attached to entity."
     } else {
-      link_result$message %||% "Failed to attach GeneReviews reference."
+      "Failed to attach GeneReviews reference."
     },
     review_id = review_id,
     publication_id = publication_id

@@ -33,6 +33,7 @@ source_api_file("functions/publication-functions.R", local = FALSE)
 source_api_file("functions/publication-write-preparation.R", local = FALSE)
 # #640: the locked source snapshot svc_entity_rename_full() reads inside its
 # write transaction.
+source_api_file("functions/curation-approval.R", local = FALSE)
 source_api_file("functions/entity-rename-source-snapshot.R", local = FALSE)
 source_api_file("core/errors.R", local = FALSE)
 # svc_entity_rename_full calls variation_provenance_carry_forward_entity()
@@ -1129,9 +1130,52 @@ test_that("svc_entity_rename_full returns 409 when destination quadruple exists"
     )
 
     expect_equal(result$status, 409)
-    expect_equal(result$message, "Conflict. Destination quadruple already exists.")
+    expect_equal(result$message, paste0(
+      "Conflict. Entity sysndd:", conflict$entity_id, " with same quadruple already exists."
+    ))
     expect_true(!is.null(result$entry))
     expect_equal(as.integer(result$entry$entity_id[[1]]), conflict$entity_id)
+  })
+})
+
+test_that("renaming back to the disease of a deactivated entity is a 409 that names it", {
+  # The unique key also covers deactivated rows. The renamed source is one, so
+  # undoing a rename used to pass the duplicate check and die on that key.
+  with_entity_rename_fixture({
+    seed <- seed_approved_entity_bundle(conn, SOURCE_ONTOLOGY, with_joins = FALSE)
+    renamed <- svc_entity_rename_full(
+      rename_payload(seed$entity_id, DEST_ONTOLOGY), user_id = 1L, pool = pool
+    )
+    expect_equal(renamed$status, 200)
+
+    back <- svc_entity_rename_full(
+      rename_payload(renamed$entry$entity_id[[1L]], SOURCE_ONTOLOGY), user_id = 1L, pool = pool
+    )
+    expect_equal(back$status, 409)
+    expect_equal(as.integer(back$entry$entity_id[[1L]]), seed$entity_id)
+    expect_match(back$message, paste0("deactivated entity sysndd:", seed$entity_id), fixed = TRUE)
+  })
+})
+
+test_that("losing a rename race to the unique key is a 409, not a 500", {
+  with_entity_rename_fixture({
+    seed <- seed_approved_entity_bundle(conn, SOURCE_ONTOLOGY, with_joins = FALSE)
+    winner <- seed_approved_entity_bundle(conn, CONFLICT_DEST_ONTOLOGY, with_joins = FALSE)
+    # Blind the first check, as if the winner committed right after it.
+    target_env <- environment(svc_entity_rename_full)
+    real_check <- base::get("svc_entity_check_duplicate", envir = target_env)
+    checks <- 0L
+    assign("svc_entity_check_duplicate", function(...) {
+      checks <<- checks + 1L
+      if (checks == 1L) NULL else real_check(...)
+    }, envir = target_env)
+    withr::defer(assign("svc_entity_check_duplicate", real_check, envir = target_env))
+
+    result <- svc_entity_rename_full(
+      rename_payload(seed$entity_id, CONFLICT_DEST_ONTOLOGY), user_id = 1L, pool = pool
+    )
+    expect_equal(result$status, 409)
+    expect_equal(as.integer(result$entry$entity_id[[1L]]), winner$entity_id)
   })
 })
 
@@ -1239,7 +1283,7 @@ test_that("the copy-forward snapshot is read inside the transaction, under a loc
     )
     # Scoped to ONE entity's rows -- never a table-wide lock.
     expect_true(
-      all(grepl("entity_id\\s*=\\s*\\?", seen$statements[locking])),
+      all(grepl("entity_id\\s*(=\\s*\\?|IN \\(\\?\\))", seen$statements[locking])),
       label = "the locking reads are scoped to a single entity_id"
     )
 

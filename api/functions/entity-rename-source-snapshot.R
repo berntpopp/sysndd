@@ -56,6 +56,10 @@ svc_entity_rename_load_source <- function(old_entity_id, conn) {
     )
   }
 
+  # The entity row first, like every other curation write; see
+  # curation_lock_entities() for the lock order.
+  curation_lock_entities(old_entity_id, conn)
+
   # Lock EVERY review row of this entity, not just the primary one: an approval
   # can change WHICH row is primary, so locking only `is_primary = 1` would let
   # a concurrent approval promote a different row underneath us.

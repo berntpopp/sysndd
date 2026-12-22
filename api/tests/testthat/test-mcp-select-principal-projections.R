@@ -306,5 +306,5 @@ test_that("source version formula and derived-content allowlists are frozen", {
 
 test_that("manifest advances contiguously to the latest migration", {
   expect_identical(EXPECTED_LATEST_MIGRATION, "064_connect_index_and_key_type_cleanup.sql")
-  expect_identical(EXPECTED_MIGRATION_COUNT, 59L)
+  expect_identical(EXPECTED_MIGRATION_COUNT, 60L)
 })

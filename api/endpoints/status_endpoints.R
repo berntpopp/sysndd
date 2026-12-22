@@ -124,27 +124,8 @@ function(req, res, filter_status_approved = FALSE) {
     ) %>%
     ungroup()
 
-  review_table <- pool %>%
-    tbl("ndd_entity_review") %>%
-    collect() %>%
-    dplyr::filter(entity_id %in% status_table_collected$entity_id) %>%
-    dplyr::select(entity_id, review_id, is_primary, review_date) %>%
-    arrange(entity_id) %>%
-    group_by(entity_id) %>%
-    mutate(active_review = case_when(
-      is_primary == max(is_primary) ~ review_id
-    )) %>%
-    mutate(newest_review = case_when(
-      review_date == max(review_date) ~ review_id
-    )) %>%
-    dplyr::select(entity_id, active_review, newest_review) %>%
-    mutate(
-      active_review = max(active_review, na.rm = TRUE),
-      newest_review = max(newest_review, na.rm = TRUE)
-    ) %>%
-    ungroup() %>%
-    unique() %>%
-    mutate(review_change = as.numeric(!(active_review == newest_review)))
+  # The live review of each listed entity, and the newest one still in play
+  review_table <- curation_live_and_newest("review", status_table_collected$entity_id, pool)
 
   status_table_collected <- status_table_collected %>%
     left_join(review_table, by = c("entity_id"))
@@ -268,20 +249,30 @@ function(req, res, status_id_requested) {
 #*
 #* # `Details`
 #* When `direct_approval=TRUE` the freshly written status is approved in the
-#* same request (mirrors the entity-create direct-approval flow). Direct
+#* same transaction (mirrors the entity-create direct-approval flow). Direct
 #* approval is a Curator+ action, so the handler escalates the role gate to
 #* Curator before approving; Reviewer callers that request direct approval are
 #* rejected with 403.
 #*
+#* PUT updates a pending draft in place. A PUT on an APPROVED status never
+#* changes that status: the edit is stored as a new pending status, and `entry`
+#* in the response is the id to use for every later save. A Reviewer can only PUT
+#* their own drafts and entities assigned to them for re-review.
+#*
+#* Only entity_id, status_id, category_id, problematic and comment are read from
+#* status_json; approval fields in the body are ignored.
+#*
 #* @tag status
 #* @serializer json list(na="string")
 #*
-#* @param re_review Boolean indicating a re-review scenario.
+#* @param re_review Boolean: links the saved draft to the entity's open re-review.
 #* @param direct_approval Boolean for Curator+ direct approval. Defaults to FALSE.
+#* @param re_review_entity_id Optional id of the re-review entry the save belongs
+#*   to. Without it the entity's open entry assigned to the caller is used.
 #*
 #* @post /create
 #* @put /update
-function(req, res, re_review = FALSE, direct_approval = FALSE) {
+function(req, res, re_review = FALSE, direct_approval = FALSE, re_review_entity_id = NULL) {
   require_role(req, res, "Reviewer")
 
   re_review <- as.logical(re_review)
@@ -293,23 +284,15 @@ function(req, res, re_review = FALSE, direct_approval = FALSE) {
     require_role(req, res, "Curator")
   }
 
-  status_data <- req$argsBody$status_json
-  status_data$status_user_id <- req$user_id
-
-  response <- put_post_db_status(
-    req$REQUEST_METHOD,
-    status_data,
-    re_review
-  )
-
-  # On a successful write, optionally approve the resulting status row using
-  # the same approval service the /approve endpoint uses (sibling-reset
-  # semantics). The status_id comes back in response$entry.
-  response <- svc_status_apply_direct_approval(
-    response,
+  response <- svc_status_write(
+    method = req$REQUEST_METHOD,
+    status_data = req$argsBody$status_json,
     user_id = req$user_id,
-    direct_approval = direct_approval,
-    pool = pool
+    user_role = req$user_role,
+    db = pool,
+    re_review = re_review,
+    re_review_entity_id = re_review_entity_id,
+    direct_approval = direct_approval
   )
 
   res$status <- response$status
@@ -322,7 +305,9 @@ function(req, res, re_review = FALSE, direct_approval = FALSE) {
 #* Allows Admin/Curator to approve a given status by status_id.
 #*
 #* # `Details`
-#* If status_ok=TRUE, sets the status to approved, else unapproves it.
+#* TRUE makes the status the entity's live status and dismisses its other pending
+#* statuses. FALSE dismisses it. `all` approves the newest pending status of every
+#* entity; the older ones it dismissed are listed in `skipped`.
 #*
 #* @tag status
 #* @serializer json list(na="string")
@@ -343,5 +328,6 @@ function(req, res, status_id_requested, status_ok = FALSE) {
     status_ok,
     pool
   )
+  res$status <- response_status_approve$status
   response_status_approve
 }

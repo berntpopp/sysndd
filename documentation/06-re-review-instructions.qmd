@@ -321,7 +321,7 @@ SysNDD checks only for a saved review. An entity submitted without a saved statu
 
 The entity leaves your list. Continue with the remaining entities until your list is empty, then [request a new batch](#request-a-new-batch).
 
-Your changes stay invisible on the public site until a [Curator]{.role} or [Administrator]{.role} approves them. The Curator may approve the review, the status, or both.
+Your changes stay invisible on the public site until a [Curator]{.role} or [Administrator]{.role} approves them. Until then the public page keeps showing the review and category approved before. The Curator may approve the review, the status, or both.
 
 ## Refuse a re-review (needs specialist)
 
@@ -409,6 +409,7 @@ Curators handle refused entities on **Curation › Manage re-review**; see [Hand
 - **Save Review fails with "Cannot save review: Synopsis is required" or "Cannot save review: Synopsis must be at least 10 characters".** Write a synopsis of 10 to 5,000 characters before saving; phenotypes or PMIDs alone cannot be saved. The window stays open with your edits, so you can correct the synopsis and save again.
 - **My changes do not show on the entity page.** Saved and submitted changes stay private until a Curator approves them. Check that you selected **Submit entity review** after saving.
 - **I was signed out while editing.** Sessions last 1 hour. The **Session ending soon** message shows only for a few seconds, so it is easy to miss. Renew with **Token** in your user menu before the time in its badge runs out.
+- **SysNDD says that the entity is not assigned to me.** As a Reviewer you can only change entities in a batch assigned to you, and drafts you wrote. The batch may have been reassigned or finished; ask a Curator.
 - **My list is empty.** You have submitted or refused every assigned entity, or a filter hides every row. Clear the search box and filters; if the list stays empty, select **New batch** to ask for more.
 - **The Submit entity review button is disabled.** You have not saved a review for this entity yet. Open **Edit review** and select **Save Review**, unchanged if nothing needs editing.
 - **A variation term stays after I saved.** Terms under **Needs confirmation** remain until you select **Confirm** or **Remove**.

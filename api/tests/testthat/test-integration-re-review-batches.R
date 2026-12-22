@@ -1,0 +1,200 @@
+# tests/testthat/test-integration-re-review-batches.R
+#
+# Life cycle of a re-review batch against the real schema: create, assign,
+# archive, recalculate, reassign, and what the batch overview shows.
+
+library(dplyr)
+
+source_curation_write_stack()
+source_api_file("services/re-review-query-endpoint-service.R", local = FALSE)
+
+# Everything runs inside the test's own transaction: services that use the
+# global pool get the test connection, and their transactions become savepoints.
+pooled_query <- db_execute_query
+pooled_statement <- db_execute_statement
+db_execute_query <- function(sql, params = list(), conn = NULL) {
+  pooled_query(sql, params, conn = conn %||% getOption(".test_db_con"))
+}
+db_execute_statement <- function(sql, params = list(), conn = NULL) {
+  pooled_statement(sql, params, conn = conn %||% getOption(".test_db_con"))
+}
+db_with_transaction <- function(code, pool_obj = NULL) {
+  db_with_savepoint_or_transaction(pool_obj, "batch_test", code)
+}
+dw <- list(base_url = "http://localhost")
+email_batch_assigned <- function(...) "mail"
+send_noreply_email <- function(...) NULL
+
+mock_res <- function() {
+  res <- new.env()
+  res$status <- 200L
+  res
+}
+
+# Three public entities without any re-review.
+seed_entities <- function(conn) {
+  ids <- 880201:880203
+  for (id in ids) {
+    curation_seed(conn, id)
+    curation_publish_entity(conn, id)
+  }
+  DBI::dbExecute(conn, "DELETE FROM re_review_assignment")
+  DBI::dbExecute(conn, "DELETE FROM re_review_entity_connect")
+  ids
+}
+
+by_ids <- function(ids) list(entity_ids = as.integer(ids))
+
+batch_rows <- function(conn, batch_id) {
+  DBI::dbGetQuery(
+    conn, "SELECT * FROM re_review_entity_connect WHERE re_review_batch = ? ORDER BY entity_id",
+    params = list(batch_id)
+  )
+}
+
+test_that("a batch keeps its name, and a batch nobody could fill is not created", {
+  skip_if_missing_curation_schema()
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    ids <- seed_entities(conn)
+
+    named <- batch_create(by_ids(ids[[1L]]), 880002L, "Epilepsy genes", conn)
+    unnamed <- batch_create(by_ids(ids[[2L]]), 880003L, NULL, conn)
+    expect_equal(named$status, 200)
+    expect_equal(named$entry$entity_count, 1L)
+
+    overview <- svc_re_review_assignment_table_endpoint(conn)
+    expect_equal(
+      overview$batch_name[overview$re_review_batch == named$entry$batch_id], "Epilepsy genes"
+    )
+    expect_match(
+      overview$batch_name[overview$re_review_batch == unnamed$entry$batch_id], "^Batch 2"
+    )
+
+    refused <- batch_create(by_ids(2147483647L), 880002L, "Nothing in it", conn)
+    expect_equal(refused$status, 400)
+    expect_equal(
+      DBI::dbGetQuery(conn, "SELECT COUNT(*) AS n FROM re_review_batch_info
+                              WHERE batch_name = 'Nothing in it'")$n,
+      0L
+    )
+  })
+})
+
+test_that("an archived batch is never handed out, reassigned or recalculated", {
+  skip_if_missing_curation_schema()
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    ids <- seed_entities(conn)
+    first <- batch_create(by_ids(ids[[1L]]), NULL, "first", conn)$entry$batch_id
+    second <- batch_create(by_ids(ids[[2L]]), NULL, "second", conn)$entry$batch_id
+    expect_equal(re_review_next_open_batch(conn), first)
+
+    expect_equal(batch_archive(first, 880001L, conn)$status, 200)
+    expect_equal(re_review_next_open_batch(conn), second)
+    expect_equal(nrow(batch_rows(conn, first)), 1L)
+    info <- DBI::dbGetQuery(
+      conn, "SELECT * FROM re_review_batch_info WHERE re_review_batch = ?", params = list(first)
+    )
+    expect_equal(info$archived_by, 880001L)
+    expect_false(is.na(info$archived_at))
+    # Archiving again keeps who did it first.
+    batch_archive(first, 880002L, conn)
+    expect_equal(re_review_batch_state(first, conn)$archived, TRUE)
+    expect_equal(
+      DBI::dbGetQuery(conn, "SELECT archived_by FROM re_review_batch_info WHERE re_review_batch = ?",
+                      params = list(first))$archived_by,
+      880001L
+    )
+
+    expect_equal(batch_reassign(first, 880002L, conn)$status, 409)
+    expect_equal(
+      batch_recalculate(first, list(status_filter = 1L), conn)$status, 409
+    )
+    expect_equal(nrow(batch_rows(conn, first)), 1L)
+
+    # "Assign next batch" follows the same rule and says so when none is left.
+    res <- mock_res()
+    assigned <- svc_re_review_batch_assign(880002L, res, conn)
+    expect_equal(assigned$batch_number, second)
+    svc_re_review_batch_assign(880002L, res, conn)
+    expect_equal(res$status, 409)
+    expect_equal(batch_archive(2147483647L, 880001L, conn)$status, 404)
+  })
+})
+
+test_that("a finished, submitted or refused batch is not handed out as new work", {
+  skip_if_missing_curation_schema()
+  for (column in c("re_review_approved", "re_review_submitted", "re_review_refused")) {
+    with_test_db_transaction({
+      conn <- getOption(".test_db_con")
+      ids <- seed_entities(conn)
+      done <- batch_create(by_ids(ids[[1L]]), NULL, "done", conn)$entry$batch_id
+      DBI::dbExecute(
+        conn, paste("UPDATE re_review_entity_connect SET", column, "= 1 WHERE re_review_batch = ?"),
+        params = list(done)
+      )
+      expect_true(is.na(re_review_next_open_batch(conn)), info = column)
+    })
+  }
+})
+
+test_that("recalculating never destroys work or leaves a batch empty", {
+  skip_if_missing_curation_schema()
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    ids <- seed_entities(conn)
+    batch <- batch_create(by_ids(ids[[1L]]), NULL, "batch", conn)$entry$batch_id
+
+    before <- batch_rows(conn, batch)
+    nothing <- batch_recalculate(batch, list(disease_id = "OMIM:000000"), conn)
+    expect_equal(nothing$status, 400)
+    expect_identical(batch_rows(conn, batch), before)
+
+    ok <- batch_recalculate(batch, list(disease_id = paste0("OMIM:", ids[[3L]])), conn)
+    expect_equal(ok$status, 200)
+    expect_equal(batch_rows(conn, batch)$entity_id, ids[[3L]])
+
+    # Unassigned, but somebody has already worked on it.
+    DBI::dbExecute(
+      conn, "UPDATE re_review_entity_connect SET re_review_review_saved = 1
+              WHERE re_review_batch = ?", params = list(batch)
+    )
+    expect_equal(batch_recalculate(batch, list(status_filter = 1L), conn)$status, 409)
+    expect_equal(batch_rows(conn, batch)$re_review_review_saved, 1L)
+
+    DBI::dbExecute(
+      conn, "UPDATE re_review_entity_connect SET re_review_review_saved = 0
+              WHERE re_review_batch = ?", params = list(batch)
+    )
+    batch_reassign(batch, 880002L, conn)
+    expect_equal(batch_recalculate(batch, list(status_filter = 1L), conn)$status, 409)
+    expect_equal(batch_recalculate(2147483647L, list(status_filter = 1L), conn)$status, 404)
+  })
+})
+
+test_that("assigning entities checks them before it creates anything", {
+  skip_if_missing_curation_schema()
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    ids <- seed_entities(conn)
+    assign_entities <- function(entity_ids) entity_assign(entity_ids, 880002L, "picked", conn)
+
+    unknown <- assign_entities(c(ids[[1L]], 2147483647L))
+    expect_equal(unknown$status, 400)
+    expect_match(unknown$message, "2147483647")
+    expect_equal(assign_entities(c(ids[[1L]], NA))$status, 400)
+
+    ok <- assign_entities(c(ids[[1L]], ids[[1L]], ids[[2L]]))
+    expect_equal(ok$status, 200)
+    expect_equal(batch_rows(conn, ok$entry$batch_id)$entity_id, ids[1:2])
+    expect_false(anyNA(batch_rows(conn, ok$entry$batch_id)$review_id))
+
+    taken <- assign_entities(ids[2:3])
+    expect_equal(taken$status, 409)
+    expect_match(taken$message, as.character(ids[[2L]]))
+    # Archiving the batch frees its entities.
+    batch_archive(ok$entry$batch_id, 880001L, conn)
+    expect_equal(assign_entities(ids[2:3])$status, 200)
+  })
+})

@@ -657,6 +657,18 @@ Access logs are enabled only for the three MCP protocol routers; the public app 
   - **Preferred — Administrator HTTP triggers** (no SSH/`docker exec`): `POST /api/admin/publications/verify-dates` enqueues the durable `publication_date_backfill` job (optional JSON `{ "limit": <int>, "dry_run": <bool> }` for a rehearsal); poll `GET /api/admin/publications/verify-dates/status` for the last run's status/summary and confirm `verified + partial` rose. Both routes are Administrator-only. The backfill runs on the `maintenance` lane (the `worker-maintenance` container, which must retain outbound egress to `eutils.ncbi.nlm.nih.gov` on the `proxy` network), so it no longer blocks interactive summary jobs (#486). Its writes now commit in idempotent batches (default 200 rows/batch) so partial progress persists across an interruption, and it is submitted with `max_attempts=2` — a retry resumes from where it left off instead of re-fetching everything (#489).
   - **Fallback — operator CLI wrapper** (thin wrapper over the same `backfill_publication_dates_run()`): `Rscript db/updates/backfill_publication_dates.R --dry-run --limit=25` for a small rehearsal, `--dry-run` to preview the full run, then `--apply` to write. Dry-run by default; single-flighted via a MySQL advisory lock; chunks at 200 PMIDs/request with a fixed NCBI rate-gate and a per-PMID fallback so one bad PMID does not fail the run (the earlier `NCBI_REQUEST_DELAY_SECONDS` / `BACKFILL_UPDATE_BATCH_SIZE` knobs no longer exist).
   - Unresolvable PMIDs stay `NULL`/`unknown` → surfaced as `unverified`. A partial outage (some PMIDs fetched, some skipped) commits the fetched rows and returns success with the skipped detail. Only if **every** targeted PMID errors during fetch (systemic outage: NCBI down, worker egress broken) does the run fail observably instead of reporting a false success — the job is marked failed and its `result_json`/`skipped_pmids` show what was skipped.
+- Repair doubled apostrophes once after deploying the release that contains migration `058`. Earlier versions doubled every apostrophe in a synopsis on each save (`Patient''s`). The fix stops this but does not touch stored text. Back up the database, then run the operator script in the API container. Without `--apply` it only reports, with before and after for every row:
+
+  ```bash
+  docker cp db/updates/repair_synopsis_apostrophes.R <api-container>:/tmp/repair.R
+  docker exec -w /app <api-container> Rscript /tmp/repair.R --report=/tmp/dry-run.csv
+  # read the report; exclude reviews where '' was typed on purpose
+  docker exec -w /app <api-container> Rscript /tmp/repair.R --apply --exclude=12,345 --report=/tmp/applied.csv
+  make cache-clear
+  ```
+
+  Rows reported as `ambiguous` mix doubled and single apostrophes. The script never changes them; correct them in the curation UI.
+- Migration `058` adds the name and archive marker of re-review batches. Batches archived before it cannot be told apart from unassigned ones, so "Assign next legacy batch" may still offer them; archive them again with `PUT /api/re_review/batch/archive?re_review_batch=<batch>`.
 - Use HTTPS in production. See **TLS Certificate Renewal** below for the yearly certificate workflow and the dry-run-safe CSR helper.
 
 ## TLS Certificate Renewal

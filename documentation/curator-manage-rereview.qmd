@@ -42,7 +42,7 @@ Below them, **Batch setup** offers two ways to build a batch:
 2. Optional: under **Scope** [1]{.marker}, use **Search Entities** to add exact entities by
    identifier, gene or disease.
 3. Under **Batch details** [2]{.marker}, optionally type a **Batch Name**. If you leave it
-   empty, SysNDD generates a name from the criteria.
+   empty, SysNDD names the batch after the date and time.
 4. Set **Size**, the maximum number of entities in the batch, from 1 to 100. The default
    is 20.
 5. In **Assign to**, select a Reviewer, or keep **Assign later**.
@@ -161,7 +161,8 @@ page.
 4. Select **Approve entity review/status** (check icon) at the end of the row
    [2]{.marker}.
 5. In the **Approve Entity** dialog, under **Select Items to Approve**, turn on **Review**,
-   **Status** or both.
+   **Status** or both. A part you leave off is not decided: it stays pending in
+   [Approve reviews and statuses](curator-approve.qmd).
 6. Select **Approve**.
 :::
 

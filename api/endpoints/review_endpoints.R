@@ -135,38 +135,8 @@ function(req, res, filter_review_approved = FALSE) {
     ) %>%
     ungroup()
 
-  # status table
-  status_table <- pool %>%
-    tbl("ndd_entity_status") %>%
-    collect() %>%
-    dplyr::filter(entity_id %in% review_table_collected$entity_id) %>%
-    dplyr::select(entity_id, status_id, category_id, is_active, status_date) %>%
-    arrange(entity_id) %>%
-    group_by(entity_id) %>%
-    mutate(
-      active_status = case_when(is_active == max(is_active) ~ status_id),
-      active_category = case_when(is_active == max(is_active) ~ category_id)
-    ) %>%
-    mutate(
-      newest_status = case_when(status_date == max(status_date) ~ status_id),
-      newest_category = case_when(status_date == max(status_date) ~ category_id)
-    ) %>%
-    dplyr::select(
-      entity_id,
-      active_status,
-      active_category,
-      newest_status,
-      newest_category
-    ) %>%
-    mutate(
-      active_status = max(active_status, na.rm = TRUE),
-      active_category = max(active_category, na.rm = TRUE),
-      newest_status = max(newest_status, na.rm = TRUE),
-      newest_category = max(newest_category, na.rm = TRUE)
-    ) %>%
-    ungroup() %>%
-    unique() %>%
-    mutate(status_change = as.numeric(!(active_status == newest_status)))
+  # The live status of each listed entity, and the newest one still in play
+  status_table <- curation_live_and_newest("status", review_table_collected$entity_id, pool)
 
   review_table_collected <- review_table_collected %>%
     left_join(status_table, by = c("entity_id"))
@@ -194,8 +164,16 @@ function(req, res, filter_review_approved = FALSE) {
 #* @tag review
 #* @serializer json list(na="string")
 #*
-#* @param re_review Boolean: indicates if it's a re-review scenario.
+#* PUT updates a pending draft in place. A PUT on an APPROVED review never
+#* changes that review: the edit is stored as a new pending review, and
+#* `entry.review_id` in the response is the id to use for every later save.
+#* A Reviewer can only PUT their own drafts and entities assigned to them for
+#* re-review.
+#*
+#* @param re_review Boolean: links the saved draft to the entity's open re-review.
 #* @param direct_approval Boolean for Curator+ direct approval. Defaults to FALSE.
+#* @param re_review_entity_id Optional id of the re-review entry the save belongs
+#*   to. Without it the entity's open entry assigned to the caller is used.
 #*
 #* @response 200 OK.
 #* @response 400 Bad Request if synopsis data is empty.
@@ -204,7 +182,7 @@ function(req, res, filter_review_approved = FALSE) {
 #*
 #* @post /create
 #* @put /update
-function(req, res, re_review = FALSE, direct_approval = FALSE) {
+function(req, res, re_review = FALSE, direct_approval = FALSE, re_review_entity_id = NULL) {
   require_role(req, res, "Reviewer")
 
   re_review <- as.logical(re_review)
@@ -238,7 +216,9 @@ function(req, res, re_review = FALSE, direct_approval = FALSE) {
     re_review = re_review,
     direct_approval = direct_approval,
     review_user_id = review_user_id,
-    db = pool
+    db = pool,
+    user_role = req$user_role,
+    re_review_entity_id = re_review_entity_id
   )
   res$status <- response$status
   response
@@ -327,14 +307,6 @@ function(req, res, review_id_requested) {
     str_replace_all(" ", "") %>%
     unique()
 
-  ndd_review_phenotype_conn_coll <- pool %>%
-    tbl("ndd_review_phenotype_connect") %>%
-    collect()
-
-  phenotype_list_collected <- pool %>%
-    tbl("phenotype_list") %>%
-    collect()
-
   # A connect row names its entity twice: in `entity_id`, and via the entity
   # owning `review_id`. Migration 051 makes disagreement impossible in MySQL,
   # but this read must not depend on that -- fixtures and SQLite-backed
@@ -345,15 +317,16 @@ function(req, res, review_id_requested) {
   # is re-attributed to the wrong entity on the next save (admin#19).
   review_entity <- pool %>%
     tbl("ndd_entity_review") %>%
-    dplyr::select(review_id, review_entity_id = entity_id) %>%
-    collect()
+    dplyr::select(review_id, review_entity_id = entity_id)
 
-  phenotype_list <- ndd_review_phenotype_conn_coll %>%
+  phenotype_list <- pool %>%
+    tbl("ndd_review_phenotype_connect") %>%
     dplyr::filter(review_id %in% review_id_requested & is_active) %>%
     inner_join(review_entity, by = c("review_id")) %>%
     dplyr::filter(entity_id == review_entity_id) %>%
-    inner_join(phenotype_list_collected, by = c("phenotype_id")) %>%
+    inner_join(tbl(pool, "phenotype_list"), by = c("phenotype_id")) %>%
     dplyr::select(review_id, entity_id, phenotype_id, HPO_term, modifier_id) %>%
+    collect() %>%
     arrange(phenotype_id)
 
   phenotype_list
@@ -386,18 +359,19 @@ function(req, res, review_id_requested) {
     str_replace_all(" ", "") %>%
     unique()
 
-  review_variation_ontology_con <- pool %>%
+  # Same entity-agreement guard as the phenotype read above (admin#19).
+  review_entity <- pool %>%
+    tbl("ndd_entity_review") %>%
+    dplyr::select(review_id, review_entity_id = entity_id)
+
+  variation_list <- pool %>%
     tbl("ndd_review_variation_ontology_connect") %>%
-    collect()
-
-  variation_ontology_list_col <- pool %>%
-    tbl("variation_ontology_list") %>%
-    collect()
-
-  variation_list <- review_variation_ontology_con %>%
     dplyr::filter(review_id %in% review_id_requested & is_active) %>%
-    inner_join(variation_ontology_list_col, by = c("vario_id")) %>%
+    inner_join(review_entity, by = c("review_id")) %>%
+    dplyr::filter(entity_id == review_entity_id) %>%
+    inner_join(tbl(pool, "variation_ontology_list"), by = c("vario_id")) %>%
     dplyr::select(review_id, entity_id, vario_id, vario_name, modifier_id) %>%
+    collect() %>%
     arrange(vario_id)
 
   variation_list
@@ -430,25 +404,18 @@ function(req, res, review_id_requested) {
     str_replace_all(" ", "") %>%
     unique()
 
-  review_publication_join_coll <- pool %>%
-    tbl("ndd_review_publication_join") %>%
-    collect()
-
-  publication_collected <- pool %>%
-    tbl("publication") %>%
-    collect()
-
   # Same entity-agreement guard as the phenotype read above (admin#19).
   review_entity <- pool %>%
     tbl("ndd_entity_review") %>%
-    dplyr::select(review_id, review_entity_id = entity_id) %>%
-    collect()
+    dplyr::select(review_id, review_entity_id = entity_id)
 
-  ndd_entity_publication_list <- review_publication_join_coll %>%
+  ndd_entity_publication_list <- pool %>%
+    tbl("ndd_review_publication_join") %>%
     dplyr::filter(review_id %in% review_id_requested) %>%
     inner_join(review_entity, by = c("review_id")) %>%
     dplyr::filter(entity_id == review_entity_id) %>%
     dplyr::select(-review_entity_id) %>%
+    collect() %>%
     arrange(publication_id)
 
   ndd_entity_publication_list
@@ -460,7 +427,9 @@ function(req, res, review_id_requested) {
 #* Updates the approval status of a review. Only Admin/Curator.
 #*
 #* # `Details`
-#* Calls put_db_review_approve(review_id_requested, submit_user_id, review_ok).
+#* TRUE makes the review the entity's live review and dismisses its other pending
+#* reviews. FALSE dismisses it. `all` approves the newest pending review of every
+#* entity; the older ones it dismissed are listed in `skipped`.
 #*
 #* # `Return`
 #* Status of the operation.
@@ -484,5 +453,6 @@ function(req, res, review_id_requested, review_ok = FALSE) {
     review_ok,
     pool
   )
+  res$status <- response_review_approve$status
   response_review_approve
 }

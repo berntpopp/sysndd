@@ -63,3 +63,34 @@ db_with_savepoint_or_transaction <- function(db, savepoint, fn,
 
   transaction_runner(fn, pool_obj = db)
 }
+
+#' Run a write unit atomically and keep client errors intact
+#'
+#' `db_with_transaction()` re-raises every failure as `db_transaction_error`, so
+#' a `stop_for_bad_request()` raised while holding row locks would reach the
+#' client as a 500. Some checks (who owns this draft, is this row already
+#' approved) are only reliable under those locks. This wrapper still rolls the
+#' work back, then re-raises an escaped `http_problem_error` unchanged. Every
+#' other error keeps the class the transaction runner gave it.
+#'
+#' @inheritParams db_with_savepoint_or_transaction
+#' @return Whatever `fn` returns.
+#' @export
+db_write_transaction <- function(db, savepoint, fn,
+                                 transaction_runner = db_with_transaction) {
+  client_error <- NULL
+
+  tryCatch(
+    db_with_savepoint_or_transaction(
+      db, savepoint,
+      fn = function(conn) {
+        tryCatch(fn(conn), http_problem_error = function(error) {
+          client_error <<- error
+          stop(error)
+        })
+      },
+      transaction_runner = transaction_runner
+    ),
+    error = function(error) stop(if (is.null(client_error)) error else client_error)
+  )
+}
