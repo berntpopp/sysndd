@@ -54,7 +54,7 @@ describe('ManageLLM — F2a Bearer-via-interceptor', () => {
     },
   };
 
-  const mountManageLLM = () =>
+  const mountManageLLM = (stubs: Record<string, unknown> = {}) =>
     mount(ManageLLM, {
       global: {
         stubs: {
@@ -80,6 +80,7 @@ describe('ManageLLM — F2a Bearer-via-interceptor', () => {
           LlmCacheManager: { template: '<div />' },
           LlmLogViewer: { template: '<div />' },
           RouterLink: routerLinkStub,
+          ...stubs,
         },
       },
     });
@@ -237,6 +238,41 @@ describe('ManageLLM — F2a Bearer-via-interceptor', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('regenerates all summaries without deleting the published ones first', async () => {
+    primeAuth();
+    let cleared = false;
+    let regenerate: URLSearchParams | null = null;
+    server.use(
+      http.get('*/api/llm/config', () => HttpResponse.json({ gemini_configured: [true] })),
+      http.get('*/api/llm/prompts', () => HttpResponse.json({})),
+      http.get('*/api/llm/cache/stats', () => HttpResponse.json({ total_entries: 12 })),
+      http.delete('*/api/llm/cache', () => {
+        cleared = true;
+        return HttpResponse.json({ success: true, cleared_count: 12 });
+      }),
+      http.post('*/api/llm/regenerate', ({ request }) => {
+        regenerate = new URL(request.url).searchParams;
+        return HttpResponse.json({
+          status: 'skipped',
+          results: { functional: { skipped: true, reason: 'No public snapshot' } },
+        });
+      })
+    );
+
+    const wrapper = mountManageLLM({
+      BModal: { template: '<div><slot /><slot name="footer" /></div>' },
+    });
+    await flushRequests();
+    await wrapper.get('[data-testid="llm-regenerate-all"]').trigger('click');
+    await wrapper.get('[data-testid="llm-regenerate-confirm"]').trigger('click');
+    await flushRequests();
+
+    expect(regenerate!.get('force')).toBe('true');
+    expect(regenerate!.get('cluster_type')).toBe('all');
+    expect(cleared).toBe(false);
+    expect(wrapper.text()).toContain('No public snapshot');
   });
 
   it('resumes a visible regeneration job after returning to the view', async () => {

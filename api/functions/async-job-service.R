@@ -287,6 +287,28 @@ async_job_service_submit <- function(
   )
 }
 
+#' Find a completed job that already holds the answer to a cached request
+#'
+#' Anyone can submit clustering jobs, and results are large. A repeated request
+#' that the cache can answer returns the job that stored this result before,
+#' instead of storing another copy.
+#'
+#' @param job_type Character durable job type.
+#' @param hash_payload Payload that defines the job's identity.
+#' @param provenance The `provenance` element of the job's payload.
+#' @param conn Optional DB connection or pool.
+#'
+#' @return Character job_id, or NULL when no such job is retained.
+#' @export
+async_job_service_reuse_completed <- function(job_type, hash_payload, provenance, conn = NULL) {
+  async_job_repository_reuse_completed(
+    job_type = job_type,
+    request_hash = async_job_service_request_hash(job_type, async_job_service_payload_json(hash_payload)),
+    provenance_json = async_job_service_payload_json(provenance),
+    conn = conn
+  )
+}
+
 #' Persist an already-completed durable async job row
 #'
 #' Used for cache-hit fast paths that should still return a normal durable

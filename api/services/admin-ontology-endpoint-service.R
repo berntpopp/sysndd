@@ -49,7 +49,8 @@ svc_admin_ontology_update_async <- function(req, res, pool,
     params = list(
       mode_of_inheritance_list = mode_of_inheritance_list,
       non_alt_loci_set = non_alt_loci_set
-    )
+    ),
+    submitted_by = req$user_id
   )
 
   res$status <- 202

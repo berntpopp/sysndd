@@ -8,6 +8,7 @@ import { http, HttpResponse } from 'msw';
 import {
   getLlmConfig,
   updateLlmModel,
+  resetLlmModel,
   getLlmCacheStats,
   getLlmCacheSummaries,
   clearLlmCache,
@@ -53,6 +54,17 @@ describe('api/llm — getLlmConfig', () => {
 
     const result = await getLlmConfig();
     expect(result.gemini_configured).toBe(true);
+  });
+});
+
+describe('api/llm — resetLlmModel', () => {
+  it('deletes the stored model and returns the one that applies', async () => {
+    server.use(
+      http.delete('/api/llm/config/model', () =>
+        HttpResponse.json({ success: true, message: 'Model reset', model: 'gemini-3.5-flash' })
+      )
+    );
+    expect((await resetLlmModel()).model).toBe('gemini-3.5-flash');
   });
 });
 

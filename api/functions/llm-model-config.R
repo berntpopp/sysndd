@@ -258,10 +258,13 @@ llm_model_config_validate <- function(model, config = NULL) {
 #' Resolution order is the model an administrator selected (`llm_settings`),
 #' `GEMINI_MODEL`, config `gemini_model`, then the SysNDD default
 #' `LLM_DEFAULT_GEMINI_MODEL`. The selection comes first because it is the only
-#' one that can be changed while the API and the workers are running.
+#' one that can be changed while the API and the workers are running. A selection
+#' that is no longer in the catalog (Google shut the model down) is ignored with a
+#' warning, so an old choice cannot stop summary generation.
 #'
 #' @param config Optional config list with `gemini_model`.
-#' @return List with model, source, default, validity, and warning metadata.
+#' @return List with model, source, default, stored selection (`admin_model`, NA
+#'   when there is none), validity, and warning metadata.
 #' @export
 llm_model_config_resolve <- function(config = NULL) {
   runtime_config <- .llm_model_runtime_config(config)
@@ -269,7 +272,10 @@ llm_model_config_resolve <- function(config = NULL) {
   env_model <- .llm_model_scalar(Sys.getenv("GEMINI_MODEL", unset = NA_character_))
   config_model <- .llm_model_config_value(runtime_config)
 
-  if (!is.na(admin_model)) {
+  admin_usable <- !is.na(admin_model) &&
+    isTRUE(llm_model_config_validate(admin_model, config = runtime_config)$valid)
+
+  if (admin_usable) {
     model <- admin_model
     source <- "admin"
   } else if (!is.na(env_model)) {
@@ -284,11 +290,19 @@ llm_model_config_resolve <- function(config = NULL) {
   }
 
   validation <- llm_model_config_validate(model, config = runtime_config)
+  if (!is.na(admin_model) && !admin_usable) {
+    ignored <- sprintf(
+      "The selected Gemini model %s is no longer available. SysNDD uses %s (%s) instead.",
+      admin_model, model, source
+    )
+    validation$warning <- paste(c(ignored, stats::na.omit(validation$warning)), collapse = " ")
+  }
   c(
     list(
       model = model,
       source = source,
-      default_model = LLM_DEFAULT_GEMINI_MODEL
+      default_model = LLM_DEFAULT_GEMINI_MODEL,
+      admin_model = admin_model
     ),
     validation
   )
@@ -302,6 +316,9 @@ llm_model_config_resolve <- function(config = NULL) {
 get_default_gemini_model <- function(config = NULL) {
   resolved <- llm_model_config_resolve(config = config)
   .llm_model_log_info(sprintf("Using Gemini model: %s", resolved$model))
+  if (!is.na(resolved$admin_model) && !identical(resolved$source, "admin")) {
+    logger::log_warn("{resolved$warning}")
+  }
   resolved$model
 }
 

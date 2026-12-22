@@ -124,7 +124,13 @@
         </template>
         <template #cell(is_current)="data">
           <BBadge v-if="data.value" variant="success">Current</BBadge>
-          <BBadge v-else variant="secondary">Stale</BBadge>
+          <BBadge
+            v-else
+            variant="warning"
+            title="Proposed replacement. The published summary stays online until you approve this one."
+          >
+            Proposed
+          </BBadge>
         </template>
         <template #cell(created_at)="data">
           <small>{{ formatDateTime(String(data.value)) }}</small>
@@ -248,12 +254,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue';
+import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { useLlmAdmin } from '@/composables/useLlmAdmin';
 import type { CacheStats, CachedSummary, ClusterType, ValidationStatus } from '@/types/llm';
 import { extractJudgeVerdict, verdictVariant } from '@/utils/llm-verdict';
 
-defineProps<{
+const props = defineProps<{
   stats: CacheStats | null;
 }>();
 
@@ -352,4 +358,12 @@ async function loadSummaries() {
 }
 
 onMounted(() => loadSummaries());
+
+// The view reloads the statistics after every change to the cache.
+watch(
+  () => props.stats,
+  (_stats, previous) => {
+    if (previous) void loadSummaries();
+  }
+);
 </script>

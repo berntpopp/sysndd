@@ -169,7 +169,7 @@ function(req, res, blocked_job_id = NULL, assigned_user_id = NULL) {
 #* @put update_hgnc_data
 function(req, res) {
   require_role(req, res, "Administrator")
-  svc_job_submit_hgnc_update(res)
+  svc_job_submit_hgnc_update(res, submitted_by = req$user_id)
 }
 
 #* Retrieves the current API version

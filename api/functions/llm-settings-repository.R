@@ -35,6 +35,16 @@ llm_setting_get <- function(key) {
   )
 }
 
+#' Remove one LLM setting, so that the configured default applies again
+#'
+#' @param key Setting name.
+#' @return Invisibly NULL. Database errors propagate.
+#' @export
+llm_setting_delete <- function(key) {
+  db_execute_statement("DELETE FROM llm_settings WHERE setting_key = ?", list(key))
+  invisible(NULL)
+}
+
 #' Store one LLM setting
 #'
 #' @param key Setting name.

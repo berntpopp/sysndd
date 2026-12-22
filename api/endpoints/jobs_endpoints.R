@@ -99,7 +99,7 @@ function(req, res) {
 #* @post /ontology_update/submit
 function(req, res) {
   require_role(req, res, "Administrator")
-  svc_job_submit_ontology_update(res)
+  svc_job_submit_ontology_update(res, submitted_by = req$user_id)
 }
 
 ## -------------------------------------------------------------------##
@@ -117,7 +117,7 @@ function(req, res) {
 #* @post /hgnc_update/submit
 function(req, res) {
   require_role(req, res, "Administrator")
-  svc_job_submit_hgnc_update(res)
+  svc_job_submit_hgnc_update(res, submitted_by = req$user_id)
 }
 
 ## -------------------------------------------------------------------##
@@ -138,7 +138,7 @@ function(req, res) {
 #* @post /comparisons_update/submit
 function(req, res) {
   require_role(req, res, "Administrator")
-  svc_job_submit_comparisons_update(res)
+  svc_job_submit_comparisons_update(res, submitted_by = req$user_id)
 }
 
 ## -------------------------------------------------------------------##

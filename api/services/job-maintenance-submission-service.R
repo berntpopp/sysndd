@@ -29,9 +29,10 @@
 #' Submit a disease ontology update job (MONDO + OMIM).
 #'
 #' @param res Plumber response, mutated in place (status + headers).
+#' @param submitted_by User id of the submitter (`req$user_id`).
 #' @return List payload for the `json` serializer.
 #' @export
-svc_job_submit_ontology_update <- function(res) {
+svc_job_submit_ontology_update <- function(res, submitted_by = NULL) {
   # Job-type single-flight, like the two submissions below. The payload carries
   # the HGNC and inheritance tables, so its hash changes with the data and cannot
   # recognise a second submission.
@@ -69,7 +70,8 @@ svc_job_submit_ontology_update <- function(res) {
     params = list(
       hgnc_list = hgnc_list,
       mode_of_inheritance_list = mode_of_inheritance_list
-    )
+    ),
+    submitted_by = submitted_by
   )
 
   # Success - return HTTP 202 Accepted
@@ -88,9 +90,10 @@ svc_job_submit_ontology_update <- function(res) {
 #' Submit an HGNC gene data update job.
 #'
 #' @param res Plumber response, mutated in place (status + headers).
+#' @param submitted_by User id of the submitter (`req$user_id`).
 #' @return List payload for the `json` serializer.
 #' @export
-svc_job_submit_hgnc_update <- function(res) {
+svc_job_submit_hgnc_update <- function(res, submitted_by = NULL) {
   # Job-type single-flight (#535 S2b HIGH-4): hgnc_update fully replaces
   # non_alt_loci_set, so only one may run at a time. Dedupe on job_type alone
   # (not a payload hash) so removing db_config from the payload cannot open a
@@ -111,7 +114,8 @@ svc_job_submit_hgnc_update <- function(res) {
   # gnomAD enrichment now uses bulk TSV download (~10s), Ensembl/STRINGdb are the bottleneck
   result <- create_job(
     operation = "hgnc_update",
-    params = list()
+    params = list(),
+    submitted_by = submitted_by
   )
 
   # Success - return HTTP 202 Accepted
@@ -130,9 +134,10 @@ svc_job_submit_hgnc_update <- function(res) {
 #' Submit a comparisons data update job (7+ external NDD databases).
 #'
 #' @param res Plumber response, mutated in place (status + headers).
+#' @param submitted_by User id of the submitter (`req$user_id`).
 #' @return List payload for the `json` serializer.
 #' @export
-svc_job_submit_comparisons_update <- function(res) {
+svc_job_submit_comparisons_update <- function(res, submitted_by = NULL) {
   # Job-type single-flight (#535 S2b HIGH-4): comparisons_update replaces
   # ndd_database_comparison per-list, so only one may run at a time. Dedupe on
   # job_type alone (not a payload hash) so removing db_config from the payload
@@ -153,7 +158,8 @@ svc_job_submit_comparisons_update <- function(res) {
   # Downloads from 7+ sources can take 5-30 minutes depending on network
   result <- create_job(
     operation = "comparisons_update",
-    params = list()
+    params = list(),
+    submitted_by = submitted_by
   )
 
   # Success - return HTTP 202 Accepted

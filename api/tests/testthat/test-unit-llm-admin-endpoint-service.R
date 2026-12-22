@@ -75,10 +75,11 @@ build_llm_admin_service_env <- function() {
   }
 
   # --- functions/llm-cache-repository.R ---
-  env$update_validation_status <- function(cache_id, validation_status, validated_by = NULL) TRUE
+  env$update_validation_status <- function(cache_id, validation_status, validated_by = NULL) "updated"
 
   # --- functions/llm-settings-repository.R, llm-prompt-examples.R ---
   env$llm_setting_set <- function(key, value, updated_by = NULL) invisible(NULL)
+  env$llm_setting_delete <- function(key) invisible(NULL)
   env$llm_prompt_examples <- function() list(functional_generation = list(version = "1.0"))
 
   # --- functions/llm-regenerate-helpers.R, llm-batch-generator.R ---
@@ -458,7 +459,7 @@ test_that("validate_cache rejects an invalid action with 400", {
 test_that("validate_cache returns 404 for an unknown cache entry", {
   env <- build_llm_admin_service_env()
   with_env_mocks(env, list(
-    update_validation_status = function(cache_id, validation_status, validated_by = NULL) FALSE
+    update_validation_status = function(cache_id, validation_status, validated_by = NULL) "not_found"
   ), {
     result <- env$svc_llm_admin_validate_cache(5L, "validate", user_id = 1L)
     expect_equal(result$http_status, 404)
@@ -474,7 +475,7 @@ test_that("validate_cache attributes validated_by to the caller's user_id", {
       captured$cache_id <- cache_id
       captured$validation_status <- validation_status
       captured$validated_by <- validated_by
-      TRUE
+      "updated"
     }
   ), {
     result <- env$svc_llm_admin_validate_cache("5", "reject", user_id = 42L)
@@ -488,13 +489,34 @@ test_that("validate_cache attributes validated_by to the caller's user_id", {
   expect_equal(captured$cache_id, 5L)
 })
 
+test_that("validate_cache answers 409 for an entry that a newer one replaced", {
+  env <- build_llm_admin_service_env()
+  with_env_mocks(env, list(
+    update_validation_status = function(cache_id, validation_status, validated_by = NULL) "superseded"
+  ), {
+    result <- env$svc_llm_admin_validate_cache(5L, "validate")
+  })
+  expect_equal(result$http_status, 409)
+  expect_equal(result$body$error, "CACHE_ENTRY_SUPERSEDED")
+})
+
+test_that("reset_config removes the stored model and names the one that applies", {
+  env <- build_llm_admin_service_env()
+  deleted <- NULL
+  env$llm_setting_delete <- function(key) deleted <<- key
+  result <- env$svc_llm_admin_reset_config()
+  expect_equal(deleted, "gemini_model")
+  expect_equal(result$model, "gemini-3.5-flash")
+  expect_equal(result$source, "default")
+})
+
 test_that("validate_cache leaves validated_by NULL when no user_id is supplied", {
   env <- build_llm_admin_service_env()
   captured <- new.env()
   with_env_mocks(env, list(
     update_validation_status = function(cache_id, validation_status, validated_by = NULL) {
       captured$validated_by <- validated_by
-      TRUE
+      "updated"
     }
   ), {
     env$svc_llm_admin_validate_cache(1L, "validate", user_id = NULL)
