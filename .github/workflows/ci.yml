@@ -135,6 +135,9 @@ jobs:
       - name: Check compose service commands and trust defaults
         run: bash scripts/tests/test-compose-commands.sh
 
+      - name: Check the restore paths outside the API
+        run: bash scripts/tests/test-restore-paths.sh
+
   # ============================================================================
   # R API Jobs
   # ============================================================================
