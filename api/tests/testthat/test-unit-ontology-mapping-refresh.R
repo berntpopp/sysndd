@@ -55,12 +55,13 @@ test_that("a failed refresh step writes a status=failed meta row and re-raises",
       try_lock_fn = function(conn) TRUE,
       release_lock_fn = function(conn) TRUE,
       download_obo_fn = function(...) stop("boom: upstream OBO unavailable"),
+      download_sssom_fn = function(...) test_path("fixtures", "mondo-mini.sssom.tsv"),
       write_meta_fn = function(conn, fields) {
         meta_status <<- fields$status
         NULL
       }
     ),
-    "Disease ontology mapping refresh failed"
+    "Disease ontology mapping refresh failed.*boom"
   )
   expect_identical(meta_status, "failed")
 })

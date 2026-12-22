@@ -293,6 +293,7 @@ disease_ontology_mapping_validate_obo <- function(path) {
 #'   advisory-lock helper). A fake returning FALSE drives the lock-held skip path.
 #' @param release_lock_fn Injectable lock releaser.
 #' @param download_obo_fn Injectable OBO downloader (default the budgeted fetcher).
+#' @param download_sssom_fn Injectable SSSOM downloader (default the cached fetcher).
 #' @param write_meta_fn Injectable provenance writer.
 #' @param checkout_fn / @param return_fn Injectable pool checkout/return (default
 #'   `pool::poolCheckout` / `pool::poolReturn`).
@@ -306,6 +307,7 @@ disease_ontology_mapping_refresh_run <- function(job, payload = list(), progress
                                                  try_lock_fn = disease_ontology_mapping_try_lock,
                                                  release_lock_fn = disease_ontology_mapping_release_lock,
                                                  download_obo_fn = disease_ontology_mapping_download_obo,
+                                                 download_sssom_fn = download_mondo_sssom_full,
                                                  write_meta_fn = .disease_ontology_mapping_write_meta,
                                                  checkout_fn = pool::poolCheckout,
                                                  return_fn = pool::poolReturn) {
@@ -356,7 +358,7 @@ disease_ontology_mapping_refresh_run <- function(job, payload = list(), progress
       if (exists("external_proxy_request_reset", mode = "function")) {
         external_proxy_request_reset()
       }
-      sssom_path <- download_mondo_sssom_full(force = force, sssom_url = if (is.na(sssom_url)) NULL else sssom_url)
+      sssom_path <- download_sssom_fn(force = force, sssom_url = if (is.na(sssom_url)) NULL else sssom_url)
       sssom_md5 <- unname(tools::md5sum(sssom_path))
 
       # Step 2: download OBO (budgeted). The request is conditional only when an
