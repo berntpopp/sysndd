@@ -23,12 +23,7 @@ import {
 
 /** Filter state key type matching ACMG classifications */
 export type VariantFilterKey =
-  | 'pathogenic'
-  | 'likelyPathogenic'
-  | 'vus'
-  | 'likelyBenign'
-  | 'benign'
-  | 'conflicting';
+  'pathogenic' | 'likelyPathogenic' | 'vus' | 'likelyBenign' | 'benign' | 'conflicting';
 
 /** ACMG filter state (one boolean per filter key). */
 export type VariantFilterState = Record<VariantFilterKey, boolean>;
@@ -128,8 +123,10 @@ export function filterMappableVariants(
 
     // Check search query (case-insensitive across hgvsp, hgvsc, variant_id, conditions)
     if (query) {
-      const hgvsp = (item.variant.hgvsp || '').toLowerCase();
-      const hgvsc = (item.variant.hgvsc || '').toLowerCase();
+      // A missing HGVS name arrives as `{}` (Plumber's NULL), not as null.
+      const text = (value: unknown) => (typeof value === 'string' ? value.toLowerCase() : '');
+      const hgvsp = text(item.variant.hgvsp);
+      const hgvsc = text(item.variant.hgvsc);
       const variantId = (item.variant.variant_id || '').toLowerCase();
       const conditionsMatch = (item.variant.conditions || []).some((c) =>
         c.toLowerCase().includes(query)

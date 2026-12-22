@@ -107,12 +107,8 @@ import { ref, watch } from 'vue';
 import { BSpinner, BButton, BButtonGroup } from 'bootstrap-vue-next';
 import { use3DStructure } from '@/composables/use3DStructure';
 import VariantPanel from './VariantPanel.vue';
-import {
-  PLDDT_LEGEND,
-  ACMG_COLORS,
-  classifyClinicalSignificance,
-  parseResidueNumber,
-} from '@/types/alphafold';
+import { PLDDT_LEGEND } from '@/types/alphafold';
+import { buildStructureMarkers, type StructureMarker } from './structureMarkers';
 import type { RepresentationType, AcmgClassification, AlphaFoldMetadata } from '@/types/alphafold';
 import type { ClinVarVariant } from '@/types/external';
 
@@ -146,12 +142,12 @@ const {
 // Export state
 const isExporting = ref(false);
 
-// Track currently selected variants with their classifications for filter sync
-// Map of residue number -> AcmgClassification
-const selectedVariantClassifications = ref<Map<number, AcmgClassification | null>>(new Map());
-
-// Currently hidden classifications from filter panel
-const hiddenClassifications = ref<AcmgClassification[]>([]);
+// Ticked variants by variant_id: several can share one residue. Not reactive,
+// because nothing in the template reads them; syncMarkers() applies every change.
+const selectedVariants = new Map<string, ClinVarVariant>();
+let hiddenClassifications: AcmgClassification[] = [];
+// What the viewer currently shows, so a change only touches the affected residues.
+let drawnMarkers = new Map<number, StructureMarker>();
 
 // Local error state (combines composable error with component-level errors)
 const viewerError = ref<string | null>(null);
@@ -168,16 +164,21 @@ watch(composableError, (val) => {
   viewerError.value = val;
 });
 
-// Load structure when initialized and URL available
-watch([isInitialized, () => props.structureUrl], async ([initialized, url]) => {
-  if (initialized && url) {
-    try {
-      await loadStructure(url);
-      viewerError.value = null;
-    } catch {
-      viewerError.value = 'Failed to load 3D structure. Please try again.';
-    }
+/** Load the structure, then put the ticked variants back on the fresh model. */
+async function loadCurrentStructure(url: string): Promise<void> {
+  viewerError.value = null;
+  try {
+    await loadStructure(url);
+    drawnMarkers = new Map();
+    syncMarkers();
+  } catch {
+    viewerError.value = 'Failed to load 3D structure. Please try again.';
   }
+}
+
+// Load structure when initialized and URL available
+watch([isInitialized, () => props.structureUrl], ([initialized, url]) => {
+  if (initialized && url) void loadCurrentStructure(url);
 });
 
 // Representation toggle handler
@@ -185,70 +186,41 @@ function handleSetRepresentation(type: RepresentationType): void {
   setRepresentation(type);
 }
 
+/** Bring the residue markers in line with the ticked variants and the filters. */
+function syncMarkers(): void {
+  const wanted = buildStructureMarkers(selectedVariants.values(), hiddenClassifications);
+  for (const residue of drawnMarkers.keys()) {
+    if (!wanted.has(residue)) removeVariantMarker(residue);
+  }
+  for (const [residue, marker] of wanted) {
+    const drawn = drawnMarkers.get(residue);
+    if (drawn?.color === marker.color && drawn.label === marker.label) continue;
+    addVariantMarker(residue, marker.color, marker.label);
+  }
+  drawnMarkers = wanted;
+}
+
 // Variant toggle handler (called from VariantPanel)
 function handleToggleVariant(payload: { variant: ClinVarVariant; selected: boolean }): void {
-  const residue = parseResidueNumber(payload.variant.hgvsp);
-  if (residue === null) return; // Skip variants without parseable position
-
-  const classification = classifyClinicalSignificance(payload.variant.clinical_significance);
-
   if (payload.selected) {
-    // Track the classification for this residue
-    selectedVariantClassifications.value.set(residue, classification);
-
-    // Only add marker if classification is not hidden
-    if (!classification || !hiddenClassifications.value.includes(classification)) {
-      const color = classification ? ACMG_COLORS[classification] : '#999999';
-      const label = payload.variant.hgvsp || payload.variant.variant_id;
-      addVariantMarker(residue, color, label);
-    }
+    selectedVariants.set(payload.variant.variant_id, payload.variant);
   } else {
-    // Remove tracking and marker
-    selectedVariantClassifications.value.delete(residue);
-    removeVariantMarker(residue);
+    selectedVariants.delete(payload.variant.variant_id);
   }
+  syncMarkers();
 }
 
 // Clear all variant markers
 function handleClearVariants(): void {
-  selectedVariantClassifications.value.clear();
+  selectedVariants.clear();
+  drawnMarkers = new Map();
   clearAllVariantMarkers();
 }
 
-// Handle filter changes from VariantPanel
-// Updates 3D markers to match filter state (hide markers for hidden classifications)
+// Filter changes from VariantPanel hide or bring back the markers of a class
 function handleFilterChange(payload: { hiddenClassifications: AcmgClassification[] }): void {
-  const newHidden = payload.hiddenClassifications;
-  const oldHidden = hiddenClassifications.value;
-
-  // Find classifications that were hidden and are now visible (need to add markers back)
-  const nowVisible = oldHidden.filter((c) => !newHidden.includes(c));
-
-  // Find classifications that are now hidden (need to remove markers)
-  const nowHidden = newHidden.filter((c) => !oldHidden.includes(c));
-
-  // Update hidden state
-  hiddenClassifications.value = newHidden;
-
-  // Remove markers for newly hidden classifications
-  for (const [residue, classification] of selectedVariantClassifications.value.entries()) {
-    if (classification && nowHidden.includes(classification)) {
-      removeVariantMarker(residue);
-    }
-  }
-
-  // Re-add markers for newly visible classifications
-  for (const [residue, classification] of selectedVariantClassifications.value.entries()) {
-    if (classification && nowVisible.includes(classification)) {
-      // Find the variant to get color and label
-      const variant = props.variants.find((v) => parseResidueNumber(v.hgvsp) === residue);
-      if (variant) {
-        const color = ACMG_COLORS[classification];
-        const label = variant.hgvsp || variant.variant_id;
-        addVariantMarker(residue, color, label);
-      }
-    }
-  }
+  hiddenClassifications = payload.hiddenClassifications;
+  syncMarkers();
 }
 
 // PNG export handler
@@ -271,15 +243,8 @@ async function handleExportPNG(): Promise<void> {
 }
 
 // Retry loading
-async function retryLoad(): Promise<void> {
-  if (props.structureUrl) {
-    viewerError.value = null;
-    try {
-      await loadStructure(props.structureUrl);
-    } catch {
-      viewerError.value = 'Failed to load 3D structure. Please try again.';
-    }
-  }
+function retryLoad(): void {
+  if (props.structureUrl) void loadCurrentStructure(props.structureUrl);
 }
 </script>
 

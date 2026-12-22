@@ -11,9 +11,9 @@
  * to avoid Vue reactivity triggering performance issues with WebGL objects.
  * All NGL representations are wrapped in markRaw() before storage.
  *
- * CRITICAL: Always calls stage.dispose() in onBeforeUnmount to prevent
- * WebGL context leaks. Browsers limit to 8-16 WebGL contexts per origin.
- * Without dispose(), navigating 16 gene pages crashes with "Exceeded WebGL context limit".
+ * CRITICAL: onBeforeUnmount disposes the Stage AND releases its WebGL context.
+ * Browsers allow 8-16 live contexts per page, and stage.dispose() alone leaves the
+ * context alive until garbage collection.
  *
  * Pattern: Follows useCytoscape.ts non-reactive pattern for WebGL library integration.
  *
@@ -23,6 +23,7 @@
 import { ref, watch, onBeforeUnmount, markRaw, readonly, type Ref } from 'vue';
 import * as NGL from 'ngl';
 import type { RepresentationType } from '@/types/alphafold';
+import { getPlddtColorScheme } from './plddtColorScheme';
 
 /**
  * State and controls returned by the composable
@@ -105,6 +106,10 @@ export function use3DStructure(containerRef: Ref<HTMLElement | null>): Use3DStru
   const error = ref<string | null>(null);
   const activeRepresentation = ref<RepresentationType>('cartoon');
 
+  // Identifies the newest load. A load that finishes after a newer one started, or
+  // after cleanup, no longer owns the viewer and must not touch it.
+  let loadId = 0;
+
   // ResizeObserver for detecting when container gets valid dimensions
   let resizeObserver: ResizeObserver | null = null;
 
@@ -118,6 +123,22 @@ export function use3DStructure(containerRef: Ref<HTMLElement | null>): Use3DStru
   }
 
   /**
+   * Dispose the Stage and give its WebGL context back to the browser.
+   *
+   * NGL's own dispose() neither frees component buffers nor loses the context, so
+   * without the last two steps Chromium starts killing contexts after ~16 gene pages.
+   */
+  function disposeStage(): void {
+    if (!stage) return;
+    const { renderer, wrapper } = stage.viewer;
+    stage.removeAllComponents();
+    stage.dispose();
+    renderer.forceContextLoss();
+    wrapper.remove();
+    stage = null;
+  }
+
+  /**
    * Initialize NGL Stage (private, called from container watch)
    */
   function initStage(): void {
@@ -126,11 +147,7 @@ export function use3DStructure(containerRef: Ref<HTMLElement | null>): Use3DStru
       return;
     }
 
-    // Clean up existing instance first
-    if (stage) {
-      stage.dispose();
-      stage = null;
-    }
+    disposeStage();
 
     stage = new NGL.Stage(containerRef.value, {
       backgroundColor: 'white',
@@ -176,8 +193,9 @@ export function use3DStructure(containerRef: Ref<HTMLElement | null>): Use3DStru
    * Load AlphaFold structure from URL (PDB or CIF format)
    *
    * NGL auto-detects file format from URL extension.
-   * Default: cartoon with pLDDT confidence coloring (bfactor colorScheme).
-   * Pre-creates surface and ball+stick representations (hidden) for instant toggle.
+   * Default: cartoon with pLDDT confidence coloring.
+   * Surface and ball+stick are registered hidden; their geometry is built when the
+   * user first shows them.
    *
    * @param url - URL to structure file (PDB or CIF format)
    */
@@ -187,6 +205,7 @@ export function use3DStructure(containerRef: Ref<HTMLElement | null>): Use3DStru
       return;
     }
 
+    const currentLoad = ++loadId;
     isLoading.value = true;
     error.value = null;
 
@@ -199,29 +218,26 @@ export function use3DStructure(containerRef: Ref<HTMLElement | null>): Use3DStru
       }
 
       // Load structure file (NGL auto-detects PDB/CIF from URL extension)
-      structureComponent = await stage.loadFile(url);
+      const component = await stage.loadFile(url);
+      if (currentLoad !== loadId || !stage) return;
+      structureComponent = component;
 
-      // Default: cartoon with pLDDT confidence coloring (STRUCT3D-01)
-      // AlphaFold stores pLDDT in b-factor column -- NGL's bfactor colorScheme
-      // auto-maps to blue-cyan-yellow-orange gradient matching AlphaFold DB convention
-      const cartoonRepr = structureComponent.addRepresentation('cartoon', {
-        colorScheme: 'bfactor',
-      });
+      // AlphaFold stores pLDDT in the b-factor column; every representation uses
+      // the same absolute bands as the legend (STRUCT3D-01, STRUCT3D-02).
+      const colorScheme = getPlddtColorScheme();
+      const cartoonRepr = structureComponent.addRepresentation('cartoon', { colorScheme });
       representations.set('cartoon', markRaw(cartoonRepr));
 
-      // Pre-create surface and ball+stick (hidden) for instant toggle (STRUCT3D-02)
-      // Using setVisibility is faster than remove+add (avoids geometry re-parsing)
-      const surfaceRepr = structureComponent.addRepresentation('surface', {
-        colorScheme: 'bfactor',
-        visible: false,
-      });
-      representations.set('surface', markRaw(surfaceRepr));
-
-      const ballStickRepr = structureComponent.addRepresentation('ball+stick', {
-        colorScheme: 'bfactor',
-        visible: false,
-      });
-      representations.set('ball+stick', markRaw(ballStickRepr));
+      // `lazy` defers the geometry until the representation is shown. Building the
+      // hidden surface up front blocks the main thread for seconds on long proteins.
+      for (const type of ['surface', 'ball+stick'] as const) {
+        const repr = structureComponent.addRepresentation(type, {
+          colorScheme,
+          visible: false,
+          lazy: true,
+        });
+        representations.set(type, markRaw(repr));
+      }
 
       activeRepresentation.value = 'cartoon';
 
@@ -231,28 +247,25 @@ export function use3DStructure(containerRef: Ref<HTMLElement | null>): Use3DStru
       // Save initial camera orientation for resetView() (STRUCT3D-06)
       // Uses NGL ViewerControls to capture 4x4 transformation matrix
       // This is restored in resetView() to return to exact default orientation
-      if (stage) {
-        initialOrientation = stage.viewerControls.getOrientation();
-      }
+      initialOrientation = stage.viewerControls.getOrientation();
 
       // Force resize after structure load to ensure canvas fills container
       // This handles cases where container dimensions changed during load
-      if (stage) {
-        stage.handleResize();
-      }
+      stage.handleResize();
     } catch (err) {
+      if (currentLoad !== loadId) return;
       console.error('use3DStructure: Failed to load structure:', err);
       error.value = 'Failed to load 3D structure. Please try again.';
       throw err;
     } finally {
-      isLoading.value = false;
+      if (currentLoad === loadId) isLoading.value = false;
     }
   }
 
   /**
    * Switch between cartoon/surface/ball+stick representations (STRUCT3D-02)
    *
-   * Uses setVisibility() for instant toggle (faster than remove+add which re-parses geometry).
+   * Uses setVisibility(): a lazy representation is built on first use and reused afterwards.
    *
    * @param type - Representation type to activate
    */
@@ -409,9 +422,9 @@ export function use3DStructure(containerRef: Ref<HTMLElement | null>): Use3DStru
    * Cleanup Stage and release WebGL context (STRUCT3D-08)
    *
    * CRITICAL: Must be called before component unmount to prevent WebGL context leak.
-   * Browsers limit to 8-16 WebGL contexts per origin.
    */
   function cleanup(): void {
+    loadId++; // a load still in flight must not write to the disposed viewer
     window.removeEventListener('resize', handleResize);
 
     // Disconnect ResizeObserver to prevent memory leaks
@@ -420,10 +433,7 @@ export function use3DStructure(containerRef: Ref<HTMLElement | null>): Use3DStru
       resizeObserver = null;
     }
 
-    if (stage) {
-      stage.dispose(); // CRITICAL: Releases WebGL context
-      stage = null;
-    }
+    disposeStage();
 
     structureComponent = null;
     initialOrientation = null;
@@ -433,9 +443,6 @@ export function use3DStructure(containerRef: Ref<HTMLElement | null>): Use3DStru
     error.value = null;
   }
 
-  // CRITICAL: Cleanup prevents WebGL context leak
-  // Browsers limit to 8-16 WebGL contexts per origin
-  // Without dispose(), navigating 16 gene pages crashes with "Exceeded WebGL context limit"
   onBeforeUnmount(() => {
     cleanup();
   });
