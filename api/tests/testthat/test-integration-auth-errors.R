@@ -42,6 +42,18 @@ test_that("rejected credentials are a 401, a broken database is not", {
   expect_error(refresh(env, paste("Bearer", token)))
 })
 
+test_that("an account whose approval was never decided cannot sign in", {
+  env <- local_account_stack()
+  hash <- env$hash_password("Right-1!")
+  account_stack_user(env, "undecided", approved = NA, password = hash)
+  account_stack_user(env, "pending", approved = 0L, password = hash)
+
+  for (name in c("undecided", "pending")) {
+    outcome <- signin(env, paste0(ACCOUNT_TEST_PREFIX, name), "Right-1!")
+    expect_equal(outcome$status, 401L, info = name)
+  }
+})
+
 test_that("a request without a Content-Type is a 415", {
   env <- local_account_stack()
   res <- make_mock_res()
