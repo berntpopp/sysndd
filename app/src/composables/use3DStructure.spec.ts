@@ -48,8 +48,9 @@ vi.mock('ngl', () => {
 import { use3DStructure } from './use3DStructure';
 import { plddtColor } from './plddtColorScheme';
 
-function component(added: Added[]) {
+function component(added: Added[], atomCount = 100) {
   return {
+    structure: { atomCount },
     addRepresentation: (type: string, params: Record<string, unknown>) => {
       added.push({ type, params });
       const representation = { visible: params.visible !== false, build: () => {} };
@@ -159,6 +160,18 @@ describe('use3DStructure', () => {
     expect(second).toHaveLength(3);
     expect(first).toHaveLength(0);
     expect(api.isLoading.value).toBe(false);
+  });
+
+  it('reports a file without atoms as a failed load', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const added: Added[] = [];
+    const { api, stage, wrapper } = await setup();
+    const done = api.loadStructure('/not-found.pdb');
+    stage.pending[0](component(added, 0));
+    await expect(done).rejects.toThrow();
+    expect(api.error.value).toContain('Failed to load 3D structure');
+    expect(added).toEqual([]);
+    wrapper.unmount();
   });
 
   it('releases the WebGL context on unmount and drops a load still in flight', async () => {
