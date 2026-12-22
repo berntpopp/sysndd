@@ -127,6 +127,19 @@ corsFilter <- function(req, res) {
   plumber::forward()
 }
 
+# Longest path a route accepts, in bytes. Handlers decode path parameters with
+# utils::URLdecode(), which takes time in proportion to the square of the length.
+# A search term of 500 characters fits, percent-encoded.
+PATH_MAX_LENGTH <- 8192L
+
+#* @filter path_length
+pathLengthFilter <- function(req, res) {
+  if (nchar(req$PATH_INFO, type = "bytes") > PATH_MAX_LENGTH) {
+    stop_for_bad_request(sprintf("The path is too long (at most %d bytes)", PATH_MAX_LENGTH))
+  }
+  plumber::forward()
+}
+
 #' Route-level 404 Not Found Handler (RFC 9457 compliant)
 #'
 #' Handles requests to non-existent routes/endpoints.

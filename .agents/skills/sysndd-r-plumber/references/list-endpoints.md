@@ -22,6 +22,7 @@ page <- generate_cursor_pag_inf(rows, page_size, page_after, "entity_id")
 - `parse_filter_string()` returns a tree of clauses. Anything it does not understand is a 400. Never drop a clause: the client would get a broader result and not notice.
 - Values are literal text, matched without regard to case and accents. Never put a user value into a regular expression.
 - The API process is single-threaded, so one slow filter blocks every user. Reading a filter is linear in its length: use possessive regular expressions or work on the character vector, and never call `substr()` or `findInterval()` on the whole text inside a loop. The length limit is checked before anything else reads the text.
+- `utils::URLdecode()` is quadratic. Paths are limited to 8192 bytes for all routes (`pathLengthFilter` in `core/filters.R`); check the length of any other text before you decode it.
 - `.check_filter_cost()` limits clauses times values; a search over `any` column costs 20 times as much as one over a named column. If you add a predicate or a resolver, measure its worst accepted filter on 4200 entities (about 2 s at most) and give it a cost.
 - Columns are folded once per request (`.filter_column()`), and a long value list becomes one pattern of escaped literals (`.literal_pattern()`).
 - A blank value that is not quoted (`contains(any, )`) does not filter. A doubled quote inside a quoted value is one apostrophe (`filter_unquote()`, also used by the log filter).
