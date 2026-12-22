@@ -54,6 +54,7 @@ import {
 } from '@/api/entity';
 import useText from '@/composables/useText';
 import { useAuth } from '@/composables/useAuth';
+import { createFormLoadOwner } from './formLoadOwnership';
 
 export type VariationZoneKind = 'confirmed' | 'needs_confirmation' | 'suggested';
 
@@ -377,19 +378,35 @@ export default function useVariationProvenanceZones(
    * curation decision; Reviewers propose terms from the source text), so it is
    * only requested for Curator+. Requesting it as a Reviewer was a guaranteed
    * 403 on every review-form open.
+   *
+   * The zones belong to one entity at a time. Starting a load clears the zones
+   * of the previous entity, and a load that was superseded or `reset()` writes
+   * nothing: accepting a suggestion saves it on the entity that is open now.
    */
+  const loadOwner = createFormLoadOwner();
+
+  const clearZones = (): void => {
+    provenanceRows.value = [];
+    suggestions.value = [];
+    dismissedTags.value = [];
+  };
+
   const loadForEntity = async (
     entityId: number | string,
     config?: AxiosRequestConfig
   ): Promise<void> => {
+    const request = loadOwner.begin();
+    const requestConfig: AxiosRequestConfig = { ...config, signal: request.signal };
+    clearZones();
     loading.value = true;
     try {
       const [variationResult, suggestionResult] = await Promise.allSettled([
-        getEntityVariation(entityId, {}, config),
+        getEntityVariation(entityId, {}, requestConfig),
         useAuth().hasMinRole('Curator')
-          ? getEntityVariationSuggestions(entityId, config)
+          ? getEntityVariationSuggestions(entityId, requestConfig)
           : Promise.resolve([]),
       ]);
+      if (!request.isCurrent()) return;
       provenanceRows.value =
         variationResult.status === 'fulfilled' && Array.isArray(variationResult.value)
           ? variationResult.value
@@ -399,14 +416,16 @@ export default function useVariationProvenanceZones(
           ? suggestionResult.value
           : [];
     } finally {
-      loading.value = false;
+      if (request.isCurrent()) {
+        loading.value = false;
+        loadOwner.finish(request);
+      }
     }
   };
 
   const reset = (): void => {
-    provenanceRows.value = [];
-    suggestions.value = [];
-    dismissedTags.value = [];
+    loadOwner.cancel();
+    clearZones();
     loading.value = false;
   };
 

@@ -36,6 +36,17 @@ const reviewRow = (n: number) => ({
 });
 const statusRow = (n: number) => ({ status_id: 200 + n, entity_id: 500 + n, symbol: `GENE${n}` });
 
+/** One machine suggestion as the API sends it: every scalar in an array. */
+const suggestionOf = (entityId: number) => ({
+  entity_id: [entityId],
+  vario_id: ['VariO:0508'],
+  modifier_id: [1],
+  vario_name: ['frameshift variation'],
+  state: ['suggested'],
+  max_strength: [1],
+  sources: [],
+});
+
 interface ReadOptions {
   /** Paths that answer 500 until removed. */
   fail?: Set<string>;
@@ -186,6 +197,43 @@ describe('approval page flows', () => {
 
       expect(modal('review-modal').find('.gene-badge').text()).toBe('GENE2');
       expect(modal('review-modal').find('textarea').element.value).toBe('Synopsis of 102');
+    });
+
+    it('never offers the variation suggestions of one entity in the review of another', async () => {
+      let releaseFirst = () => {};
+      const first = new Promise<void>((resolve) => (releaseFirst = resolve));
+      const asked: unknown[] = [];
+      serveReads();
+      server.use(
+        http.get('*/api/entity/:id/variation/suggestions', async ({ params }) => {
+          asked.push(params.id);
+          if (params.id !== '501') return HttpResponse.json([]);
+          await first;
+          return HttpResponse.json([suggestionOf(501)]);
+        })
+      );
+      const writes = recordWrites();
+      await mountPage(ApproveReview);
+      // No flushRequests() while an answer is held back: it waits for all of them.
+      const page = wrapper.vm as unknown as Page;
+      page.infoReview(reviewRow(1));
+      await vi.waitFor(() => expect(asked).toEqual(['501']));
+      await buttonIn(modal('review-modal'), 'Cancel').trigger('click');
+      page.infoReview(reviewRow(2));
+      await vi.waitFor(() => expect(asked).toEqual(['501', '502']));
+      await flushRequests(300);
+      expect(modal('review-modal').find('textarea').element.value).toBe('Synopsis of 102');
+      releaseFirst();
+      await flushRequests();
+
+      expect(modal('review-modal').find('[data-testid="variation-zone-suggested"]').exists()).toBe(
+        false
+      );
+      await modal('review-modal').find('textarea').setValue('Edited');
+      await click('review-modal', 'Save Review');
+      expect(writes[0].body).toMatchObject({
+        review_json: { entity_id: 502, variation_ontology: [] },
+      });
     });
 
     it('asks before closing with edits and keeps them when told to', async () => {
