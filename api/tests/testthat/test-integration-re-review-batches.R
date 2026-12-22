@@ -6,6 +6,7 @@
 library(dplyr)
 
 source_curation_write_stack()
+source_api_file("functions/filter-apply.R", local = FALSE)
 source_api_file("services/re-review-query-endpoint-service.R", local = FALSE)
 
 # Everything runs inside the test's own transaction: services that use the
@@ -78,6 +79,83 @@ test_that("a batch keeps its name, and a batch nobody could fill is not created"
                               WHERE batch_name = 'Nothing in it'")$n,
       0L
     )
+  })
+})
+
+test_that("a batch number that is taken twice in a row is a 409, other errors stay errors", {
+  skip_if_missing_curation_schema()
+  test_env <- environment(batch_create)
+  real_insert <- re_review_batch_insert
+  withr::defer(assign("re_review_batch_insert", real_insert, envir = test_env))
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    ids <- seed_entities(conn)
+    attempts <- 0L
+    fail_with <- function(message, times) {
+      attempts <<- 0L
+      assign("re_review_batch_insert", function(...) {
+        attempts <<- attempts + 1L
+        if (attempts <= times) stop(message)
+        real_insert(...)
+      }, envir = test_env)
+    }
+    taken <- "Duplicate entry '7' for key 're_review_batch_info.PRIMARY' [1062]"
+    creators <- list(
+      function() batch_create(by_ids(ids), NULL, "Busy", conn),
+      function() entity_assign(ids, 880002L, "Busy", conn)
+    )
+    for (create in creators) {
+      fail_with(taken, times = 2L)
+      expect_equal(create()$status, 409)
+      expect_equal(attempts, 2L)
+      fail_with("Data too long for column 'batch_name'", times = 2L)
+      expect_error(create(), "Data too long")
+      expect_equal(attempts, 1L)
+    }
+    fail_with(taken, times = 1L)
+    created <- creators[[2L]]()
+    expect_equal(created$status, 200)
+    expect_equal(nrow(batch_rows(conn, created$entry$batch_id)), length(ids))
+  })
+})
+
+test_that("a batch with two Reviewers lists each entity once", {
+  skip_if_missing_curation_schema()
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    ids <- seed_entities(conn)
+    batch <- entity_assign(ids, 880002L, "Shared", conn)$entry$batch_id
+    # The second Reviewer is assigned twice, which nothing in the table forbids.
+    for (user in c(880003L, 880003L)) {
+      curation_insert(conn, "re_review_assignment", user_id = user, re_review_batch = batch)
+    }
+    table <- function(curate = FALSE, refused = FALSE, user = 880003L) {
+      svc_re_review_table_query("", curate, refused, user, conn)
+    }
+    expected <- sort(batch_rows(conn, batch)$re_review_entity_id)
+
+    for (user in 880002:880003) expect_equal(table(user = user)$re_review_entity_id, expected)
+    expect_equal(nrow(table(user = 880001L)), 0L)
+    # Assignment columns are not part of the response.
+    expect_false(any(c("user_id", "assignment_id") %in% names(table())))
+
+    # One row per assignment here, each with the totals of the batch.
+    overview <- svc_re_review_assignment_table_endpoint(conn)
+    overview <- overview[overview$re_review_batch == batch, ]
+    expect_equal(sort(overview$user_id), c(880002L, 880003L, 880003L))
+    expect_false(anyDuplicated(overview$assignment_id) > 0L)
+    expect_equal(as.integer(overview$entity_count), rep(length(ids), 3L))
+
+    DBI::dbExecute(
+      conn, "UPDATE re_review_entity_connect SET re_review_submitted = 1 WHERE re_review_batch = ?",
+      params = list(batch)
+    )
+    expect_equal(table(curate = TRUE)$re_review_entity_id, expected)
+    DBI::dbExecute(
+      conn, "UPDATE re_review_entity_connect SET re_review_refused = 1 WHERE re_review_batch = ?",
+      params = list(batch)
+    )
+    expect_equal(table(refused = TRUE)$re_review_entity_id, expected)
   })
 })
 
