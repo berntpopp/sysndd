@@ -56,7 +56,7 @@ A matrix of how often two phenotypes are annotated on the same entities. The col
 
 ### Phenotype counts
 
-A bar chart of how many Definitive entities carry each phenotype. Select a bar to list those entities. [Search by phenotype or variant type](using-phenotype-search.qmd) describes the list that opens.
+A bar chart of how many Definitive entities with an NDD phenotype carry each phenotype. Phenotypes recorded as present, variable or rare count; uncertain and absent ones do not. Select a bar to list those entities. [Search by phenotype or variant type](using-phenotype-search.qmd) describes the list that opens.
 
 ### Phenotype clustering
 

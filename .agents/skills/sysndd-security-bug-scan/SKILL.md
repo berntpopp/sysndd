@@ -25,6 +25,7 @@ Core insight: almost every SysNDD vulnerability is **"bypassed a safe helper tha
 
 ### Injection (SQL / expression / RCE)
 - User `filter` / `sort` tokens must pass through `validate_query_column()` via `generate_filter_expressions()` / `generate_sort_expressions()` with `allowed_columns_for_view()`. **Never `paste0()` or raw input into `rlang::parse_exprs()`** — over a dbplyr `tbl` that is SQL injection **and** R-side RCE (local partial-eval runs `system(...)` etc.).
+- Filter values are literal text. Never match a user value as a regular expression: a short pattern can backtrack for minutes and block the API process. A filter that cannot be parsed is a 400, never a skipped clause. See `sysndd-r-plumber/references/list-endpoints.md`.
 - Parameterize SQL with `?` placeholders + `DBI::dbBind(stmt, unname(params))`. No string-interpolated values.
 - URL-encode external path/query segments: `utils::URLencode(x, reserved = TRUE)`.
 
