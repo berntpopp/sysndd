@@ -285,13 +285,93 @@ test_that("a manual decision is stored, repeatable, and refused for an unknown e
   cache_id <- env$rows()$cache_id[[1]]
   expect_null(env$published())
 
-  expect_true(env$update_validation_status(cache_id, "validated", validated_by = 3L))
-  expect_true(env$update_validation_status(cache_id, "validated", validated_by = 3L))
+  expect_equal(env$update_validation_status(cache_id, "validated", validated_by = 3L), "updated")
+  expect_equal(env$update_validation_status(cache_id, "validated", validated_by = 3L), "updated")
   expect_equal(env$rows()$validated_by[[1]], 3)
   expect_equal(env$published(), "Generated summary")
 
-  expect_false(env$update_validation_status(-1L, "validated"))
-  expect_false(env$update_validation_status(cache_id, "published"))
+  expect_equal(env$update_validation_status(-1L, "validated"), "not_found")
+  expect_equal(env$update_validation_status(cache_id, "published"), "invalid_status")
+})
+
+test_that("an administrator can review a regenerated summary and publish it", {
+  text <- "First"
+  verdict <- "accept"
+  env <- llm_batch_env(
+    generation = function() summary_answer(text), judge = function() judge_answer(verdict)
+  )
+  env$run()
+  statistics_before <- env$get_cache_statistics()
+  text <- "Second"
+  verdict <- "low_confidence"
+  env$run(force = TRUE)
+  text <- "Third"
+  env$run(force = TRUE)
+  ids <- env$rows()$cache_id
+
+  # The published row and both newer proposals are listed and counted.
+  own_rows <- function() {
+    data <- env$get_cached_summaries_paginated(per_page = 500L)$data
+    data[data$cache_id %in% ids, ]
+  }
+  listed <- own_rows()
+  expect_setequal(listed$cache_id, ids)
+  expect_equal(listed$is_current[match(ids, listed$cache_id)], c(1, 0, 0))
+  statistics <- env$get_cache_statistics()
+  expect_equal(
+    as.integer(statistics$by_status$pending - statistics_before$by_status$pending), 2L
+  )
+  expect_equal(
+    as.integer(statistics$by_type$functional$count - statistics_before$by_type$functional$count), 2L
+  )
+  expect_equal(env$published(), "First")
+
+  # Publishing one retires what it replaces, and nothing older can come back.
+  expect_equal(env$update_validation_status(ids[[3]], "validated", validated_by = 3L), "updated")
+  expect_equal(env$published(), "Third")
+  expect_equal(env$rows()$is_current, c(0, 0, 1))
+  expect_equal(own_rows()$cache_id, ids[[3]])
+  expect_equal(env$update_validation_status(ids[[1]], "validated"), "superseded")
+  expect_equal(env$update_validation_status(ids[[2]], "validated"), "superseded")
+  expect_equal(env$update_validation_status(ids[[2]], "rejected"), "superseded")
+  expect_equal(env$published(), "Third")
+})
+
+test_that("rejecting a regenerated summary leaves the published one alone", {
+  verdict <- "accept"
+  env <- llm_batch_env(judge = function() judge_answer(verdict))
+  env$run()
+  verdict <- "low_confidence"
+  env$run(force = TRUE)
+  ids <- env$rows()$cache_id
+
+  expect_equal(env$update_validation_status(ids[[2]], "rejected"), "updated")
+  expect_equal(env$published(), "Generated summary")
+  expect_equal(env$rows()$is_current, c(1, 0))
+})
+
+test_that("a key that Gemini calls invalid stops the batch after one call", {
+  env <- llm_batch_env(generation = function() {
+    httr2::response_json(status_code = 400L, body = list(error = list(
+      code = 400L, message = "API key not valid. Please pass a valid API key.",
+      status = "INVALID_ARGUMENT",
+      details = list(list(reason = "API_KEY_INVALID", domain = "googleapis.com"))
+    )))
+  })
+
+  expect_error(env$run(clusters = 5L), "Gemini is not usable")
+  expect_equal(env$calls, "generation")
+})
+
+test_that("a bad request for one cluster does not stop the others", {
+  count <- 0L
+  env <- llm_batch_env(generation = function() {
+    count <<- count + 1L
+    if (count == 1L) gemini_error(400) else summary_answer()
+  })
+  result <- env$run(clusters = 2L)
+  expect_equal(result$failed, 1L)
+  expect_equal(result$succeeded, 1L)
 })
 
 test_that("the model chosen by an administrator is used by other processes", {
@@ -313,6 +393,20 @@ test_that("the model chosen by an administrator is used by other processes", {
   expect_equal(resolved$source, "admin")
   env$run()
   expect_equal(unique(env$rows()$model_name), "gemini-2.5-flash")
+
+  # Google shut the selected model down: generation goes on with the next choice.
+  env$llm_setting_set("gemini_model", "gemini-3-pro-preview")
+  resolved <- env$llm_model_config_resolve()
+  expect_equal(resolved$model, "gemini-2.5-pro")
+  expect_equal(resolved$source, "env")
+  expect_true(resolved$valid)
+  expect_match(resolved$warning, "gemini-3-pro-preview is no longer available.*gemini-2.5-pro \\(env\\)")
+  expect_equal(env$run(force = TRUE)$succeeded, 1L)
+
+  env$llm_setting_delete("gemini_model")
+  resolved <- env$llm_model_config_resolve()
+  expect_equal(resolved$source, "env")
+  expect_true(is.na(resolved$warning))
 })
 
 test_that("the prompts on the administration page are the ones that are sent", {
