@@ -366,5 +366,65 @@ describe('useUrlParsing', () => {
 
       expect(result.categories.content).toEqual(['1', '2', '3']);
     });
+
+    it.each([
+      ['parentheses', 'Epilepsy (early onset)'],
+      ['a comma', 'deafness, autosomal recessive'],
+      ['a comma without a space', '10,000'],
+      ['an unbalanced parenthesis', 'del(5'],
+      ['a closing parenthesis', 'q13)'],
+      ['text that looks like the next clause', 'a),contains(symbol,b'],
+      ['a leading quote', "'quoted' text"],
+      ['an apostrophe', "Rett's syndrome"],
+    ])('keeps a search text with %s', (_label, text) => {
+      const { filterObjToStr, filterStrToObj } = useUrlParsing();
+      const empty = {
+        any: { content: null, operator: 'contains', join_char: null },
+        symbol: { content: null, operator: 'contains', join_char: null },
+      };
+      const filter = {
+        any: { content: text, operator: 'contains', join_char: null },
+        symbol: { content: 'ARID', operator: 'contains', join_char: null },
+      };
+
+      const str = filterObjToStr(filter);
+
+      expect(filterStrToObj(str, empty)).toEqual(filter);
+      // The same text in the last clause, where the string ends right after it.
+      const last = { symbol: filter.symbol, any: filter.any };
+      expect(filterStrToObj(filterObjToStr(last), empty)).toEqual(filter);
+    });
+
+    it('keeps list values that contain commas', () => {
+      const { filterObjToStr, filterStrToObj } = useUrlParsing();
+      const filter = {
+        inheritance: {
+          content: ['X-linked, dominant', 'a,b', 'c'],
+          operator: 'any',
+          join_char: ',',
+        },
+      };
+
+      const str = filterObjToStr(filter);
+
+      expect(str).toBe("any(inheritance,'X-linked, dominant','a,b',c)");
+      expect(filterStrToObj(str, {})).toEqual(filter);
+    });
+  });
+
+  describe('links written by hand or by older versions', () => {
+    it('reads unquoted list labels that contain a comma and a space', () => {
+      const { filterStrToObj } = useUrlParsing();
+      expect(filterStrToObj('any(term,X-linked, dominant,c)', {}).term.content).toEqual([
+        'X-linked, dominant',
+        'c',
+      ]);
+    });
+
+    it('ignores groups, which have no single column', () => {
+      const { filterStrToObj } = useUrlParsing();
+      const standard = { symbol: { content: null, operator: 'contains', join_char: null } };
+      expect(filterStrToObj('or(equals(symbol,A),equals(symbol,B))', standard)).toEqual(standard);
+    });
   });
 });
