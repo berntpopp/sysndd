@@ -142,9 +142,8 @@ external_proxy_log_event <- function(source,
 #' clears the memoised cache after an error result so a later request can retry.
 #'
 #' A partial result (`partial = TRUE`: the main source answered, a secondary
-#' lookup failed) is kept for `EXTERNAL_PROXY_PARTIAL_TTL_SECONDS` in this
-#' process only. Otherwise every page view during an outage of the secondary
-#' source repeats the main query and waits for the same failure.
+#' lookup failed) is kept for `EXTERNAL_PROXY_PARTIAL_TTL_SECONDS` in this process
+#' only. Otherwise every page view repeats the main query and the failing one.
 #'
 #' When a `source` label is supplied the wrapper also emits one structured
 #' timing log per call (`event=complete`): cache hit/miss, wall time, and the
