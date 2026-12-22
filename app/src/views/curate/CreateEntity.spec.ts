@@ -16,13 +16,14 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import { BAlert } from 'bootstrap-vue-next';
 
 import { server } from '@/test-utils/mocks/server';
 import { primeAuth } from '@/test-utils/primeAuth';
 import { expectBearerHeader } from '@/test-utils/expectBearerHeader';
 import useAuth from '@/composables/useAuth';
+import useFormDraft from '@/composables/useFormDraft';
 
 // bootstrap-vue-next's toast wrapper requires a BApp provider we don't
 // mount here; stub the wrapper so the setup() call doesn't throw.
@@ -219,6 +220,27 @@ describe('CreateEntity — draft and submit', () => {
     await wrapper.get('.btn-close').trigger('click');
 
     expect(localStorage.getItem(key)).toBeNull();
+  });
+
+  it('never saves over a stored draft that was not restored or discarded yet', async () => {
+    primeAuth();
+    useFormDraft('create-entity').saveDraft({ synopsis: 'Written yesterday' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    // Typed before the option lists have loaded, and past the autosave delay.
+    const wrapper = mountCreateEntity();
+    const vm = wrapper.vm as unknown as CreateEntityVm & { dismissDraft: () => void };
+    vm.formData.synopsis = 'Typed today';
+    await wrapper.vm.$nextTick();
+    vi.advanceTimersByTime(10_000);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Unsaved draft found');
+    expect(storedDraft()).toContain('Written yesterday');
+
+    // Discarding turns autosave on again, also for what was typed meanwhile.
+    vm.dismissDraft();
+    vi.advanceTimersByTime(2000);
+    expect(storedDraft()).toContain('Typed today');
   });
 
   it('keeps the form and its draft when the submit fails', async () => {
