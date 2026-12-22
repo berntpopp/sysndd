@@ -71,6 +71,7 @@ bootstrap_load_modules <- function() {
     "functions/async-job-repository.R",
     "functions/async-job-db-config.R",
     "functions/async-job-payload-scrub.R",
+    "functions/async-job-restore-cleanup.R",
     "functions/async-job-service.R",
     "functions/per-caller-throttle.R",
     "functions/clustering-submit-throttle.R",
