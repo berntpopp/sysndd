@@ -4,61 +4,16 @@
 # Status tracks entity categorization and approval state.
 #
 # Key responsibilities:
-# - Find status records by ID or entity
-# - Create and update status records with validation
-# - Approve/reject status records with atomic entity updates
-# - Link status to re-review workflow
+# - Create status records and update pending drafts with validation
+# - Approve/dismiss status records (functions/curation-approval.R)
 #
-# Dependencies: db-helpers.R (db_execute_query, db_execute_statement, db_with_transaction)
+# Dependencies: db-helpers.R (db_execute_query, db_execute_statement)
 
 library(DBI)
 library(dplyr)
 library(tibble)
 library(rlang)
 library(logger)
-
-#' Find a single status record by ID
-#'
-#' @param status_id Integer status ID
-#'
-#' @return Tibble with status record (0 rows if not found)
-#'
-#' @examples
-#' \dontrun{
-#' status <- status_find_by_id(42)
-#' }
-#'
-#' @export
-status_find_by_id <- function(status_id) {
-  db_execute_query(
-    "SELECT status_id, entity_id, category_id, problematic, status_approved, approving_user_id, is_active
-     FROM ndd_entity_status
-     WHERE status_id = ?",
-    list(status_id)
-  )
-}
-
-#' Find all status records for an entity
-#'
-#' @param entity_id Integer entity ID
-#'
-#' @return Tibble with status records ordered by status_id DESC (0 rows if none)
-#'
-#' @examples
-#' \dontrun{
-#' statuses <- status_find_by_entity(5)
-#' }
-#'
-#' @export
-status_find_by_entity <- function(entity_id) {
-  db_execute_query(
-    "SELECT status_id, entity_id, category_id, problematic, status_approved, approving_user_id, is_active
-     FROM ndd_entity_status
-     WHERE entity_id = ?
-     ORDER BY status_id DESC",
-    list(entity_id)
-  )
-}
 
 #' Create a new status record
 #'
@@ -173,227 +128,77 @@ status_create <- function(status_data, conn = NULL) {
   return(status_id)
 }
 
-#' Update an existing status record
+#' Update a pending status draft
+#'
+#' Writes category, removal flag and/or comment and returns the draft to the
+#' pending queue (`status_approved = 0`, no deciding user), so an edited draft
+#' that a Curator dismissed earlier is decided on again.
+#'
+#' Only for drafts: an approved status is never edited in place, see
+#' curation_resolve_target(). The author (`status_user_id`) never changes.
 #'
 #' @param status_id Integer status ID to update
-#' @param updates Tibble or list with fields to update
+#' @param updates Named list with `category_id`, `problematic` and/or `comment`.
+#'   NULL values are ignored. Any other column is refused: the SET clause is
+#'   built from these names, and approval state belongs to status_approve().
+#' @param conn Open transaction connection, or NULL to use the pool.
 #'
-#' @return Integer count of affected rows (should be 1 if successful, 0 if not found)
-#'
-#' @details
-#' - Removes entity_id and status_id from updates (prevent changing associations)
-#' - Builds dynamic SET clause from provided fields
-#' - Converts logical values to integers for database compatibility
+#' @return Integer count of affected rows
 #'
 #' @examples
 #' \dontrun{
-#' rows <- status_update(42, tibble(category_id = 3, problematic = 1))
+#' rows <- status_update(42, list(category_id = 3, comment = "New evidence"))
 #' }
 #'
 #' @export
-status_update <- function(status_id, updates) {
-  # Convert to tibble if list
-  if (is.list(updates) && !inherits(updates, "data.frame")) {
-    # Remove NULL values before converting to tibble
-    updates <- purrr::compact(updates)
-    updates <- tibble::as_tibble(updates)
-  }
-
-  # Valid columns in ndd_entity_status table (excluding status_id, entity_id)
-  valid_columns <- c("category_id", "problematic", "status_approved", "approving_user_id", "is_active")
-
-  # Keep only valid columns and remove entity_id/status_id (prevent changing associations)
-  updates <- updates %>%
-    dplyr::select(any_of(valid_columns))
-
-  # Check if any fields remain
-  if (ncol(updates) == 0) {
+status_update <- function(status_id, updates, conn = NULL) {
+  updates <- purrr::compact(as.list(updates))
+  if (length(updates) == 0) {
     rlang::abort(
       "No valid fields to update",
-      class = "status_validation_error"
+      class = c("status_validation_error", "validation_error")
     )
   }
 
-  # Convert logical to integer for database compatibility
-  updates <- updates %>%
-    mutate(across(where(is.logical), as.integer))
+  allowed_status_cols <- c("category_id", "problematic", "comment")
+  bad_cols <- setdiff(names(updates), allowed_status_cols)
+  if (length(bad_cols) > 0) {
+    stop_for_bad_request(paste("Disallowed status field(s):", paste(bad_cols, collapse = ", ")))
+  }
 
-  # Build parameterized query: column names from code (safe), values via params
-  col_names <- colnames(updates)
-  set_clause <- paste0(col_names, " = ?", collapse = ", ")
-  update_query <- paste0("UPDATE ndd_entity_status SET ", set_clause, " WHERE status_id = ?")
+  updates <- lapply(updates, function(v) if (is.logical(v)) as.integer(v) else v)
 
-  # Prepare params list: all column values + status_id for WHERE
-  # IMPORTANT: Must unname the list for anonymous (?) placeholders
-  params_list <- unname(as.list(updates[1, ]))
-  params_list <- c(params_list, list(status_id))
-
-  # Execute update
-  affected <- db_execute_statement(update_query, params_list)
-
-  log_debug("Updated status {status_id}, affected {affected} rows")
-
-  return(affected)
+  db_execute_statement(
+    paste0(
+      "UPDATE ndd_entity_status SET ", paste0(names(updates), " = ?", collapse = ", "),
+      ", status_approved = 0, approving_user_id = NULL WHERE status_id = ?"
+    ),
+    c(unname(updates), list(status_id)),
+    conn = conn
+  )
 }
 
-#' Approve or reject status records
+#' Approve or dismiss status records
 #'
-#' @param status_ids Integer or vector of status IDs to approve/reject
-#' @param approving_user_id Integer user ID performing the approval
-#' @param approved Logical, TRUE to approve, FALSE to reject (default: TRUE)
+#' Approving makes a status the entity's one live status (`is_active = 1`,
+#' `status_approved = 1`) and dismisses the entity's other pending statuses.
+#' Dismissing only records who decided. See functions/curation-approval.R.
+#'
+#' @param status_ids Integer or integer vector of status IDs. When approving, at
+#'   most one per entity.
+#' @param approving_user_id Integer user ID of the deciding user
+#' @param approved Logical, TRUE to approve, FALSE to dismiss (default: TRUE)
+#' @param conn Open transaction connection, or NULL to run in an own transaction
 #'
 #' @return Vector of status_ids that were processed
 #'
-#' @details
-#' When approved = TRUE:
-#' - Gets entity_ids for the statuses being approved
-#' - Resets is_active = 0 for all statuses of same entities (within transaction)
-#' - Sets is_active = 1, status_approved = 1, approving_user_id for these statuses
-#'
-#' When approved = FALSE:
-#' - Sets status_approved = 0, approving_user_id
-#'
-#' Uses db_with_transaction to ensure atomicity.
-#'
 #' @examples
 #' \dontrun{
-#' # Approve single status
 #' status_approve(42, approving_user_id = 7)
-#'
-#' # Approve multiple statuses
-#' status_approve(c(42, 43, 44), approving_user_id = 7)
-#'
-#' # Reject status
 #' status_approve(42, approving_user_id = 7, approved = FALSE)
 #' }
 #'
 #' @export
-status_approve <- function(status_ids, approving_user_id, approved = TRUE) {
-  # Ensure status_ids is a vector
-  status_ids <- as.integer(status_ids)
-
-  if (length(status_ids) == 0) {
-    rlang::abort(
-      "status_ids cannot be empty",
-      class = "status_validation_error"
-    )
-  }
-
-  # Get entity_ids for the statuses being approved
-  status_placeholders <- paste(rep("?", length(status_ids)), collapse = ", ")
-  ndd_entity_status_data <- db_execute_query(
-    paste0("SELECT status_id, entity_id FROM ndd_entity_status WHERE status_id IN (", status_placeholders, ")"),
-    as.list(status_ids)
-  )
-
-  if (nrow(ndd_entity_status_data) == 0) {
-    rlang::abort(
-      "No status records found for provided IDs",
-      class = "status_not_found_error"
-    )
-  }
-
-  # Execute approval/rejection within transaction
-  db_with_transaction(function(txn_conn) {
-    if (approved) {
-      # Get unique entity IDs
-      entity_ids <- unique(ndd_entity_status_data$entity_id)
-      entity_placeholders <- paste(rep("?", length(entity_ids)), collapse = ", ")
-
-      # Reset all statuses for these entities to inactive
-      db_execute_statement(
-        paste0("UPDATE ndd_entity_status SET is_active = 0 WHERE entity_id IN (", entity_placeholders, ")"),
-        as.list(entity_ids),
-        conn = txn_conn
-      )
-
-      # Set the selected statuses to active
-      db_execute_statement(
-        paste0("UPDATE ndd_entity_status SET is_active = 1 WHERE status_id IN (", status_placeholders, ")"),
-        as.list(status_ids),
-        conn = txn_conn
-      )
-
-      # Add approving_user_id
-      db_execute_statement(
-        paste0("UPDATE ndd_entity_status SET approving_user_id = ? WHERE status_id IN (", status_placeholders, ")"),
-        c(list(approving_user_id), as.list(status_ids)),
-        conn = txn_conn
-      )
-
-      # Set status_approved to approved
-      db_execute_statement(
-        paste0("UPDATE ndd_entity_status SET status_approved = 1 WHERE status_id IN (", status_placeholders, ")"),
-        as.list(status_ids),
-        conn = txn_conn
-      )
-
-      # Auto-dismiss other pending statuses for the same entities
-      db_execute_statement(
-        paste0(
-          "UPDATE ndd_entity_status SET approving_user_id = ? ",
-          "WHERE entity_id IN (", entity_placeholders, ") ",
-          "AND status_approved = 0 AND approving_user_id IS NULL ",
-          "AND status_id NOT IN (", status_placeholders, ")"
-        ),
-        c(list(approving_user_id), as.list(entity_ids), as.list(status_ids)),
-        conn = txn_conn
-      )
-
-      log_debug("Approved {length(status_ids)} statuses for {length(entity_ids)} entities")
-    } else {
-      # Rejection: set approving_user_id and status_approved = 0
-      db_execute_statement(
-        paste0("UPDATE ndd_entity_status SET approving_user_id = ? WHERE status_id IN (", status_placeholders, ")"),
-        c(list(approving_user_id), as.list(status_ids)),
-        conn = txn_conn
-      )
-
-      db_execute_statement(
-        paste0("UPDATE ndd_entity_status SET status_approved = 0 WHERE status_id IN (", status_placeholders, ")"),
-        as.list(status_ids),
-        conn = txn_conn
-      )
-
-      log_debug("Rejected {length(status_ids)} statuses")
-    }
-
-    # Sync re-review approval flag atomically within this transaction
-    sync_rereview_approval(
-      status_ids = status_ids,
-      approving_user_id = approving_user_id,
-      conn = txn_conn
-    )
-  })
-
-  return(status_ids)
-}
-
-#' Update re-review status when status is created
-#'
-#' @param entity_id Integer entity ID
-#' @param status_id Integer status ID
-#'
-#' @return Integer count of affected rows
-#'
-#' @details
-#' Used when creating status in re-review context.
-#' Marks the re-review as having saved status.
-#'
-#' @examples
-#' \dontrun{
-#' rows <- status_update_re_review_status(5, 42)
-#' }
-#'
-#' @export
-status_update_re_review_status <- function(entity_id, status_id) {
-  affected <- db_execute_statement(
-    "UPDATE re_review_entity_connect SET re_review_status_saved = 1, status_id = ?
-     WHERE entity_id = ?",
-    list(status_id, entity_id)
-  )
-
-  log_debug("Updated re_review_entity_connect for entity {entity_id}, affected {affected} rows")
-
-  return(affected)
+status_approve <- function(status_ids, approving_user_id, approved = TRUE, conn = NULL) {
+  curation_decide_rows("status", status_ids, approving_user_id, approved, conn = conn)
 }

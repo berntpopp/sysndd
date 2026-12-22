@@ -14,6 +14,9 @@ source_api_file("functions/publication-write-preparation.R", local = FALSE)
 if (!exists("genereviews_from_pmid", mode = "function")) {
   genereviews_from_pmid <- function(...) FALSE
 }
+source_api_file("functions/curation-approval.R", local = FALSE)
+source_api_file("functions/curation-write-target.R", local = FALSE)
+source_api_file("functions/review-write-payload.R", local = FALSE)
 source_api_file("functions/review-repository.R", local = FALSE)
 source_api_file("functions/publication-repository.R", local = FALSE)
 source_api_file("functions/phenotype-repository.R", local = FALSE)
@@ -98,9 +101,19 @@ ensure_review_write_atomicity_schema <- function() {
     "CREATE TABLE IF NOT EXISTS re_review_entity_connect (
       re_review_entity_id INT NOT NULL AUTO_INCREMENT,
       entity_id INT DEFAULT NULL,
+      re_review_batch INT DEFAULT NULL,
       re_review_review_saved TINYINT DEFAULT NULL,
+      re_review_submitted TINYINT DEFAULT NULL,
+      re_review_approved TINYINT DEFAULT NULL,
+      approving_user_id INT DEFAULT NULL,
+      status_id INT DEFAULT NULL,
       review_id INT DEFAULT NULL,
       PRIMARY KEY (re_review_entity_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+    "CREATE TABLE IF NOT EXISTS re_review_assignment (
+      assignment_id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      user_id INT NOT NULL,
+      re_review_batch INT DEFAULT NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
   )
 
@@ -213,9 +226,16 @@ review_write_seed <- function(conn, marker) {
   )
   DBI::dbExecute(
     conn,
-    "INSERT INTO re_review_entity_connect (entity_id, re_review_review_saved, review_id)
-     VALUES (?, 0, NULL)",
-    params = list(entity_id)
+    "INSERT INTO re_review_entity_connect
+       (entity_id, re_review_batch, re_review_review_saved, re_review_approved, review_id)
+     VALUES (?, ?, 0, 0, NULL)",
+    params = list(entity_id, entity_id)
+  )
+  # A Reviewer may only save re-reviews from a batch assigned to them.
+  DBI::dbExecute(
+    conn,
+    "INSERT INTO re_review_assignment (user_id, re_review_batch) VALUES (?, ?)",
+    params = list(user_id, entity_id)
   )
 
   list(
@@ -227,6 +247,13 @@ review_write_seed <- function(conn, marker) {
   )
 }
 
+# Runs the whole mutation and then a failing statement on the same connection, so
+# a test can assert that everything before it is rolled back.
+review_write_mutate_then_fail <- function(prepared, txn_conn, ...) {
+  review_write_mutate(prepared, txn_conn, ...)
+  db_execute_statement("INSERT INTO no_such_table VALUES (1)", conn = txn_conn)
+}
+
 review_write_call <- function(conn, fixture, method, review_data) {
   svc_review_write(
     method = method,
@@ -236,8 +263,8 @@ review_write_call <- function(conn, fixture, method, review_data) {
       publication_type = "additional_references"
     ),
     phenotypes = tibble::tibble(
-      phenotype_id = rep(fixture$phenotype_id, 2L),
-      modifier_id = c(1L, 1L)
+      phenotype_id = fixture$phenotype_id,
+      modifier_id = 1L
     ),
     variation_ontology = tibble::tibble(
       vario_id = fixture$vario_id,
@@ -246,7 +273,8 @@ review_write_call <- function(conn, fixture, method, review_data) {
     re_review = TRUE,
     direct_approval = FALSE,
     review_user_id = fixture$user_id,
-    db = conn
+    db = conn,
+    mutation_fn = review_write_mutate_then_fail
   )
 }
 
@@ -323,14 +351,15 @@ review_write_save <- function(conn, fixture, synopsis, variation_ontology,
     direct_approval = direct_approval,
     review_user_id = fixture$user_id,
     db = conn,
+    user_role = "Curator",
     mutation_fn = mutation_fn
   )
 }
 
 #' Insert an existing PRIMARY + APPROVED review for the fixture's entity.
 #'
-#' This is the review the public is served from, so a PUT editing it DOES
-#' determine the served term set and its omissions legitimately reject.
+#' This is the review the public is served from. A PUT on it creates a new draft
+#' and leaves it alone, unless the save is approved directly.
 review_write_seed_primary_approved_review <- function(conn, fixture, synopsis) {
   DBI::dbExecute(
     conn,
@@ -355,7 +384,7 @@ if (isTRUE(review_write_atomicity_db_ready)) {
   ensure_review_write_atomicity_schema()
 }
 
-test_that("POST review write rolls back review, publication join, ontology joins, and re-review marker when phenotype insert fails", {
+test_that("POST review write rolls back review, publication join, ontology joins, and re-review marker when a late statement fails", {
   skip_if_no_test_db()
   with_test_db_transaction({
     conn <- getOption(".test_db_con")
@@ -406,7 +435,7 @@ test_that("POST review write rolls back review, publication join, ontology joins
   })
 })
 
-test_that("PUT review write preserves existing review and joins when phenotype replacement fails", {
+test_that("PUT review write preserves existing review and joins when a late statement fails", {
   skip_if_no_test_db()
   with_test_db_transaction({
     conn <- getOption(".test_db_con")
@@ -766,8 +795,7 @@ test_that("#608 (I2): review_write_save_determines_served_set() is TRUE for a pr
     draft_id <- as.integer(DBI::dbGetQuery(conn, "SELECT LAST_INSERT_ID() AS id")$id[[1L]])
 
     # The is_primary + review_approved branch, exercised directly against real
-    # rows. The PUT-path test below explains why this branch cannot be reached
-    # through a plain review save.
+    # rows: a plain save always writes a draft, so it never gets here.
     expect_true(review_write_save_determines_served_set(approved_id, FALSE, conn))
     expect_false(review_write_save_determines_served_set(draft_id, FALSE, conn))
     # direct_approval short-circuits before the query, so it holds even for a draft.
@@ -777,7 +805,7 @@ test_that("#608 (I2): review_write_save_determines_served_set() is TRUE for a pr
   })
 })
 
-test_that("#608 (I2): a plain PUT editing the live review does NOT reject, because review_update() un-approves the review it just edited", {
+test_that("#608 (I2): a plain PUT on the live review leaves it served and does NOT reject, because the edit is a new draft", {
   skip_if_no_test_db()
   with_test_db_transaction({
     conn <- getOption(".test_db_con")
@@ -801,18 +829,23 @@ test_that("#608 (I2): a plain PUT editing the live review does NOT reject, becau
 
     expect_identical(result$status, 200L)
 
-    # Verified empirically: review_update() unconditionally runs
-    # `UPDATE ndd_entity_review SET review_approved = 0` (and clears
-    # approving_user_id) after the edit -- an edited review needs re-approval.
-    # So by the time the predicate runs, this save is NO LONGER the served set,
-    # and the omission must not reject. Nothing is being served for this entity
-    # either, so no term can read as curator-authored in the meantime.
+    # The live review still serves the term, so rejecting its assertion here
+    # would make the term read as curator-authored.
+    expect_false(result$entry$review_id[[1L]] == review_id)
     served <- DBI::dbGetQuery(
       conn,
-      "SELECT is_primary, review_approved FROM ndd_entity_review WHERE review_id = ?",
+      "SELECT synopsis, is_primary, review_approved FROM ndd_entity_review WHERE review_id = ?",
       params = list(review_id)
     )
-    expect_equal(as.integer(served$review_approved), 0L)
+    expect_equal(as.integer(served$is_primary), 1L)
+    expect_equal(as.integer(served$review_approved), 1L)
+    expect_equal(served$synopsis, "review-write-provenance-live-review")
+    expect_equal(
+      review_write_count(
+        conn, "ndd_review_variation_ontology_connect", "review_id = ?", list(review_id)
+      ),
+      1L
+    )
 
     assertion <- review_write_assertion_row(conn, fixture)
     expect_equal(assertion$state, "active_unconfirmed")
@@ -844,7 +877,8 @@ test_that("#608 (I2): a PUT with direct approval that omits a term DOES reject i
     # provenance state agree.
     expect_equal(
       review_write_count(
-        conn, "ndd_review_variation_ontology_connect", "review_id = ?", list(review_id)
+        conn, "ndd_review_variation_ontology_connect",
+        "review_id = ?", list(result$entry$review_id[[1L]])
       ),
       0L
     )
@@ -890,10 +924,8 @@ test_that("REGRESSION #608 END TO END (PUT path): resubmitting a term with no pr
       params = list(review_id, fixture$entity_id, fixture$vario_id)
     )
 
-    # The PUT branch additionally runs the review_id-ownership check and
-    # variation_ontology_replace_for_review(); the reconciliation must behave
-    # identically to POST. This save DOES determine the served set, so the
-    # resubmitted term is the interesting case: still not promoted.
+    # A PUT on the approved review stores a draft; the reconciliation must behave
+    # identically to POST: the resubmitted term is not promoted.
     result <- review_write_save(
       conn, fixture, "review-write-provenance-put-no-action",
       variation_ontology = tibble::tibble(vario_id = fixture$vario_id, modifier_id = 1L),
@@ -909,7 +941,8 @@ test_that("REGRESSION #608 END TO END (PUT path): resubmitting a term with no pr
     expect_equal(
       review_write_count(
         conn, "ndd_review_variation_ontology_connect",
-        "review_id = ? AND vario_id = ? AND modifier_id = 1", list(review_id, fixture$vario_id)
+        "review_id = ? AND vario_id = ? AND modifier_id = 1",
+        list(result$entry$review_id[[1L]], fixture$vario_id)
       ),
       1L
     )
@@ -1241,10 +1274,9 @@ test_that("SECURITY #613: a PUT save cannot smuggle is_primary / review_approved
       conn, fixture, "review-write-613-escalation-original", "original comment"
     )
 
-    # `review_update()`'s own allowlist permits all three columns, because
-    # svc_review_update() and the approval path need them. Forwarding the client
-    # body into it would therefore let a Reviewer approve their own review and
-    # make it primary, bypassing the Curator gate on /api/review/approve.
+    # Forwarding the client body into a repository write would let a Reviewer
+    # approve their own review and make it primary, bypassing the Curator gate on
+    # /api/review/approve.
     result <- review_write_endpoint_save(
       conn, fixture, "PUT",
       review_write_endpoint_review_data(
@@ -1257,10 +1289,8 @@ test_that("SECURITY #613: a PUT save cannot smuggle is_primary / review_approved
     expect_identical(result$status, 200L)
 
     row <- review_write_review_row(conn, review_id)
-    # is_primary is the load-bearing assertion: review_update() unconditionally
-    # runs `SET review_approved = 0` and `SET approving_user_id = NULL` after the
-    # edit, so those two would be reset even if smuggled -- is_primary would
-    # genuinely persist as 1.
+    # is_primary is the load-bearing assertion: review_update() always resets the
+    # other two, is_primary would persist.
     expect_equal(as.integer(row$is_primary), 0L)
     expect_equal(as.integer(row$review_approved), 0L)
     expect_true(is.na(row$approving_user_id))

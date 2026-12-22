@@ -22,14 +22,23 @@
 #' Preserves the security-critical allowlist: only columns surviving
 #' `re_review_filter_submit_fields()` (SECURITY #2) reach the SET clause,
 #' and params are `unname()`d for the anonymous `?` placeholders.
-svc_re_review_submit <- function(submit_data) {
+#'
+#' A Reviewer may submit only rows assigned to them, and may not take a
+#' submission back: that is the Curator-gated `unsubmit` route.
+svc_re_review_submit <- function(submit_data, user_id, user_role) {
   fields_to_update <- names(submit_data)[names(submit_data) != "re_review_entity_id"]
   fields_to_update <- re_review_filter_submit_fields(fields_to_update)
+  re_review_require_access(submit_data$re_review_entity_id, user_id, user_role)
+
+  submitting <- isTRUE(suppressWarnings(as.integer(submit_data$re_review_submitted)) == 1L)
+  if (!submitting && !curation_is_curator(user_role)) {
+    stop_for_forbidden("Only a Curator can take back a submitted re-review.")
+  }
 
   # #708: only a saved review is submittable (saving it unchanged records
   # "checked, nothing to change"). The flag only ever goes 0 -> 1, so this
   # check-then-write cannot race into a wrong submit.
-  if (isTRUE(as.integer(submit_data$re_review_submitted) == 1L)) {
+  if (submitting) {
     saved <- db_execute_query(
       "SELECT re_review_review_saved FROM re_review_entity_connect WHERE re_review_entity_id = ?",
       list(submit_data$re_review_entity_id)
@@ -58,12 +67,14 @@ svc_re_review_unsubmit <- function(re_review_id) {
 
 #' `PUT refuse/<id>` body: validate id, delegate to
 #' `refuse_re_review_entity()`, and map a non-200 service result to the
-#' matching classed RFC 9457 error.
-svc_re_review_refuse <- function(re_review_id, user_id, reason) {
+#' matching classed RFC 9457 error. A Reviewer may refuse only rows assigned to
+#' them.
+svc_re_review_refuse <- function(re_review_id, user_id, user_role, reason) {
   re_review_id <- as.integer(re_review_id)
   if (is.na(re_review_id)) {
     stop_for_bad_request("re_review_id must be an integer")
   }
+  re_review_require_access(re_review_id, user_id, user_role, conn = pool)
 
   result <- refuse_re_review_entity(
     re_review_entity_id = re_review_id,
@@ -90,42 +101,76 @@ svc_re_review_refuse_clear <- function(re_review_id) {
   list(message = result$message, entry = result$entry)
 }
 
-#' `PUT approve/<id>` body: look up the connect row, 404 if missing,
-#' otherwise delegate to `status_approve()` / `review_approve()`.
+#' `PUT approve/<id>` body: approve the ticked parts of one re-review.
+#'
+#' TRUE approves that part. FALSE or missing leaves it untouched: an unticked
+#' switch means "not decided here", never "take the live record down". Drafts are
+#' dismissed on the approval pages, which say so.
+#'
+#' Both parts, their provenance and the re-review flag commit together.
 svc_re_review_approve <- function(re_review_id, status_ok, review_ok, user_id, res, pool) {
-  status_ok <- as.logical(status_ok)
-  review_ok <- as.logical(review_ok)
-  re_review_id <- as.integer(re_review_id)
+  status_ok <- isTRUE(as.logical(status_ok))
+  review_ok <- isTRUE(as.logical(review_ok))
+  re_review_id <- suppressWarnings(as.integer(re_review_id))
+  if (length(re_review_id) != 1L || is.na(re_review_id)) {
+    stop_for_bad_request("re_review_id must be an integer")
+  }
+  if (!status_ok && !review_ok) {
+    stop_for_bad_request("Select the review, the status or both to approve.")
+  }
 
-  re_review_entity_connect_data <- pool %>%
-    tbl("re_review_entity_connect") %>%
-    dplyr::filter(re_review_entity_id == re_review_id) %>%
-    collect()
-
-  if (nrow(re_review_entity_connect_data) == 0) {
+  # Read before the transaction so its first statement can be the entity lock.
+  found <- db_execute_query(
+    "SELECT entity_id FROM re_review_entity_connect WHERE re_review_entity_id = ?",
+    list(re_review_id),
+    conn = pool
+  )
+  if (nrow(found) == 0) {
     res$status <- 404L
     return(list(error = "Re-review record not found"))
   }
 
-  status_approve(
-    re_review_entity_connect_data$status_id,
-    user_id,
-    approved = status_ok
-  )
-  # #612: through the approval SERVICE, not the repository. Approving a
-  # re-review publishes a term set exactly like any other approval, so it must
-  # run the same provenance reconciliation in the same transaction -- otherwise
-  # a re-review that drops a term leaves its assertion active_unconfirmed, and
-  # one that adds a previously-dismissed term serves it with no provenance at
-  # all.
-  svc_approval_review_approve(
-    re_review_entity_connect_data$review_id,
-    user_id,
-    approve = review_ok,
-    pool = pool
-  )
+  approved <- db_write_transaction(pool, "re_review_approve", fn = function(conn) {
+    curation_lock_entities(found$entity_id, conn)
+    row <- db_execute_query(
+      paste(
+        "SELECT review_id, status_id, re_review_approved FROM re_review_entity_connect",
+        "WHERE re_review_entity_id = ? FOR UPDATE"
+      ),
+      list(re_review_id),
+      conn = conn
+    )
+    # A finished re-review must not be replayed: its review or status may have
+    # been replaced by newer curation since.
+    if (nrow(row) == 0L || isTRUE(as.integer(row$re_review_approved[[1L]]) == 1L)) {
+      return(FALSE)
+    }
 
-  list(message = "Re-review approved successfully")
+    # Through the approval SERVICES, not the repositories (#612): approving a
+    # re-review publishes a term set exactly like any other approval, so it must
+    # run the same provenance reconciliation in the same transaction.
+    if (status_ok) {
+      if (is.na(row$status_id[[1L]])) stop_for_bad_request("This re-review has no status to approve.")
+      svc_approval_status_approve(row$status_id[[1L]], user_id, approve = TRUE, pool = conn)
+    }
+    if (review_ok) {
+      if (is.na(row$review_id[[1L]])) stop_for_bad_request("This re-review has no review to approve.")
+      svc_approval_review_approve(row$review_id[[1L]], user_id, approve = TRUE, pool = conn)
+    }
+    TRUE
+  })
+
+  if (!approved) {
+    res$status <- 409L
+    return(list(error = "This re-review has already been approved."))
+  }
+
+  parts <- c("review", "status")[c(review_ok, status_ok)]
+  list(
+    message = paste0("Re-review approved successfully (", paste(parts, collapse = " and "), ")."),
+    review_approved = review_ok,
+    status_approved = status_ok
+  )
 }
 
 #' `GET batch/apply` body: email curators a new-batch request on behalf
@@ -176,19 +221,7 @@ svc_re_review_batch_assign <- function(user_id_assign, res, pool) {
     return(list(error = "User account does not exist."))
   }
 
-  re_review_assignment <- pool %>%
-    tbl("re_review_assignment") %>%
-    dplyr::select(re_review_batch)
-
-  re_review_entity_connect <- pool %>%
-    tbl("re_review_entity_connect") %>%
-    dplyr::select(re_review_batch) %>%
-    anti_join(re_review_assignment, by = c("re_review_batch")) %>%
-    collect() %>%
-    unique() %>%
-    summarize(re_review_batch = min(re_review_batch))
-
-  re_review_batch_next <- re_review_entity_connect$re_review_batch
+  re_review_batch_next <- re_review_next_open_batch(pool)
 
   if (is.na(re_review_batch_next)) {
     res$status <- 409
@@ -289,8 +322,8 @@ svc_re_review_batch_reassign <- function(re_review_batch, user_id, pool) {
 }
 
 #' `PUT batch/archive` body.
-svc_re_review_batch_archive <- function(re_review_batch, pool) {
-  batch_archive(as.integer(re_review_batch), pool)
+svc_re_review_batch_archive <- function(re_review_batch, user_id, pool) {
+  batch_archive(as.integer(re_review_batch), user_id, pool)
 }
 
 #' `PUT entities/assign` body: validate the required fields, then

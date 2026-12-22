@@ -6,11 +6,10 @@
 # --------------------
 # Write reconciliation gates its REJECTION edges on
 # review_write_save_determines_served_set(): a Reviewer's draft omission must not
-# suppress provenance for terms the approved review is still serving. But
-# review_update() unconditionally sets review_approved = 0
-# (functions/review-repository.R), so on the ordinary
-# edit-then-approve-separately workflow that gate never opens. The term stops
-# being served, yet its assertion stays active_unconfirmed -- the safe direction,
+# suppress provenance for terms the approved review is still serving. An edit is
+# a separate, unapproved draft, so on the ordinary edit-then-approve-separately
+# workflow that gate never opens. After the approval the term stops being
+# served, yet its assertion stays active_unconfirmed -- the safe direction,
 # but the suggestion-suppression signal is lost and the curation queue keeps
 # offering a term nobody serves.
 #
@@ -311,153 +310,97 @@ test_that("the stub helper restores what it replaced", {
 # svc_approval_review_approve() -- the hook's call site
 # ---------------------------------------------------------------------------
 
-test_that("approving a review reconciles each affected entity exactly once", {
-  reconciled <- integer()
-  approved <- NULL
-  entity_sql <- NULL
-  mock_module(env = environment(), bindings = list(
-    review_approve = function(review_ids, approving_user_id, approved = TRUE, conn = NULL) {
-      approved <<- review_ids
-      review_ids
+# The database half is covered in test-integration-curation-approval.R and
+# test-integration-curation-copy-on-write.R; these pin the orchestration.
+approval_stubs <- function(log, owners = tibble::tibble(id = 42L, entity_id = 11L),
+                           reconcile = NULL) {
+  record <- function(what, value, conn) {
+    log$calls[[length(log$calls) + 1L]] <- list(what = what, value = value, conn = conn)
+  }
+  list(
+    curation_rows_owner = function(kind, ids, conn = NULL) owners,
+    curation_lock_entities = function(entity_ids, conn) record("lock", entity_ids, conn),
+    curation_decide_rows = function(kind, ids, approving_user_id, approved = TRUE, conn = NULL) {
+      record("decide", ids, conn)
+      ids
     },
-    db_execute_query = function(sql, params = list(), conn = NULL) {
-      entity_sql <<- sql
-      # One review can only belong to one entity, but "all" spans many, and a
-      # single entity can own several of them -- hence DISTINCT plus unique().
-      data.frame(entity_id = c(11L, 11L, 12L))
+    db_write_transaction = function(db, savepoint, fn, ...) {
+      record("transaction", savepoint, db)
+      fn("inner-connection")
     },
-    db_with_savepoint_or_transaction = function(db, savepoint, fn, ...) fn(db),
-    variation_provenance_reconcile_on_approval = function(entity_id, review_user_id,
-                                                          conn = NULL) {
-      reconciled <<- c(reconciled, as.integer(entity_id))
-      0L
-    }
+    variation_provenance_reconcile_on_approval = reconcile %||%
+      function(entity_id, review_user_id, conn = NULL) {
+        record("reconcile", entity_id, conn)
+        0L
+      }
+  )
+}
+
+call_values <- function(log, what) {
+  lapply(Filter(function(call) call$what == what, log$calls), `[[`, "value")
+}
+
+test_that("approving reviews reconciles each affected entity exactly once", {
+  log <- new.env()
+  mock_module(env = environment(), bindings = approval_stubs(
+    log, owners = tibble::tibble(id = c(43L, 42L), entity_id = c(12L, 11L))
   ))
 
-  result <- svc_approval_review_approve(42L, user_id = 7L, approve = TRUE, pool = NULL)
+  result <- svc_approval_review_approve(c(42L, 43L), user_id = 7L, approve = TRUE, pool = "pool")
 
   expect_equal(result$status, 200)
-  expect_equal(sort(reconciled), c(11L, 12L))
-  expect_equal(approved, 42L)
-  expect_match(entity_sql, "DISTINCT", fixed = TRUE)
-  # Bound, never interpolated.
-  expect_false(grepl("42", entity_sql, fixed = TRUE))
+  expect_setequal(result$entry, c(42L, 43L))
+  expect_equal(unlist(call_values(log, "reconcile")), c(11L, 12L))
+  expect_setequal(call_values(log, "decide")[[1L]], c(42L, 43L))
 })
 
-test_that("unapproving a review reconciles nothing", {
-  # Unapproving does not establish a served set, so it must not retire anything.
-  called <- FALSE
-  mock_module(env = environment(), bindings = list(
-    review_approve = function(review_ids, ...) review_ids,
-    db_execute_query = function(...) data.frame(entity_id = 11L),
-    db_with_savepoint_or_transaction = function(db, savepoint, fn, ...) fn(db),
-    variation_provenance_reconcile_on_approval = function(...) {
-      called <<- TRUE
-      0L
-    }
-  ))
-
-  svc_approval_review_approve(42L, user_id = 7L, approve = FALSE, pool = NULL)
-  expect_false(called)
+test_that("dismissing a review reconciles nothing", {
+  # A dismissal does not establish a served set, so it must not retire anything.
+  log <- new.env()
+  mock_module(env = environment(), bindings = approval_stubs(log))
+  svc_approval_review_approve(42L, user_id = 7L, approve = FALSE, pool = "pool")
+  expect_length(call_values(log, "decide"), 1L)
+  expect_length(call_values(log, "reconcile"), 0L)
 })
 
-test_that("approval and reconciliation run inside ONE transaction scope", {
+test_that("approval and reconciliation run inside ONE transaction, entity lock first", {
   # A reconciliation failure must roll the approval back, or the entity is left
   # serving terms whose provenance disagrees with what it serves.
-  scoped <- character()
-  inner_conn <- structure(list(), class = "FakeConn")
-  seen_conns <- list()
-  mock_module(env = environment(), bindings = list(
-    review_approve = function(review_ids, approving_user_id, approved = TRUE, conn = NULL) {
-      seen_conns$approve <<- conn
-      review_ids
-    },
-    db_execute_query = function(sql, params = list(), conn = NULL) {
-      seen_conns$query <<- conn
-      data.frame(entity_id = 11L)
-    },
-    db_with_savepoint_or_transaction = function(db, savepoint, fn, ...) {
-      scoped <<- c(scoped, savepoint)
-      fn(inner_conn)
-    },
-    variation_provenance_reconcile_on_approval = function(entity_id, review_user_id,
-                                                          conn = NULL) {
-      seen_conns$reconcile <<- conn
-      0L
-    }
-  ))
+  log <- new.env()
+  mock_module(env = environment(), bindings = approval_stubs(log))
+  svc_approval_review_approve(42L, user_id = 7L, approve = TRUE, pool = "pool")
 
-  svc_approval_review_approve(42L, user_id = 7L, approve = TRUE, pool = NULL)
-
-  expect_length(scoped, 1L)
-  expect_identical(seen_conns$approve, inner_conn)
-  expect_identical(seen_conns$query, inner_conn)
-  expect_identical(seen_conns$reconcile, inner_conn)
+  expect_equal(
+    vapply(log$calls, `[[`, character(1), "what"),
+    c("transaction", "lock", "decide", "reconcile")
+  )
+  inside <- vapply(log$calls[-1L], `[[`, character(1), "conn")
+  expect_true(all(inside == "inner-connection"))
 })
 
 test_that("a reconciliation failure propagates so the scope can roll back", {
-  mock_module(env = environment(), bindings = list(
-    review_approve = function(review_ids, ...) review_ids,
-    db_execute_query = function(...) data.frame(entity_id = 11L),
-    db_with_savepoint_or_transaction = function(db, savepoint, fn, ...) fn(db),
-    variation_provenance_reconcile_on_approval = function(...) stop("reconcile boom")
+  log <- new.env()
+  mock_module(env = environment(), bindings = approval_stubs(
+    log, reconcile = function(...) stop("reconcile boom")
   ))
-
   expect_error(
-    svc_approval_review_approve(42L, user_id = 7L, approve = TRUE, pool = NULL),
+    svc_approval_review_approve(42L, user_id = 7L, approve = TRUE, pool = "pool"),
     "reconcile boom"
   )
 })
 
-test_that("a vector of review ids no longer trips the length-1 'all' check", {
-  # `if (as.character(c(42, 43)) == "all")` raises "the condition has length > 1",
-  # so this function's DOCUMENTED multi-id support has never worked. The
-  # per-entity reconciliation loop depends on it.
-  approved <- NULL
-  mock_module(env = environment(), bindings = list(
-    review_approve = function(review_ids, approving_user_id, approved = TRUE, conn = NULL) {
-      approved <<- review_ids
-      review_ids
-    },
-    db_execute_query = function(...) data.frame(entity_id = 11L),
-    db_with_savepoint_or_transaction = function(db, savepoint, fn, ...) fn(db),
-    variation_provenance_reconcile_on_approval = function(...) 0L
-  ))
-
-  result <- svc_approval_review_approve(c(42L, 43L), user_id = 7L, approve = TRUE, pool = NULL)
-
-  expect_equal(result$status, 200)
-  expect_equal(approved, c(42L, 43L))
-  expect_equal(result$entry, c(42L, 43L))
-})
-
-test_that("null inputs still short-circuit with a 400 before any transaction", {
-  scoped <- FALSE
-  mock_module(env = environment(), bindings = list(
-    db_with_savepoint_or_transaction = function(db, savepoint, fn, ...) {
-      scoped <<- TRUE
-      fn(db)
-    }
-  ))
-
-  result <- svc_approval_review_approve(NULL, user_id = 7L, approve = TRUE, pool = NULL)
-  expect_equal(result$status, 400)
-  expect_false(scoped)
-})
-
-test_that("an empty pending set returns OK without opening a transaction", {
-  scoped <- FALSE
-  mock_module(env = environment(), bindings = list(
-    db_with_savepoint_or_transaction = function(db, savepoint, fn, ...) {
-      scoped <<- TRUE
-      fn(db)
-    }
-  ))
-
-  result <- svc_approval_review_approve(integer(0), user_id = 7L, approve = TRUE, pool = NULL)
-  expect_equal(result$status, 200)
-  expect_equal(result$entry, integer(0))
-  expect_false(scoped)
+test_that("bad input and an empty id set never open a transaction", {
+  log <- new.env()
+  mock_module(env = environment(), bindings = approval_stubs(log))
+  approve <- function(id, decision = TRUE) {
+    svc_approval_review_approve(id, user_id = 7L, approve = decision, pool = "pool")
+  }
+  expect_equal(approve(NULL)$status, 400)
+  expect_equal(approve(42L, NA)$status, 400)
+  empty <- approve(integer(0))
+  expect_equal(empty$status, 200)
+  expect_equal(empty$entry, integer(0))
+  expect_length(log$calls, 0L)
 })
 
 

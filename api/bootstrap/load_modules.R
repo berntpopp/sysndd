@@ -108,8 +108,13 @@ bootstrap_load_modules <- function() {
     "functions/nddscore-repository.R",
     "functions/nddscore-admin-endpoint-helpers.R",
     "functions/entity-repository.R",
+    # Shared rules of the curation write path: which row is live, and which row
+    # an edit may write to. Used by the review and status repositories/services.
+    "functions/curation-approval.R",
+    "functions/curation-write-target.R",
     "functions/review-repository.R",
     "functions/review-literature-parsing.R",
+    "functions/review-write-payload.R",
     "functions/publication-write-preparation.R",
     "functions/status-repository.R",
     "functions/re-review-sync.R",
@@ -260,14 +265,14 @@ bootstrap_load_modules <- function() {
   service_files <- c(
     "services/auth-service.R",
     "services/user-service.R",
-    "services/status-service.R",
     "services/metadata-vocabulary-service.R",
     "services/search-service.R",
     "services/entity-service.R",
     "services/entity-creation-service.R",
     "services/entity-rename-service.R",
-    "services/review-service.R",
     "services/review-write-service.R",
+    # Uses review_write_validate_lookup_ids() from the review write service.
+    "services/status-write-service.R",
     "services/genereviews-service.R",
     "services/approval-service.R",
     "services/re-review-selection-service.R",
