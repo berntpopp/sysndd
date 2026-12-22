@@ -69,11 +69,14 @@ svc_re_review_table_query <- function(filter, curate, refused, requesting_user_i
       )
     }
 
-  re_review_assignment <- pool %>%
+  # The assignment only decides which batches show up. A batch can have more than
+  # one, so join its number once: one row per re-review entity.
+  assigned_batches <- pool %>%
     tbl("re_review_assignment") %>%
     {
       if (scope_to_user) dplyr::filter(., user_id == requesting_user_id) else .
-    }
+    } %>%
+    dplyr::distinct(re_review_batch)
 
   ndd_entity_view <- pool %>%
     tbl("ndd_entity_view")
@@ -125,7 +128,7 @@ svc_re_review_table_query <- function(filter, curate, refused, requesting_user_i
     )
 
   re_review_user_list_lazy <- re_review_entity_connect %>%
-    inner_join(re_review_assignment, by = c("re_review_batch")) %>%
+    inner_join(assigned_batches, by = c("re_review_batch")) %>%
     dplyr::select(
       re_review_entity_id,
       entity_id,
