@@ -20,7 +20,7 @@ mcp_analysis_source_services <- function() {
 }
 
 source_mcp_analysis_repository <- function() {
-  mcp_analysis_source_file("functions/mcp-analysis-cache-repository.R")
+  mcp_analysis_source_file("functions/mcp-search-repository.R")
   mcp_analysis_source_file("functions/mcp-analysis-repository.R")
 }
 

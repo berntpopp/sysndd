@@ -29,6 +29,47 @@ mcp_search_token_filter <- function(columns, token_like) {
   list(sql = paste(filters, collapse = " OR "), params = params)
 }
 
+# Relevance of each match tier. The SQL candidate order and the R ranking both
+# read this table, so a LIMIT never cuts a row that would have ranked higher.
+MCP_SEARCH_TIER_SCORES <- c(
+  exact_identifier = 1000,
+  exact_label = 900,
+  alias = 850,
+  previous = 850,
+  phrase = 750,
+  prefix = 650,
+  synonym = 600,
+  contains = 250
+)
+
+#' Escape LIKE wildcards so that `%`, `_` and `\` in user input match literally.
+mcp_search_escape_like <- function(value) {
+  gsub("([\\\\%_])", "\\\\\\1", as.character(value), perl = TRUE)
+}
+
+mcp_search_contains_pattern <- function(value) {
+  paste0("%", mcp_search_escape_like(value), "%")
+}
+
+#' Candidate ORDER BY for a search statement that selects id, label,
+#' description and match_tier: best tier first, then most matched tokens.
+#' `columns` are the source expressions behind id, label and description.
+mcp_search_candidate_order <- function(columns, token_like) {
+  tiers <- names(sort(MCP_SEARCH_TIER_SCORES, decreasing = TRUE))
+  terms <- sprintf("FIELD(match_tier, %s)", paste0("'", tiers, "'", collapse = ", "))
+  if (length(token_like) > 0L) {
+    haystack <- sprintf("UPPER(CONCAT_WS(' ', %s))", paste(columns, collapse = ", "))
+    terms <- c(terms, sprintf(
+      "(%s) DESC",
+      paste(rep(sprintf("(%s LIKE UPPER(?))", haystack), length(token_like)), collapse = " + ")
+    ))
+  }
+  list(
+    sql = paste("ORDER BY", paste(c(terms, "label", "id"), collapse = ", ")),
+    params = as.list(token_like)
+  )
+}
+
 mcp_rank_search_candidates <- function(rows, query_tokens = NULL, query = NULL) {
   if (is.null(rows) || nrow(rows) == 0L) {
     return(tibble::as_tibble(rows %||% tibble::tibble()))
@@ -59,19 +100,9 @@ mcp_rank_search_candidates <- function(rows, query_tokens = NULL, query = NULL) 
   ranked$score <- vapply(seq_len(nrow(ranked)), function(i) {
     tier <- as.character(ranked$match_tier[[i]] %||% "contains")
     token_matches <- ranked$token_matches[[i]]
-    switch(tier,
-      exact_identifier = 1000,
-      exact_label = 900,
-      alias = 850,
-      previous = 850,
-      alias_symbol = 850,
-      previous_symbol = 850,
-      phrase = 750,
-      prefix = 650,
-      token_overlap = 400 + 25 * token_matches,
-      contains = 250,
-      100
-    )
+    if (identical(tier, "token_overlap")) return(400 + 25 * token_matches)
+    score <- unname(MCP_SEARCH_TIER_SCORES[tier])
+    if (is.na(score)) 100 else score
   }, numeric(1))
 
   ranked <- ranked[order(-ranked$score, ranked$type, ranked$label, ranked$id), , drop = FALSE]
