@@ -218,6 +218,10 @@ Clearing a refusal changes no review and no status.
   together; see the note above.
 - **A Reviewer is missing from Assign to.** The account is not approved yet or has the
   Viewer or Administrator role. Only Reviewer and Curator accounts are offered. See [Approve user accounts](curator-users.qmd).
+- **A batch cannot be reassigned or recalculated.** The dialog stays open and the message
+  gives the reason, for example that the batch is archived or that somebody has started it.
+- **I approved only one part of a re-review.** That closes the re-review. The draft of the
+  other part waits in [Approve reviews and statuses](curator-approve.qmd).
 - **Curation mode is not shown.** Your account does not have the Curator or Administrator
   role.
 

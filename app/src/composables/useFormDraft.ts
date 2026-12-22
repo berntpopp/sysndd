@@ -8,9 +8,14 @@
  * - Draft detection on page load
  * - Restore from draft
  * - Clear draft after successful submission
+ *
+ * A draft belongs to the signed-in user: its key carries the user id, so the
+ * next person on a shared browser is never offered it. Without a user nothing
+ * is stored.
  */
 
 import { ref, computed, onUnmounted } from 'vue';
+import { useAuth } from '@/composables/useAuth';
 
 export interface DraftMetadata {
   savedAt: number;
@@ -23,6 +28,11 @@ export interface DraftData<T> {
 }
 
 const STORAGE_PREFIX = 'sysndd_draft_';
+/**
+ * Keys written before drafts carried a user id. Nobody can tell whose text they
+ * hold, so they are removed instead of being offered to whoever comes next.
+ */
+const OWNERLESS_FORM_KEYS = ['create-entity', 'review-form-new', 'status-form-new'];
 const AUTO_SAVE_DELAY = 30000; // 30 seconds
 const DEBOUNCE_DELAY = 2000; // 2 seconds after last change
 
@@ -56,7 +66,16 @@ function isDraftStale(timestamp: number): boolean {
  * @param formKey - Unique key for this form (e.g., 'create-entity')
  */
 export default function useFormDraft<T>(formKey: string) {
-  const storageKey = `${STORAGE_PREFIX}${formKey}`;
+  // Resolved per call: the session can change while a form stays mounted.
+  const storageKey = (): string | null => {
+    const userId = useAuth().user.value?.user_id?.[0];
+    return userId === undefined ? null : `${STORAGE_PREFIX}user-${userId}_${formKey}`;
+  };
+  const readStored = (): string | null => {
+    const key = storageKey();
+    return key === null ? null : localStorage.getItem(key);
+  };
+  OWNERLESS_FORM_KEYS.forEach((key) => localStorage.removeItem(`${STORAGE_PREFIX}${key}`));
 
   // State
   const hasDraft = ref(false);
@@ -68,10 +87,17 @@ export default function useFormDraft<T>(formKey: string) {
   let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
+  const cancelScheduledSave = () => {
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = null;
+  };
+
   /**
    * Save data to localStorage
    */
   const saveDraft = (data: T): boolean => {
+    const key = storageKey();
+    if (key === null) return false;
     try {
       const draftData: DraftData<T> = {
         metadata: {
@@ -81,7 +107,7 @@ export default function useFormDraft<T>(formKey: string) {
         data,
       };
 
-      localStorage.setItem(storageKey, JSON.stringify(draftData));
+      localStorage.setItem(key, JSON.stringify(draftData));
       lastSavedAt.value = draftData.metadata.savedAt;
       hasDraft.value = true;
       isSaving.value = false;
@@ -98,7 +124,7 @@ export default function useFormDraft<T>(formKey: string) {
    */
   const loadDraft = (): T | null => {
     try {
-      const stored = localStorage.getItem(storageKey);
+      const stored = readStored();
       if (!stored) return null;
 
       const draftData: DraftData<T> = JSON.parse(stored);
@@ -119,11 +145,14 @@ export default function useFormDraft<T>(formKey: string) {
   };
 
   /**
-   * Clear draft from localStorage
+   * Clear draft from localStorage. A save that is still waiting for its
+   * debounce goes with it, or it would write the cleared text back.
    */
   const clearDraft = () => {
+    cancelScheduledSave();
     try {
-      localStorage.removeItem(storageKey);
+      const key = storageKey();
+      if (key !== null) localStorage.removeItem(key);
       hasDraft.value = false;
       lastSavedAt.value = null;
     } catch (error) {
@@ -136,7 +165,7 @@ export default function useFormDraft<T>(formKey: string) {
    */
   const checkForDraft = (): boolean => {
     try {
-      const stored = localStorage.getItem(storageKey);
+      const stored = readStored();
       if (!stored) {
         hasDraft.value = false;
         return false;
@@ -164,8 +193,7 @@ export default function useFormDraft<T>(formKey: string) {
   const scheduleSave = (data: T) => {
     if (!autoSaveEnabled.value) return;
 
-    // Clear existing timers
-    if (debounceTimer) clearTimeout(debounceTimer);
+    cancelScheduledSave();
 
     // Debounce (isSaving stays false: the localStorage write itself is instant): save after user stops making changes
     debounceTimer = setTimeout(() => {
@@ -194,10 +222,7 @@ export default function useFormDraft<T>(formKey: string) {
       clearInterval(autoSaveTimer);
       autoSaveTimer = null;
     }
-    if (debounceTimer) {
-      clearTimeout(debounceTimer);
-      debounceTimer = null;
-    }
+    cancelScheduledSave();
   };
 
   /**

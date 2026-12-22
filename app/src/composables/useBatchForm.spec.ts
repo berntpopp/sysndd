@@ -161,4 +161,21 @@ describe('useBatchForm — v11.0 closeout F2b apiClient migration', () => {
     expect(ok).toBe(true);
     expect(sawBearer).toBe(true);
   });
+
+  it('shows the reason when the server refuses a batch, and keeps the criteria', async () => {
+    primeAuth();
+    const reason = 'No entities match the specified criteria';
+    server.use(
+      http.post('*/api/re_review/batch/create', () =>
+        HttpResponse.json({ status: [400], message: [reason] }, { status: 400 })
+      )
+    );
+    const form = useBatchForm();
+    form.formData.date_range.start = '2020-01-01';
+    form.formData.date_range.end = '2024-12-31';
+
+    expect(await form.handleSubmit()).toBe(false);
+    expect(makeToastSpy).toHaveBeenCalledWith(reason, 'Error', 'danger');
+    expect(form.formData.date_range.start).toBe('2020-01-01');
+  });
 });

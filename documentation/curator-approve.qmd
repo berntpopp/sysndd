@@ -210,6 +210,9 @@ What to do depends on why removal was suggested:
 - **You approved too much with Approve all.** There is no undo. Correct each entity in
   [Modify an entity](curator-modify-entity.qmd); your corrections go through the queues
   again.
+- **The message after Approve all names entities with a dismissed row.** These entities had
+  several pending reviews or statuses, and only the newest was approved. Check whether the
+  older ones held something you want to keep. The message stays until you close it.
 - **You cannot tell two pending reviews apart.** Open both with **Toggle details** and
   compare the **Review ID** and the synopsis.
 

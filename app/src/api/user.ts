@@ -118,6 +118,7 @@ export interface UserListRow {
  */
 export interface UpdateProfileRequest {
   email?: string;
+  /** `''` clears it. The route reads `null` as "not sent", so do not send that. */
   orcid?: string;
 }
 
@@ -164,7 +165,8 @@ export interface UpdateUserRequest {
     first_name?: string;
     family_name?: string;
     comment?: string;
-    orcid?: string;
+    /** `null` clears it; the column is unique, so '' must not be sent. */
+    orcid?: string | null;
     [key: string]: unknown;
   };
 }

@@ -11,7 +11,12 @@
     header-class="border-bottom-0 pb-0"
     footer-class="border-top-0 pt-0"
     header-close-label="Close"
-    @ok="$emit('ok')"
+    :busy="busy"
+    @ok="
+      $event.preventDefault();
+      $emit('ok');
+    "
+    @hide="holdOpenWhile(busy, $event)"
   >
     <template #title>
       <div class="d-flex align-items-center">
@@ -40,9 +45,12 @@
 
 <script setup lang="ts">
 import { ref } from 'vue';
+import { holdOpenWhile } from '@/utils/modalEvents';
 
 defineProps({
   modalId: { type: String, default: 'dismiss-modal' },
+  /** True while the request runs: the dialog cannot be answered or closed. */
+  busy: { type: Boolean, default: false },
   entityTitle: { type: String, default: '' },
 });
 

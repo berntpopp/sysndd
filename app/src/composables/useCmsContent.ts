@@ -5,7 +5,15 @@
  */
 import { ref, computed } from 'vue';
 import type { AboutSection } from '@/types';
-import { getAboutDraft, getPublishedAbout, publishAbout, saveAboutDraft } from '@/api/about';
+import {
+  getAboutDraft,
+  getPublishedAboutVersion,
+  publishAbout,
+  saveAboutDraft,
+  type VersionedAboutSections,
+} from '@/api/about';
+import { isApiError, unwrapScalar } from '@/api/client';
+import { extractApiErrorMessage } from '@/utils/api-errors';
 
 /**
  * Composable for About page CMS content management.
@@ -21,10 +29,29 @@ export function useCmsContent() {
   const isDraft = ref(false);
   const apiAvailable = ref(true);
 
-  const hasUnsavedChanges = computed(() => {
-    // Compare with last saved state (simplified: just track via lastSavedAt)
-    return lastSavedAt.value === null && sections.value.length > 0;
-  });
+  /** Published version the edited text started from. */
+  const baseVersion = ref<number | null>(null);
+  /** Why a publish was refused, when a newer version than `baseVersion` exists. */
+  const versionConflict = ref<string | null>(null);
+  /** The text the server holds for this user, to tell edits from a mere visit. */
+  const savedText = ref('[]');
+
+  const hasUnsavedChanges = computed(() => JSON.stringify(sections.value) !== savedText.value);
+
+  // Writes run one after the other. A draft save that overtook a publish would
+  // bring back the draft the publish removed.
+  let lastWrite: Promise<unknown> = Promise.resolve();
+  function afterLastWrite<T>(write: () => Promise<T>): Promise<T> {
+    const result = lastWrite.then(write);
+    lastWrite = result.catch(() => {});
+    return result;
+  }
+
+  function showContent(content: VersionedAboutSections): void {
+    sections.value = content.sections;
+    baseVersion.value = content.baseVersion;
+    versionConflict.value = null;
+  }
 
   /**
    * Load draft or published content for editing.
@@ -35,14 +62,15 @@ export function useCmsContent() {
     error.value = null;
 
     try {
-      const loadedSections = await getAboutDraft({
+      const draft = await getAboutDraft({
         timeout: 5000,
         withCredentials: true,
       });
 
-      sections.value = loadedSections;
+      showContent(draft);
+      savedText.value = JSON.stringify(draft.sections);
       isDraft.value = true;
-      lastSavedAt.value = loadedSections.length > 0 ? new Date() : null;
+      lastSavedAt.value = null;
       apiAvailable.value = true;
       return true;
     } catch (err: unknown) {
@@ -66,28 +94,40 @@ export function useCmsContent() {
   /**
    * Save current sections as draft.
    */
-  async function saveDraft(): Promise<boolean> {
-    if (sections.value.length === 0) {
-      error.value = 'Cannot save empty content';
-      return false;
-    }
+  function saveDraft(): Promise<boolean> {
+    return afterLastWrite(async () => {
+      const edited = sections.value;
+      if (edited.length === 0) {
+        error.value = 'Cannot save empty content';
+        return false;
+      }
 
-    isSaving.value = true;
-    error.value = null;
+      isSaving.value = true;
+      error.value = null;
 
-    try {
-      await saveAboutDraft(sections.value, { withCredentials: true });
+      try {
+        await saveAboutDraft(edited, baseVersion.value, { withCredentials: true });
 
-      lastSavedAt.value = new Date();
-      isDraft.value = true;
-      return true;
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Failed to save draft';
-      console.error('Failed to save draft:', err);
-      return false;
-    } finally {
-      isSaving.value = false;
-    }
+        savedText.value = JSON.stringify(edited);
+        lastSavedAt.value = new Date();
+        isDraft.value = true;
+        return true;
+      } catch (err) {
+        error.value = extractApiErrorMessage(err, 'Failed to save draft');
+        return false;
+      } finally {
+        isSaving.value = false;
+      }
+    });
+  }
+
+  /**
+   * Save the draft if it was edited. Without edits there is nothing to keep, and
+   * a stored draft would hide versions that are published later.
+   */
+  async function saveDraftIfEdited(): Promise<void> {
+    await lastWrite;
+    if (hasUnsavedChanges.value && sections.value.length > 0) await saveDraft();
   }
 
   /**
@@ -98,39 +138,48 @@ export function useCmsContent() {
       error.value = 'Cannot publish empty content';
       return false;
     }
+    if (isPublishing.value) return false;
 
     isPublishing.value = true;
     error.value = null;
 
-    try {
-      const response = await publishAbout(sections.value, { withCredentials: true });
+    return afterLastWrite(async () => {
+      const edited = sections.value;
+      try {
+        const response = await publishAbout(edited, baseVersion.value, { withCredentials: true });
 
-      currentVersion.value = response.version ?? null;
-      lastSavedAt.value = new Date();
-      isDraft.value = false;
-      return true;
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Failed to publish';
-      console.error('Failed to publish:', err);
-      return false;
-    } finally {
-      isPublishing.value = false;
-    }
+        currentVersion.value = unwrapScalar(response.version) ?? null;
+        baseVersion.value = currentVersion.value ?? baseVersion.value;
+        savedText.value = JSON.stringify(edited);
+        versionConflict.value = null;
+        lastSavedAt.value = new Date();
+        isDraft.value = false;
+        return true;
+      } catch (err) {
+        const message = extractApiErrorMessage(err, 'Failed to publish');
+        if (isApiError(err) && err.response?.status === 409) versionConflict.value = message;
+        else error.value = message;
+        return false;
+      } finally {
+        isPublishing.value = false;
+      }
+    });
   }
 
   /**
-   * Load published content (for public About page).
+   * Replace the edited text with the published version. The stored draft is
+   * unchanged until the next save.
    */
-  async function loadPublished(): Promise<AboutSection[]> {
+  async function loadPublished(): Promise<boolean> {
     isLoading.value = true;
     error.value = null;
 
     try {
-      return getPublishedAbout({ withCredentials: true });
+      showContent(await getPublishedAboutVersion({ withCredentials: true }));
+      return true;
     } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Failed to load content';
-      console.error('Failed to load published content:', err);
-      return [];
+      error.value = extractApiErrorMessage(err, 'Failed to load the published version');
+      return false;
     } finally {
       isLoading.value = false;
     }
@@ -187,11 +236,14 @@ export function useCmsContent() {
     currentVersion,
     isDraft,
     hasUnsavedChanges,
+    baseVersion,
+    versionConflict,
     apiAvailable,
 
     // Methods
     loadDraft,
     saveDraft,
+    saveDraftIfEdited,
     publish,
     loadPublished,
     addSection,

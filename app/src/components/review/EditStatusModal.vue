@@ -11,9 +11,12 @@
     header-class="border-bottom-0 pb-0"
     footer-class="border-top-0 pt-0"
     header-close-label="Close"
-    :busy="loading"
-    @ok="$emit('ok')"
-    @hide="$emit('hide', $event)"
+    :busy="loading || saving"
+    @ok="
+      $event.preventDefault();
+      $emit('ok');
+    "
+    @hide="onHide"
   >
     <template #title>
       <div class="d-flex align-items-center">
@@ -36,14 +39,21 @@
           </span>
         </div>
         <div class="d-flex gap-2">
-          <BButton variant="outline-secondary" @click="cancel()"> Cancel </BButton>
-          <BButton variant="primary" @click="ok()">
-            <i class="bi bi-check-lg me-1" />
+          <BButton variant="outline-secondary" :disabled="saving" @click="cancel()">
+            Cancel
+          </BButton>
+          <BButton variant="primary" :disabled="loading || loadFailed || saving" @click="ok()">
+            <BSpinner v-if="saving" small class="me-1" />
+            <i v-else class="bi bi-check-lg me-1" />
             Save Status
           </BButton>
         </div>
       </div>
     </template>
+
+    <BAlert v-if="loadFailed" :model-value="true" variant="danger">
+      This status could not be loaded, so it cannot be edited. Close this window and try again.
+    </BAlert>
 
     <div class="bg-light rounded-3 p-3 mb-4">
       <h6 class="text-muted mb-2 small text-uppercase fw-semibold">
@@ -80,7 +90,7 @@
       </div>
     </div>
 
-    <BOverlay :show="loading" rounded="sm">
+    <BOverlay v-if="!loadFailed" :show="loading || saving" rounded="sm">
       <BForm ref="form" @submit.stop.prevent="$emit('ok')">
         <h6 class="text-muted border-bottom pb-2 mb-3">
           <i class="bi bi-diagram-3 me-2" />
@@ -180,6 +190,7 @@
 
 <script setup lang="ts">
 import { computed, ref, type PropType } from 'vue';
+import { holdOpenWhile, type ModalHideEvent } from '@/utils/modalEvents';
 import EntityBadge from '@/components/ui/EntityBadge.vue';
 import GeneBadge from '@/components/ui/GeneBadge.vue';
 import DiseaseBadge from '@/components/ui/DiseaseBadge.vue';
@@ -215,6 +226,10 @@ export interface StatusOption {
 const props = defineProps({
   modalId: { type: String, default: 'status-modal' },
   loading: { type: Boolean, default: false },
+  /** The row could not be loaded: the form is replaced by a message. */
+  loadFailed: { type: Boolean, default: false },
+  /** True while the save runs: the modal cannot be submitted again or closed. */
+  saving: { type: Boolean, default: false },
   statusInfo: {
     type: Object as PropType<StatusInfoShape>,
     required: true,
@@ -235,7 +250,7 @@ const props = defineProps({
 
 const emit = defineEmits<{
   (e: 'ok'): void;
-  (e: 'hide', event: unknown): void;
+  (e: 'hide', event: ModalHideEvent): void;
   (e: 'update:statusInfo', value: StatusInfoShape): void;
 }>();
 
@@ -255,6 +270,17 @@ const updateStatusInfo = (
 // `.show()` / `.hide()` through the template ref — without this bridge the
 // parent's `$refs[id].show()` path silently no-ops because the BModal ref
 // only exists inside this component's template scope.
+/**
+ * Forwards only a hide that would really close the modal. A click on Save also
+ * ends in a `hide` (trigger "ok"), but the parent closes the modal itself once
+ * the save has succeeded.
+ */
+function onHide(event: ModalHideEvent): void {
+  holdOpenWhile(props.saving, event);
+  if (props.saving || event.trigger === 'ok') return;
+  emit('hide', event);
+}
+
 const modalRef = ref<{ show?: () => void; hide?: () => void } | null>(null);
 defineExpose({
   show: (): void => modalRef.value?.show?.(),

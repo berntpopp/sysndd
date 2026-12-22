@@ -193,6 +193,7 @@
         :user-options="user_options"
         :recalculate-batch-id="recalculateBatchId"
         :status-options="status_options"
+        :is-reassigning="isReassigning"
         :is-recalculating="isRecalculating"
         @reassign="handleBatchReassignment"
         @recalculate="handleBatchRecalculation"

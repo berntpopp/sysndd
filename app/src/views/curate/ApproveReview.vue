@@ -163,6 +163,7 @@
           :is-duplicate="entity.duplicate === 'yes'"
           :has-status-change="Boolean(entity.status_change)"
           :status-approved="status_approved"
+          :busy="confirming"
           @ok="handleApproveOk"
           @update:status-approved="status_approved = $event"
         />
@@ -170,7 +171,9 @@
         <EditReviewModal
           :ref="reviewModal.id"
           :modal-id="reviewModal.id"
-          :loading="loading_review_modal"
+          :loading="reviewSession.loading.value"
+          :load-failed="reviewSession.failed.value"
+          :saving="reviewSession.saving.value"
           :review-info="review_info"
           :entity-info="entity_info"
           :phenotype-options="phenotypes_options"
@@ -194,7 +197,9 @@
         <EditStatusModal
           :ref="statusModal.id"
           :modal-id="statusModal.id"
-          :loading="loading_status_modal"
+          :loading="statusSession.loading.value"
+          :load-failed="statusSession.failed.value"
+          :saving="statusSession.saving.value"
           :status-info="status_info"
           :entity-info="entity_info"
           :status-options="status_options"
@@ -208,6 +213,7 @@
           :ref="dismissModal.id"
           :modal-id="dismissModal.id"
           :entity-title="dismissModal.title"
+          :busy="confirming"
           @ok="handleDismissOk"
         />
 
@@ -216,6 +222,7 @@
           modal-id="approveAllModal"
           :total-rows="items_ReviewTable.length"
           :selected="approve_all_selected"
+          :busy="confirming"
           @ok="handleAllReviewsOk"
           @update:selected="approve_all_selected = $event"
         />
@@ -226,7 +233,7 @@
           ref="confirmDiscardDialog"
           modal-id="approve-review-confirm-discard"
           @discard="onConfirmDiscard"
-          @keep-editing="pendingDiscardTarget = null"
+          @keep-editing="onKeepEditing"
         />
       </BContainer>
     </div>
@@ -277,8 +284,9 @@ const {
   filteredItems,
   filterText,
   loadingReviewApprove,
-  loading_review_modal,
-  loading_status_modal,
+  confirming,
+  reviewSession,
+  statusSession,
   legendItems,
   fieldsReviewTable,
   approveModal,
@@ -323,6 +331,7 @@ const {
   onReviewModalHide,
   onStatusModalHide,
   onConfirmDiscard,
+  onKeepEditing,
   onFiltered,
   tagValidatorPMID,
   sanitizeInput,
@@ -357,6 +366,7 @@ defineExpose({
   statusLoadedData,
   hasReviewChanges,
   hasStatusChanges,
+  pendingDiscardTarget,
   loadReviewTableData,
   loadReviewInfo,
   loadStatusInfo,

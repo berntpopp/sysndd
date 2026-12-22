@@ -216,7 +216,8 @@ beside the **Next** button shows when it last saved.
 When you open **Create entity** again with a draft present, the message **Unsaved draft
 found** appears. Select **Restore Draft** to continue, or **Discard** to start empty.
 
-The draft lives only in the browser and on the device where you started it. A draft older
+The draft lives only in the browser and on the device where you started it, and only the
+account that wrote it can see it. A draft older
 than seven days is discarded. A successful submission deletes the draft.
 
 ## Common problems

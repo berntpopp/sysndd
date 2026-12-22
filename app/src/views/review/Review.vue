@@ -71,7 +71,7 @@
         :phenotypes-options="phenotypes_options"
         :variation-options="variation_ontology_options"
         :loading="reviewFormLoading"
-        :is-saving="reviewFormIsSaving"
+        :is-saving="reviewSaving"
         :dirty="reviewFormHasChanges"
         :user-icon="user_icon"
         :variation-zones="reviewVariationZones"
@@ -86,7 +86,7 @@
         :entity-info="entity_info"
         :status-options="status_options"
         :loading="statusFormLoading"
-        :is-saving="statusFormIsSaving"
+        :is-saving="statusSaving"
         :dirty="statusFormHasChanges"
         :user-icon="user_icon"
         @show="onStatusModalShow"
@@ -96,12 +96,14 @@
       <SubmitConfirmModal
         ref="submitModalRef"
         :modal-descriptor="submitModal"
+        :busy="reReviewMutating"
         @ok="handleSubmitOk"
       />
 
       <RefuseConfirmModal
         ref="refuseModalRef"
         :modal-descriptor="refuseModal"
+        :busy="reReviewMutating"
         :reason="refuse_reason"
         @ok="handleRefuseOk"
         @update:reason="refuse_reason = $event"
@@ -110,10 +112,11 @@
       <ApproveDecisionModal
         ref="approveModalRef"
         :modal-descriptor="approveModal"
+        :busy="reReviewMutating"
         :review-approved="review_approved"
         :status-approved="status_approved"
         @ok="handleApproveOk"
-        @unsubmit="onApproveUnsubmit"
+        @unsubmit="handleUnsetSubmission"
         @update:review-approved="review_approved = $event"
         @update:status-approved="status_approved = $event"
       />
@@ -130,6 +133,7 @@ import { useToast, useColorAndSymbols, useText, useAriaLive } from '@/composable
 import { useAuth } from '@/composables/useAuth';
 import useStatusForm from '@/views/curate/composables/useStatusForm';
 import useReviewForm from '@/views/curate/composables/useReviewForm';
+import useEditSession from '@/views/curate/composables/useEditSession';
 import useReviewData from './composables/useReviewData';
 import useReviewFilters from './composables/useReviewFilters';
 import useReviewModals from './composables/useReviewModals';
@@ -193,20 +197,23 @@ export default {
     const {
       formData: statusFormData,
       loading: statusFormLoading,
-      isSaving: statusFormIsSaving,
       hasChanges: statusFormHasChanges,
     } = statusForm;
     const reviewForm = useReviewForm();
     const {
       formData: reviewFormData,
       loading: reviewFormLoading,
-      isSaving: reviewFormIsSaving,
       hasChanges: reviewFormHasChanges,
       // #608: the three-zone variation-ontology provenance state. Destructured
       // to a top-level setup key because a nested object's refs are not
       // unwrapped in an Options-API template.
       variationZones: reviewVariationZones,
     } = reviewForm;
+
+    // One open-edit-save cycle per editor: which queue row is being edited, and
+    // whether it may be saved.
+    const reviewEdit = useEditSession();
+    const statusEdit = useEditSession();
 
     // Pagination + curator-mode local state. These are not owned by any
     // composable: pagination is BTable-specific and the curator-mode flag
@@ -217,9 +224,6 @@ export default {
     const curation_selected = ref(false);
     const curator_mode = ref(0);
     const user = ref({ ...EMPTY_USER });
-    const modalLoadGeneration = ref(0);
-    // The edit modals stay open while saving (B13); this blocks a double-click resubmit.
-    const submitting = ref(false);
 
     // Re-fetch the table when the curator-mode toggle flips. This watch
     // intentionally lives in `setup()` (not `watch:`) so it composes
@@ -249,14 +253,18 @@ export default {
       statusForm,
       statusFormData,
       statusFormLoading,
-      statusFormIsSaving,
+      statusSaving: statusEdit.saving,
       statusFormHasChanges,
       reviewForm,
       reviewFormData,
       reviewFormLoading,
-      reviewFormIsSaving,
+      reviewSaving: reviewEdit.saving,
       reviewFormHasChanges,
       reviewVariationZones,
+
+      // edit sessions
+      reviewEdit,
+      statusEdit,
 
       // useReviewData state
       items: data.items,
@@ -310,6 +318,7 @@ export default {
 
       // useReviewActions handle (used by the on*/handle* methods)
       reviewActions: actions,
+      reReviewMutating: actions.mutating,
 
       // Local view state
       currentPage,
@@ -318,8 +327,6 @@ export default {
       curation_selected,
       curator_mode,
       user,
-      modalLoadGeneration,
-      submitting,
 
       // Static config
       fields: TABLE_FIELDS,
@@ -346,40 +353,46 @@ export default {
     // ---- Modal triggers (template @click handlers) -------------------------
 
     async infoReview(item) {
-      const generation = ++this.modalLoadGeneration;
+      this.statusEdit.close();
       this.reviewModals.setReviewTarget(item);
-      await this.reviewData.getEntity(item.entity_id);
-      if (generation !== this.modalLoadGeneration) return;
+      // The modal opens only on a finished load, so a review that could not be
+      // read can never be saved over.
+      await this.openEditor(this.reviewEdit, item, 'review', 'reviewModalRef', async (request) => {
+        await this.reviewData.getEntity(item.entity_id);
+        if (!request.isCurrent()) return;
+        await this.reviewForm.loadReviewData(item.review_id, item.re_review_review_saved);
+        if (!request.isCurrent()) return;
 
-      // Clear any existing draft and load fresh data from server
-      this.reviewForm.clearDraft();
-      await this.reviewForm.loadReviewData(item.review_id, item.re_review_review_saved);
-      if (generation !== this.modalLoadGeneration) return;
+        // #608: entity-scoped variation provenance + Curator-gated suggestions.
+        // Non-throwing by contract — a pre-#608 API or a 403 on the suggestions
+        // route degrades to "no zones", never to a broken review form.
+        await this.reviewForm.loadVariationProvenance(item.entity_id);
+        if (!request.isCurrent()) return;
 
-      // #608: entity-scoped variation provenance + Curator-gated suggestions.
-      // Non-throwing by contract — a pre-#608 API or a 403 on the suggestions
-      // route degrades to "no zones", never to a broken review form.
-      await this.reviewForm.loadVariationProvenance(item.entity_id);
-      if (generation !== this.modalLoadGeneration) return;
-
-      // Load review metadata for the modal footer display
-      await this.reviewData.loadReviewInfo(item.review_id, item.re_review_review_saved);
-      if (generation !== this.modalLoadGeneration) return;
-
-      this.$refs.reviewModalRef?.show();
+        // Review metadata for the modal footer; reports its own failure.
+        await this.reviewData.loadReviewInfo(item.review_id, item.re_review_review_saved);
+      });
     },
     async infoStatus(item) {
-      const generation = ++this.modalLoadGeneration;
+      this.reviewEdit.close();
       this.reviewModals.setStatusTarget(item);
-      await this.reviewData.getEntity(item.entity_id);
-      if (generation !== this.modalLoadGeneration) return;
-
-      // Clear any existing draft and load fresh data from server
-      this.statusForm.clearDraft();
-      await this.statusForm.loadStatusData(item.status_id, item.re_review_status_saved);
-      if (generation !== this.modalLoadGeneration) return;
-
-      this.$refs.statusModalRef?.show();
+      await this.openEditor(this.statusEdit, item, 'status', 'statusModalRef', async (request) => {
+        await this.reviewData.getEntity(item.entity_id);
+        if (!request.isCurrent()) return;
+        await this.statusForm.loadStatusData(item.status_id, item.re_review_status_saved);
+      });
+    },
+    async openEditor(session, item, label, modalRef, load) {
+      try {
+        const ready = await session.open(item, (_item, request) => {
+          this.reviewData.resetEntityContext();
+          return load(request);
+        });
+        if (ready) this.$refs[modalRef]?.show();
+      } catch (e) {
+        this.makeToast(e, `Could not load the ${label}`, 'danger');
+        this.announce(`Could not load the ${label}`, 'assertive');
+      }
     },
     infoSubmit(item) {
       this.reviewModals.openSubmit(item);
@@ -397,46 +410,43 @@ export default {
     // ---- Wizard form submissions (BModal @ok wiring) -----------------------
 
     async submitStatusChange() {
-      if (this.submitting) return;
-      this.submitting = true;
-      try {
-        const isUpdate = this.statusFormData.status_id != null;
-        await this.statusForm.submitForm(isUpdate, true);
-        this.makeToast('Status submitted successfully', 'Success', 'success');
-        this.announce('Status submitted successfully');
-        this.statusForm.resetForm();
-        this.$refs.statusModalRef?.hide();
-        await this.loadReReviewData();
-      } catch (e) {
-        this.makeToast(e, 'Error', 'danger');
-        this.announce('Failed to submit status', 'assertive');
-      } finally {
-        this.submitting = false;
-      }
+      await this.saveEditor(this.statusEdit, this.statusForm, 'status', 'statusModalRef', (rowId) =>
+        this.statusForm.submitForm(this.statusFormData.status_id != null, true, false, rowId)
+      );
     },
     async submitReviewChange() {
-      if (this.submitting) return;
-      this.submitting = true;
+      // Decide create-vs-update from the review the FORM loaded, not from
+      // `review_info` — `loadReviewInfo()` swallows its errors and the modal
+      // opens anyway, so a failed metadata fetch used to leave `review_id`
+      // null, flip this to a POST, and mint a DUPLICATE review for an entity
+      // that already had one. `loadReviewData()` is atomic, so `reviewId` is
+      // always the id this modal was opened with.
+      await this.saveEditor(this.reviewEdit, this.reviewForm, 'review', 'reviewModalRef', (rowId) =>
+        this.reviewForm.submitForm(this.reviewForm.reviewId.value != null, true, rowId)
+      );
+    },
+    async saveEditor(session, form, label, modalRef, submit) {
       try {
-        // Decide create-vs-update from the review the FORM loaded, not from
-        // `review_info` — `loadReviewInfo()` swallows its errors and the modal
-        // opens anyway, so a failed metadata fetch used to leave `review_id`
-        // null, flip this to a POST, and mint a DUPLICATE review for an entity
-        // that already had one. `loadReviewData()` is atomic, so `reviewId` is
-        // always the id this modal was opened with.
-        const isUpdate = this.reviewForm.reviewId.value != null;
-        await this.reviewForm.submitForm(isUpdate, true);
-        this.makeToast('Review submitted successfully', 'Success', 'success');
-        this.announce('Review submitted successfully');
-        this.reviewForm.resetForm();
-        this.$refs.reviewModalRef?.hide();
-        await this.loadReReviewData();
+        const saved = await session.save(async (row) => {
+          const savedId = await submit(row.re_review_entity_id);
+          this.reviewData.updateRow(row.re_review_entity_id, {
+            ...(savedId === null ? {} : { [`${label}_id`]: savedId }),
+            [`re_review_${label}_saved`]: 1,
+          });
+        });
+        if (!saved) return;
       } catch (e) {
         this.makeToast(e, 'Error', 'danger');
-        this.announce('Failed to submit review', 'assertive');
-      } finally {
-        this.submitting = false;
+        this.announce(`Failed to submit ${label}`, 'assertive');
+        return;
       }
+      const message = `${label === 'review' ? 'Review' : 'Status'} submitted successfully`;
+      this.makeToast(message, 'Success', 'success');
+      this.announce(message);
+      session.close();
+      form.resetForm();
+      this.$refs[modalRef]?.hide();
+      await this.loadReReviewData();
     },
 
     // ---- Re-review mutations (BModal @ok handlers) -------------------------
@@ -444,46 +454,78 @@ export default {
     async loadReReviewData() {
       await this.reviewData.loadReReviewData(this.curation_selected);
     },
-    async handleSubmitOk() {
-      await this.reviewActions.submitReReviewEntity(this.entity[0].re_review_entity_id);
+    /**
+     * Runs a confirmed re-review action. The modal closes and success is
+     * announced only when it worked; `useReviewActions` reports a failure, and
+     * the modal stays open so the action can be retried.
+     *
+     * @returns {Promise<boolean>} whether the action went through
+     */
+    async confirmAction(run, { success, failure, modalRef }) {
+      if (this.reviewActions.mutating.value) return false;
+      if (!(await run())) {
+        this.announce(failure, 'assertive');
+        return false;
+      }
+      this.makeToast(success, 'Success', 'success');
+      this.announce(success);
+      if (modalRef) this.$refs[modalRef]?.hide();
       await this.loadReReviewData();
+      return true;
+    },
+    async handleSubmitOk() {
+      const id = this.entity[0].re_review_entity_id;
+      await this.confirmAction(() => this.reviewActions.submitReReviewEntity(id), {
+        success: 'Re-review submitted for approval',
+        failure: 'Failed to submit re-review',
+        modalRef: 'submitModalRef',
+      });
     },
     async handleApproveOk() {
-      await this.reviewActions.approveEntity(this.entity[0].re_review_entity_id, {
-        status_ok: this.status_approved,
-        review_ok: this.review_approved,
+      const decision = { status_ok: this.status_approved, review_ok: this.review_approved };
+      if (!decision.status_ok && !decision.review_ok) return;
+      const row = this.entity[0];
+      const id = row.re_review_entity_id;
+      const approved = [decision.review_ok && 'Review', decision.status_ok && 'Status']
+        .filter(Boolean)
+        .join(' and ');
+      // The approval closes the re-review row, so say where the other draft went.
+      const other = decision.review_ok ? 'status' : 'review';
+      const draftLeft =
+        !(decision.review_ok && decision.status_ok) && row[`re_review_${other}_saved`] == 1
+          ? `. The ${other} draft is still pending on the Approve ${other} page`
+          : '';
+      await this.confirmAction(() => this.reviewActions.approveEntity(id, decision), {
+        success: `${approved} approved${draftLeft}`,
+        failure: 'Failed to approve re-review',
+        modalRef: 'approveModalRef',
       });
-      this.reviewModals.resetApproveModal();
-      await this.loadReReviewData();
     },
     async handleRefuseOk() {
-      const ok = await this.reviewActions.refuseEntity(
-        this.entity[0].re_review_entity_id,
-        this.refuse_reason
+      const id = this.entity[0].re_review_entity_id;
+      const refused = await this.confirmAction(
+        () => this.reviewActions.refuseEntity(id, this.refuse_reason),
+        {
+          success: 'Re-review refused and flagged for specialist',
+          failure: 'Failed to refuse re-review',
+          modalRef: 'refuseModalRef',
+        }
       );
-      if (ok) {
-        this.makeToast('Re-review refused and flagged for specialist', 'Success', 'success');
-        this.announce('Re-review refused and flagged for specialist');
-        this.reviewModals.resetRefuseModal();
-        await this.loadReReviewData();
-      } else {
-        this.announce('Failed to refuse re-review', 'assertive');
-      }
+      if (refused) this.reviewModals.resetRefuseModal();
     },
     async handleUnsetSubmission() {
-      await this.reviewActions.unsubmitEntity(this.entity[0].re_review_entity_id);
-      this.reviewModals.resetApproveModal();
-      await this.loadReReviewData();
+      const id = this.entity[0].re_review_entity_id;
+      await this.confirmAction(() => this.reviewActions.unsubmitEntity(id), {
+        success: 'Re-review returned to the reviewer',
+        failure: 'Failed to return the re-review',
+        modalRef: 'approveModalRef',
+      });
     },
     async newBatchApplication() {
-      try {
-        await this.reviewActions.applyForBatch();
-        this.makeToast('Application send.', 'Success', 'success');
-        this.announce('Batch application sent successfully');
-      } catch (e) {
-        this.makeToast(e, 'Error', 'danger');
-        this.announce('Failed to send batch application', 'assertive');
-      }
+      await this.confirmAction(() => this.reviewActions.applyForBatch(), {
+        success: 'Batch application sent successfully',
+        failure: 'Failed to send batch application',
+      });
     },
 
     // ---- BTable + BModal glue ---------------------------------------------
@@ -503,13 +545,6 @@ export default {
     },
     onStatusModalShow() {
       // Data is loaded by infoStatus() before show() is called.
-    },
-    onApproveUnsubmit() {
-      // The Unsubmit button inside ApproveDecisionModal fires this. We
-      // run the mutation AND close the modal, matching the legacy
-      // composed-call shape `(handleUnsetSubmission(), hideModal(id))`.
-      void this.handleUnsetSubmission();
-      this.$refs.approveModalRef?.hide();
     },
     hideModal(id) {
       // Backwards-compatible imperative hide-by-id used by tests + a few

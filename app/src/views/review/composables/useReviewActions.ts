@@ -14,6 +14,10 @@
 // `useReviewForm` / `useStatusForm` composables. Those have their own
 // loading/saving state. This composable only exposes a single `mutating`
 // flag covering the re-review-level mutations.
+//
+// Every mutation resolves true on success and false after a failure it has
+// already reported, so the caller can keep its modal open and must not show a
+// success message.
 
 import { ref, type Ref } from 'vue';
 import {
@@ -28,6 +32,7 @@ import {
 // Types
 // ---------------------------------------------------------------------------
 
+/** What to approve. An item that is not approved here is left as it is. */
 export interface ApproveDecision {
   status_ok: boolean;
   review_ok: boolean;
@@ -43,23 +48,25 @@ export interface UseReviewActions {
   mutating: Ref<boolean>;
 
   /** PUT /api/re_review/submit with submit_json. */
-  submitReReviewEntity: (re_review_entity_id: number | string) => Promise<void>;
-
-  /** PUT /api/re_review/approve/:id with status_ok + review_ok params. */
-  approveEntity: (re_review_entity_id: number | string, decision: ApproveDecision) => Promise<void>;
-
-  /** PUT /api/re_review/unsubmit/:id. */
-  unsubmitEntity: (re_review_entity_id: number | string) => Promise<void>;
+  submitReReviewEntity: (re_review_entity_id: number | string) => Promise<boolean>;
 
   /**
-   * PUT /api/re_review/refuse/:id with an optional reason (issue #54).
-   * Resolves true on success and false when the mutation was reported as
-   * failed, so the caller can keep the confirm modal open on failure.
+   * PUT /api/re_review/approve/:id. Only the chosen items are sent, and no
+   * request is made (resolves false) when neither is chosen.
    */
+  approveEntity: (
+    re_review_entity_id: number | string,
+    decision: ApproveDecision
+  ) => Promise<boolean>;
+
+  /** PUT /api/re_review/unsubmit/:id. */
+  unsubmitEntity: (re_review_entity_id: number | string) => Promise<boolean>;
+
+  /** PUT /api/re_review/refuse/:id with an optional reason (issue #54). */
   refuseEntity: (re_review_entity_id: number | string, reason?: string | null) => Promise<boolean>;
 
   /** GET /api/re_review/batch/apply (email send). */
-  applyForBatch: () => Promise<void>;
+  applyForBatch: () => Promise<boolean>;
 }
 
 // ---------------------------------------------------------------------------
@@ -74,58 +81,10 @@ export function useReviewActions(options: UseReviewActionsOptions = {}): UseRevi
     if (onError) onError(err);
   }
 
-  async function submitReReviewEntity(re_review_entity_id: number | string): Promise<void> {
+  async function run(mutation: () => Promise<unknown>): Promise<boolean> {
     mutating.value = true;
     try {
-      await submitReReview({
-        submit_json: {
-          re_review_entity_id,
-          re_review_submitted: 1,
-        },
-      });
-    } catch (err) {
-      reportError(err);
-    } finally {
-      mutating.value = false;
-    }
-  }
-
-  async function approveEntity(
-    re_review_entity_id: number | string,
-    decision: ApproveDecision
-  ): Promise<void> {
-    mutating.value = true;
-    try {
-      await approveReReview(re_review_entity_id, {
-        status_ok: decision.status_ok,
-        review_ok: decision.review_ok,
-      });
-    } catch (err) {
-      reportError(err);
-    } finally {
-      mutating.value = false;
-    }
-  }
-
-  async function unsubmitEntity(re_review_entity_id: number | string): Promise<void> {
-    mutating.value = true;
-    try {
-      await unsubmitReReview(re_review_entity_id);
-    } catch (err) {
-      reportError(err);
-    } finally {
-      mutating.value = false;
-    }
-  }
-
-  async function refuseEntity(
-    re_review_entity_id: number | string,
-    reason?: string | null
-  ): Promise<boolean> {
-    mutating.value = true;
-    try {
-      const trimmed = typeof reason === 'string' ? reason.trim() : '';
-      await refuseReReview(re_review_entity_id, { reason: trimmed.length ? trimmed : null });
+      await mutation();
       return true;
     } catch (err) {
       reportError(err);
@@ -135,16 +94,32 @@ export function useReviewActions(options: UseReviewActionsOptions = {}): UseRevi
     }
   }
 
-  async function applyForBatch(): Promise<void> {
-    mutating.value = true;
-    try {
-      await applyForReReviewBatch();
-    } catch (err) {
-      reportError(err);
-    } finally {
-      mutating.value = false;
-    }
+  const submitReReviewEntity = (re_review_entity_id: number | string): Promise<boolean> =>
+    run(() => submitReReview({ submit_json: { re_review_entity_id, re_review_submitted: 1 } }));
+
+  async function approveEntity(
+    re_review_entity_id: number | string,
+    decision: ApproveDecision
+  ): Promise<boolean> {
+    const chosen: Partial<ApproveDecision> = {};
+    if (decision.status_ok) chosen.status_ok = true;
+    if (decision.review_ok) chosen.review_ok = true;
+    if (Object.keys(chosen).length === 0) return false;
+    return run(() => approveReReview(re_review_entity_id, chosen));
   }
+
+  const unsubmitEntity = (re_review_entity_id: number | string): Promise<boolean> =>
+    run(() => unsubmitReReview(re_review_entity_id));
+
+  const refuseEntity = (
+    re_review_entity_id: number | string,
+    reason?: string | null
+  ): Promise<boolean> => {
+    const trimmed = typeof reason === 'string' ? reason.trim() : '';
+    return run(() => refuseReReview(re_review_entity_id, { reason: trimmed || null }));
+  };
+
+  const applyForBatch = (): Promise<boolean> => run(() => applyForReReviewBatch());
 
   return {
     mutating,

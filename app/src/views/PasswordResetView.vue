@@ -48,7 +48,9 @@
           </BFormGroup>
 
           <div class="login-actions">
-            <BButton type="submit" variant="primary">Change password</BButton>
+            <BButton type="submit" variant="primary" :disabled="submitting">
+              Change password
+            </BButton>
           </div>
         </form>
 
@@ -73,7 +75,9 @@
           </BFormGroup>
 
           <div class="login-actions">
-            <BButton type="submit" variant="primary">Send reset link</BButton>
+            <BButton type="submit" variant="primary" :disabled="submitting">
+              Send reset link
+            </BButton>
           </div>
         </form>
 
@@ -144,6 +148,7 @@ export default {
     const showChangeContainer = ref(false);
     const showRequestContainer = ref(true);
     const loading = ref(true);
+    const submitting = ref(false);
 
     return {
       newPasswordEntry,
@@ -158,6 +163,7 @@ export default {
       showChangeContainer,
       showRequestContainer,
       loading,
+      submitting,
       handleChangeSubmit,
       handleRequestSubmit,
       resetChangeVeeForm,
@@ -209,15 +215,21 @@ export default {
       }
     },
     async requestPasswordReset() {
+      if (this.submitting) return;
+      this.submitting = true;
       try {
         // POST with JSON body per OWASP guidelines (email should not be in URL)
         await requestPasswordReset({
           email: this.emailEntry,
         });
-        this.makeToast('If the mail exists your request has been sent.', 'Success', 'success');
       } catch (e) {
+        // Stay on the page with the address, so the request can be repeated.
         this.makeToast(e, 'Error', 'danger');
+        return;
+      } finally {
+        this.submitting = false;
       }
+      this.makeToast('If the mail exists your request has been sent.', 'Success', 'success');
       this.resetRequestForm();
     },
     resetRequestForm() {
@@ -228,6 +240,8 @@ export default {
       }, 1000);
     },
     async doPasswordChange() {
+      if (this.submitting) return;
+      this.submitting = true;
       try {
         // POST with JSON body per OWASP guidelines (passwords MUST NOT be in URLs)
         await resetPasswordWithToken(
@@ -242,8 +256,13 @@ export default {
           }
         );
       } catch (e) {
+        // Stay on the page with the entry: the reset link may still be valid.
         this.makeToast(e, 'Error', 'danger');
+        return;
+      } finally {
+        this.submitting = false;
       }
+      this.makeToast('Your password was changed. You can now sign in.', 'Success', 'success');
       this.resetChangeForm();
     },
     resetChangeForm() {

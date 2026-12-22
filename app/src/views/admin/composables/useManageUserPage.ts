@@ -16,7 +16,7 @@
  * remain the single owners of their respective responsibilities and are only
  * wired together here.
  */
-import { computed, nextTick, onMounted, shallowRef, watch } from 'vue';
+import { computed, nextTick, onMounted, watch } from 'vue';
 import { useHead } from '@unhead/vue';
 import useToast from '@/composables/useToast';
 import { useBulkSelection } from '@/composables';
@@ -28,6 +28,7 @@ import { useUserMutations } from './useUserMutations';
 import type { UpdateUserPayload } from './useUserMutations';
 import { useBulkUserActions } from './useBulkUserActions';
 import { useUserModals } from './useUserModals';
+import type { UserSummary } from './useUserModals';
 import { useUserTablePresentation } from './useUserTablePresentation';
 
 export function useManageUserPage() {
@@ -121,6 +122,35 @@ export function useManageUserPage() {
     }
   }
 
+  // The selection spans pages but `users` holds one page, so remember every row
+  // that was listed. A bulk dialog can then name, and check the role of, each
+  // selected user.
+  const seenUsers = new Map<number, UserSummary>();
+  watch(
+    data.users,
+    (rows) => {
+      for (const row of rows as unknown as UserSummary[]) seenUsers.set(row.user_id, row);
+    },
+    { immediate: true }
+  );
+  const openForSelection =
+    (open: (userIds: number[], allUsers: UserSummary[]) => void) => (): void => {
+      try {
+        open(bulkSelection.getSelectedArray(), [...seenUsers.values()]);
+      } catch {
+        // Nothing selected, or the selection holds an Administrator; already toasted.
+      }
+    };
+  const openBulkApproveDialog = openForSelection(modals.openBulkApprove);
+  const openBulkDeleteDialog = openForSelection(modals.openBulkDelete);
+  const openBulkRoleDialog = openForSelection(modals.openBulkRole);
+
+  // Opening, closing or switching the edit dialog always starts with empty
+  // password fields.
+  watch([modals.isUpdateOpen, modals.userToUpdate], () => mutations.clearPasswordChange(), {
+    flush: 'sync',
+  });
+
   function handleRowSelect(userId: number): void {
     const success = bulkSelection.toggleSelection(userId);
     if (!success)
@@ -208,20 +238,20 @@ export function useManageUserPage() {
         : mutations.updateUser(modals.userToUpdate.value as unknown as UpdateUserPayload);
     return p.catch(() => {});
   };
-  // Use a shallowRef so the spec can override wrapper.vm.getSelectedArray and
-  // the confirm handlers pick up the override (same dynamic dispatch as the
-  // original Options-API `this.getSelectedArray()`).
-  const getSelectedArray = shallowRef<() => number[]>(bulkSelection.getSelectedArray);
-  const onConfirmBulkApprove = () => bulk.bulkApprove(getSelectedArray.value()).catch(() => {});
+  const onConfirmBulkApprove = () => bulk.bulkApprove(modals.bulkUserIds.value).catch(() => {});
   const onConfirmBulkRole = () =>
-    bulk.bulkAssignRole(getSelectedArray.value(), modals.bulkRoleSelection.value).catch(() => {});
-  const onConfirmBulkDelete = () => bulk.bulkDelete(getSelectedArray.value()).catch(() => {});
+    bulk
+      .bulkAssignRole(modals.bulkUserIds.value, modals.bulkRoleSelection.value)
+      .catch(() => {});
+  const onConfirmBulkDelete = () => bulk.bulkDelete(modals.bulkUserIds.value).catch(() => {});
   const onChangePassword = () =>
-    mutations.changePassword({
-      userId: modals.userToUpdate.value.user_id as number,
-      newPassword: mutations.passwordChange.value.newPassword,
-      confirmPassword: mutations.passwordChange.value.confirmPassword,
-    });
+    mutations
+      .changePassword({
+        userId: modals.userToUpdate.value.user_id as number,
+        newPassword: mutations.passwordChange.value.newPassword,
+        confirmPassword: mutations.passwordChange.value.confirmPassword,
+      })
+      .catch(() => {});
 
   return {
     // ── data composable ──
@@ -234,11 +264,6 @@ export function useManageUserPage() {
     ...bulk,
     // ── bulk selection composable ──
     ...bulkSelection,
-    // Override the plain getSelectedArray from bulkSelection with the shallowRef
-    // so that spec assignments like `wrapper.vm.getSelectedArray = () => [1,2]`
-    // flow through Vue's ref-unwrap setter and update getSelectedArray.value,
-    // which the confirm handlers then pick up (matches Options-API `this.*` dispatch).
-    getSelectedArray,
     // ── local computed ──
     fields,
     hasActiveFilters,
@@ -247,6 +272,9 @@ export function useManageUserPage() {
     // ── local functions ──
     toggleSelectAllOnPage,
     handleRowSelect,
+    openBulkApproveDialog,
+    openBulkDeleteDialog,
+    openBulkRoleDialog,
     getRoleBadgeVariant,
     getRoleIcon,
     // ── plan-named actions ──

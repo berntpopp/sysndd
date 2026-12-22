@@ -8,7 +8,13 @@
       cancel-title="Cancel"
       header-close-label="Close"
       @update:model-value="$emit('update:reassignShow', $event)"
-      @ok="$emit('reassign')"
+      :ok-disabled="reassignNewUserId == null"
+      :busy="isReassigning"
+      @ok="
+        $event.preventDefault();
+        $emit('reassign');
+      "
+      @hide="holdOpenWhile(isReassigning, $event)"
     >
       <BFormGroup label="Select new user:" label-for="reassign-user-select">
         <BFormSelect
@@ -32,9 +38,13 @@
       ok-title="Recalculate"
       cancel-title="Cancel"
       header-close-label="Close"
-      :ok-disabled="isRecalculating"
+      :busy="isRecalculating"
       @update:model-value="$emit('update:recalculateShow', $event)"
-      @ok="$emit('recalculate')"
+      @ok="
+        $event.preventDefault();
+        $emit('recalculate');
+      "
+      @hide="holdOpenWhile(isRecalculating, $event)"
     >
       <BAlert variant="info" show class="mb-3">
         <i class="bi bi-info-circle me-1" />
@@ -97,6 +107,7 @@
 </template>
 
 <script setup lang="ts">
+import { holdOpenWhile } from '@/utils/modalEvents';
 import type {
   RecalculateCriteria,
   SelectOption,
@@ -109,6 +120,7 @@ const props = defineProps<{
   reassignBatchId: number | null;
   reassignNewUserId: number | null;
   userOptions: UserOption[];
+  isReassigning: boolean;
   // Recalculate modal
   recalculateShow: boolean;
   recalculateBatchId: number | null;

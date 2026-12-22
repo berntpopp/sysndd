@@ -21,12 +21,13 @@
     no-close-on-backdrop
     header-class="border-bottom-0 pb-0"
     footer-class="border-top-0 pt-0"
-    :busy="loading"
+    :busy="loading || isSaving"
     @show="$emit('show')"
     @ok="
       $event.preventDefault();
       $emit('ok');
     "
+    @hide="holdOpenWhile(isSaving, $event)"
   >
     <template #title>
       <div class="d-flex align-items-center">
@@ -50,8 +51,10 @@
           </span>
         </div>
         <div class="d-flex gap-2">
-          <BButton variant="outline-secondary" @click="cancel()"> Cancel </BButton>
-          <BButton variant="primary" @click="ok()">
+          <BButton variant="outline-secondary" :disabled="isSaving" @click="cancel()">
+            Cancel
+          </BButton>
+          <BButton variant="primary" :disabled="loading || isSaving" @click="ok()">
             <i class="bi bi-check-lg me-1" />
             Save Review
           </BButton>
@@ -103,7 +106,7 @@
       :model-value="formData"
       :phenotypes-options="phenotypesOptions"
       :variation-options="variationOptions"
-      :loading="loading"
+      :loading="loading || isSaving"
       :variation-zones="variationZones"
       @update:model-value="$emit('update:formData', $event)"
     />
@@ -116,6 +119,7 @@ import GeneBadge from '@/components/ui/GeneBadge.vue';
 import DiseaseBadge from '@/components/ui/DiseaseBadge.vue';
 import InheritanceBadge from '@/components/ui/InheritanceBadge.vue';
 import ReviewFormFields from '@/views/curate/components/ReviewFormFields.vue';
+import { holdOpenWhile } from '@/utils/modalEvents';
 
 export default {
   name: 'ReviewEditModal',
@@ -163,6 +167,7 @@ export default {
   },
   emits: ['show', 'ok', 'update:formData'],
   methods: {
+    holdOpenWhile,
     show() {
       this.$refs[this.modalDescriptor.id]?.show();
     },

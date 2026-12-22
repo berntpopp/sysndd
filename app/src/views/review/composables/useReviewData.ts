@@ -24,6 +24,8 @@ import {
   listVariationOntologyTree,
   type TreeNode,
 } from '@/api/list';
+import { transformModifierTree } from '@/utils/modifierTree';
+import { createFormLoadOwner, isAbortError } from '@/views/curate/composables/formLoadOwnership';
 import { getReviewById } from '@/api/review';
 import { getStatusById } from '@/api/status';
 import { getReReviewTable, type ReReviewTableRow } from '@/api/re_review';
@@ -101,6 +103,13 @@ export interface UseReviewData {
   loadReviewInfo: (review_id: number | string, re_review_review_saved: number) => Promise<void>;
   loadStatusInfo: (status_id: number | string, re_review_status_saved: number) => Promise<void>;
 
+  /**
+   * Applies what a save just changed to the queue row. A save can move the row
+   * to a new review/status id, and the row must carry that id even when the
+   * reload that follows fails, or the next edit would open the old version.
+   */
+  updateRow: (re_review_entity_id: unknown, patch: ReReviewTableRow) => void;
+
   // Reset helpers
   resetEntityContext: () => void;
 }
@@ -118,76 +127,6 @@ const EMPTY_ENTITY_INFO: ReviewEntityInfo = {
   hpo_mode_of_inheritance_term_name: '',
   hpo_mode_of_inheritance_term: '',
 };
-
-interface RawTreeNode {
-  id: string | number;
-  label: string;
-  children?: Array<{ id: string | number; label: string }>;
-}
-
-interface RequestOwner {
-  generation: number;
-  controller: AbortController | null;
-}
-
-interface ActiveRequest {
-  signal: AbortSignal;
-  isCurrent: () => boolean;
-}
-
-function beginRequest(owner: RequestOwner): ActiveRequest {
-  owner.generation += 1;
-  owner.controller?.abort();
-  const controller = new AbortController();
-  const generation = owner.generation;
-  owner.controller = controller;
-  return {
-    signal: controller.signal,
-    isCurrent: () => owner.generation === generation && owner.controller === controller,
-  };
-}
-
-function cancelRequest(owner: RequestOwner): void {
-  owner.generation += 1;
-  owner.controller?.abort();
-  owner.controller = null;
-}
-
-function finishRequest(owner: RequestOwner, request: ActiveRequest): void {
-  if (request.isCurrent()) owner.controller = null;
-}
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === 'AbortError';
-}
-
-/**
- * The phenotype + variation_ontology APIs return a tree where the root
- * label is `present: <name>` and the children are modifiers. The view
- * presents them as `<name>` parents with `[present, uncertain, ...]`
- * children so all modifiers (including "present") are selectable. Pure
- * function — easier to test in isolation than the embedded method this
- * replaces in `Review.vue`.
- */
-export function transformModifierTree(nodes: unknown): TreeNode[] {
-  if (!Array.isArray(nodes)) return [];
-  return nodes.map((node: RawTreeNode) => {
-    const phenotypeName = node.label.replace(/^present:\s*/, '');
-    const ontologyCode = String(node.id).replace(/^\d+-/, '');
-    return {
-      id: `parent-${ontologyCode}`,
-      label: phenotypeName,
-      children: [
-        // Original "present" node becomes the first selectable child.
-        { id: node.id, label: `present: ${phenotypeName}` },
-        ...(node.children ?? []).map((child) => {
-          const modifier = child.label.replace(/:\s*.*$/, '');
-          return { id: child.id, label: `${modifier}: ${phenotypeName}` };
-        }),
-      ],
-    } as TreeNode;
-  });
-}
 
 // ---------------------------------------------------------------------------
 // Composable
@@ -221,13 +160,13 @@ export function useReviewData(options: UseReviewDataOptions = {}): UseReviewData
   });
   const status_info = reactive(new Status()) as UseReviewData['status_info'];
   const loading_status_modal = ref(true);
-  const reReviewRequest: RequestOwner = { generation: 0, controller: null };
-  const phenotypesRequest: RequestOwner = { generation: 0, controller: null };
-  const variationRequest: RequestOwner = { generation: 0, controller: null };
-  const statusListRequest: RequestOwner = { generation: 0, controller: null };
-  const entityRequest: RequestOwner = { generation: 0, controller: null };
-  const reviewRequest: RequestOwner = { generation: 0, controller: null };
-  const statusRequest: RequestOwner = { generation: 0, controller: null };
+  const reReviewRequest = createFormLoadOwner();
+  const phenotypesRequest = createFormLoadOwner();
+  const variationRequest = createFormLoadOwner();
+  const statusListRequest = createFormLoadOwner();
+  const entityRequest = createFormLoadOwner();
+  const reviewRequest = createFormLoadOwner();
+  const statusRequest = createFormLoadOwner();
 
   function reportError(err: unknown): void {
     if (onError) {
@@ -236,7 +175,7 @@ export function useReviewData(options: UseReviewDataOptions = {}): UseReviewData
   }
 
   async function loadReReviewData(curate: boolean): Promise<void> {
-    const request = beginRequest(reReviewRequest);
+    const request = reReviewRequest.begin();
     isBusy.value = true;
     try {
       const payload = await getReReviewTable({ curate }, { signal: request.signal });
@@ -255,13 +194,19 @@ export function useReviewData(options: UseReviewDataOptions = {}): UseReviewData
       if (request.isCurrent()) {
         isBusy.value = false;
         loading.value = false;
-        finishRequest(reReviewRequest, request);
+        reReviewRequest.finish(request);
       }
     }
   }
 
+  function updateRow(re_review_entity_id: unknown, patch: ReReviewTableRow): void {
+    items.value = items.value.map((row) =>
+      row.re_review_entity_id === re_review_entity_id ? { ...row, ...patch } : row
+    );
+  }
+
   async function loadPhenotypesList(): Promise<void> {
-    const request = beginRequest(phenotypesRequest);
+    const request = phenotypesRequest.begin();
     try {
       const payload = await listPhenotypesTree({ signal: request.signal });
       if (!request.isCurrent()) return;
@@ -271,12 +216,12 @@ export function useReviewData(options: UseReviewDataOptions = {}): UseReviewData
       reportError(err);
       phenotypes_options.value = [];
     } finally {
-      finishRequest(phenotypesRequest, request);
+      phenotypesRequest.finish(request);
     }
   }
 
   async function loadVariationOntologyList(): Promise<void> {
-    const request = beginRequest(variationRequest);
+    const request = variationRequest.begin();
     try {
       const payload = await listVariationOntologyTree({ signal: request.signal });
       if (!request.isCurrent()) return;
@@ -286,12 +231,12 @@ export function useReviewData(options: UseReviewDataOptions = {}): UseReviewData
       reportError(err);
       variation_ontology_options.value = [];
     } finally {
-      finishRequest(variationRequest, request);
+      variationRequest.finish(request);
     }
   }
 
   async function loadStatusList(): Promise<void> {
-    const request = beginRequest(statusListRequest);
+    const request = statusListRequest.begin();
     try {
       const payload = await listStatusCategoriesTree({ signal: request.signal });
       if (!request.isCurrent()) return;
@@ -300,12 +245,12 @@ export function useReviewData(options: UseReviewDataOptions = {}): UseReviewData
       if (!request.isCurrent() || isAbortError(err)) return;
       reportError(err);
     } finally {
-      finishRequest(statusListRequest, request);
+      statusListRequest.finish(request);
     }
   }
 
   async function getEntity(entity_input: number | string): Promise<void> {
-    const request = beginRequest(entityRequest);
+    const request = entityRequest.begin();
     try {
       const payload = await listEntities({
         filter: `equals(entity_id,${entity_input})`,
@@ -319,7 +264,7 @@ export function useReviewData(options: UseReviewDataOptions = {}): UseReviewData
       if (!request.isCurrent() || isAbortError(err)) return;
       reportError(err);
     } finally {
-      finishRequest(entityRequest, request);
+      entityRequest.finish(request);
     }
   }
 
@@ -327,7 +272,7 @@ export function useReviewData(options: UseReviewDataOptions = {}): UseReviewData
     review_id: number | string,
     re_review_review_saved: number
   ): Promise<void> {
-    const request = beginRequest(reviewRequest);
+    const request = reviewRequest.begin();
     try {
       const rows = await getReviewById(review_id, { signal: request.signal });
       if (!request.isCurrent()) return;
@@ -344,7 +289,7 @@ export function useReviewData(options: UseReviewDataOptions = {}): UseReviewData
       if (!request.isCurrent() || isAbortError(err)) return;
       reportError(err);
     } finally {
-      finishRequest(reviewRequest, request);
+      reviewRequest.finish(request);
     }
   }
 
@@ -352,7 +297,7 @@ export function useReviewData(options: UseReviewDataOptions = {}): UseReviewData
     status_id: number | string,
     re_review_status_saved: number
   ): Promise<void> {
-    const request = beginRequest(statusRequest);
+    const request = statusRequest.begin();
     loading_status_modal.value = true;
     try {
       const rows = await getStatusById(status_id, { signal: request.signal });
@@ -376,15 +321,15 @@ export function useReviewData(options: UseReviewDataOptions = {}): UseReviewData
     } finally {
       if (request.isCurrent()) {
         loading_status_modal.value = false;
-        finishRequest(statusRequest, request);
+        statusRequest.finish(request);
       }
     }
   }
 
   function resetEntityContext(): void {
-    cancelRequest(entityRequest);
-    cancelRequest(reviewRequest);
-    cancelRequest(statusRequest);
+    entityRequest.cancel();
+    reviewRequest.cancel();
+    statusRequest.cancel();
     loading_status_modal.value = false;
     Object.assign(entity_info, EMPTY_ENTITY_INFO);
     Object.assign(review_info, new Review() as ReviewInfo, {
@@ -424,6 +369,7 @@ export function useReviewData(options: UseReviewDataOptions = {}): UseReviewData
     getEntity,
     loadReviewInfo,
     loadStatusInfo,
+    updateRow,
     resetEntityContext,
   };
 }

@@ -30,19 +30,6 @@ const reviewApiMocks = vi.hoisted(() => ({
 
 vi.mock('@/api/review', () => reviewApiMocks);
 
-// Mock useFormDraft composable
-vi.mock('@/composables/useFormDraft', () => ({
-  default: vi.fn(() => ({
-    hasDraft: { value: false },
-    lastSavedFormatted: { value: '' },
-    isSaving: { value: false },
-    loadDraft: vi.fn(() => null),
-    clearDraft: vi.fn(),
-    checkForDraft: vi.fn(() => false),
-    scheduleSave: vi.fn(),
-  })),
-}));
-
 import useReviewForm from '../useReviewForm';
 
 function deferred<T>() {
@@ -88,7 +75,13 @@ describe('useReviewForm', () => {
   describe('missing comment ("NA" or null)', () => {
     it.each(['NA', null])('loads %s as an empty comment and saves no "NA"', async (raw) => {
       primeReadMocks({
-        review: [{ synopsis: 'A long enough synopsis', comment: raw as unknown as string, entity_id: 1848 }],
+        review: [
+          {
+            synopsis: 'A long enough synopsis',
+            comment: raw as unknown as string,
+            entity_id: 1848,
+          },
+        ],
       });
       const { formData, hasChanges, loadReviewData, submitForm } = useReviewForm();
       await loadReviewData(1);

@@ -279,7 +279,9 @@
           header-class="border-bottom-0 pb-0"
           footer-class="border-top-0 pt-0"
           header-close-label="Close"
-          @ok="handleApproveWithChanges"
+          :busy="isDeciding"
+          @ok.prevent="handleApproveWithChanges"
+          @hide="holdOpenWhile(isDeciding, $event)"
         >
           <template #title>
             <div class="d-flex align-items-center">
@@ -420,7 +422,9 @@
           header-class="border-bottom-0 pb-0"
           footer-class="border-top-0 pt-0"
           header-close-label="Close"
-          @ok="confirmApprove"
+          :busy="isDeciding"
+          @ok.prevent="confirmApprove"
+          @hide="holdOpenWhile(isDeciding, $event)"
         >
           <template #title>
             <div class="d-flex align-items-center">
@@ -461,7 +465,9 @@
           header-class="border-bottom-0 pb-0"
           footer-class="border-top-0 pt-0"
           header-close-label="Close"
-          @ok="confirmReject"
+          :busy="isDeciding"
+          @ok.prevent="confirmReject"
+          @hide="holdOpenWhile(isDeciding, $event)"
         >
           <template #title>
             <div class="d-flex align-items-center">
@@ -507,6 +513,7 @@ import UserApplicationMobileRows from './components/UserApplicationMobileRows.vu
 // (apiClient's Bearer-header interceptor still applies underneath). This
 // view is a thin template-binding shell.
 import useUserApprovalQueue from './composables/useUserApprovalQueue';
+import { holdOpenWhile } from '@/utils/modalEvents';
 
 export default {
   name: 'ApproveUser',
@@ -530,6 +537,7 @@ export default {
 
     return {
       makeToast,
+      holdOpenWhile,
       a11yMessage,
       a11yPoliteness,
       announce,

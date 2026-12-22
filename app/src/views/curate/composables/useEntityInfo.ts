@@ -6,14 +6,13 @@ import {
   getEntityPhenotypes,
   getEntityVariation,
   getEntityPublications,
-  getEntityStatus,
 } from '@/api/entity';
 
 import Review from '@/assets/js/classes/submission/submissionReview';
-import Status from '@/assets/js/classes/submission/submissionStatus';
 import Phenotype from '@/assets/js/classes/submission/submissionPhenotype';
 import Variation from '@/assets/js/classes/submission/submissionVariation';
 import Literature from '@/assets/js/classes/submission/submissionLiterature';
+import { createFormLoadOwner, isAbortError } from './formLoadOwnership';
 import { formText } from './useStatusForm';
 
 export interface UseEntityInfoOptions {
@@ -27,42 +26,6 @@ interface ReviewSnapshot {
   variationOntology: string[];
   publications: string[];
   genereviews: string[];
-}
-
-interface RequestOwner {
-  generation: number;
-  controller: AbortController | null;
-}
-
-interface ActiveRequest {
-  signal: AbortSignal;
-  isCurrent: () => boolean;
-}
-
-function beginRequest(owner: RequestOwner): ActiveRequest {
-  owner.generation += 1;
-  owner.controller?.abort();
-  const controller = new AbortController();
-  const generation = owner.generation;
-  owner.controller = controller;
-  return {
-    signal: controller.signal,
-    isCurrent: () => owner.generation === generation && owner.controller === controller,
-  };
-}
-
-function cancelRequest(owner: RequestOwner): void {
-  owner.generation += 1;
-  owner.controller?.abort();
-  owner.controller = null;
-}
-
-function finishRequest(owner: RequestOwner, request: ActiveRequest): void {
-  if (request.isCurrent()) owner.controller = null;
-}
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === 'AbortError';
 }
 
 // Fields loadEntity() asks the entity-LIST endpoint (GET /api/entity/) for.
@@ -99,7 +62,6 @@ export function useEntityInfo(options: UseEntityInfoOptions = {}) {
 
   const entity_info = ref<Record<string, any>>({});
   const review_info = ref<any>(new Review());
-  const status_info = ref<any>(new Status());
 
   const select_phenotype = ref<string[]>([]);
   const select_variation = ref<string[]>([]);
@@ -111,9 +73,8 @@ export function useEntityInfo(options: UseEntityInfoOptions = {}) {
   const select_gene_reviews = ref<string[]>([]);
 
   const reviewLoadedData = ref<ReviewSnapshot | null>(null);
-  const entityRequest: RequestOwner = { generation: 0, controller: null };
-  const reviewRequest: RequestOwner = { generation: 0, controller: null };
-  const statusRequest: RequestOwner = { generation: 0, controller: null };
+  const entityOwner = createFormLoadOwner();
+  const reviewOwner = createFormLoadOwner();
 
   const hasReviewChanges = computed(() => {
     if (!reviewLoadedData.value) return false;
@@ -134,14 +95,17 @@ export function useEntityInfo(options: UseEntityInfoOptions = {}) {
   });
 
   async function loadEntity(entityId: number): Promise<void> {
-    const request = beginRequest(entityRequest);
+    const request = entityOwner.begin();
     try {
-      const response: any = await listEntities({
-        filter: `equals(entity_id,${entityId})`,
-        fields: ENTITY_MUTATION_FIELDS,
-        page_size: '1',
-        compact: true,
-      }, { signal: request.signal });
+      const response: any = await listEntities(
+        {
+          filter: `equals(entity_id,${entityId})`,
+          fields: ENTITY_MUTATION_FIELDS,
+          page_size: '1',
+          compact: true,
+        },
+        { signal: request.signal }
+      );
       if (!request.isCurrent()) return;
       const data = response?.data;
       if (!Array.isArray(data) || data.length === 0) {
@@ -155,21 +119,26 @@ export function useEntityInfo(options: UseEntityInfoOptions = {}) {
       onToast?.(e, 'Error', 'danger');
       entity_info.value = {};
     } finally {
-      finishRequest(entityRequest, request);
+      entityOwner.finish(request);
     }
   }
 
+  /** Rejects when the review cannot be loaded, so the caller can block saving. */
   async function loadReview(entityId: number): Promise<void> {
-    const request = beginRequest(reviewRequest);
+    const request = reviewOwner.begin();
     try {
-      const review_data: any = await getEntityReview(entityId, { signal: request.signal });
+      const config = { signal: request.signal };
+      const [review_data, phenotypes_data, variation_data, publications_data]: any[] =
+        await Promise.all([
+          getEntityReview(entityId, config),
+          getEntityPhenotypes(entityId, {}, config),
+          getEntityVariation(entityId, {}, config),
+          getEntityPublications(entityId, {}, config),
+        ]);
       if (!request.isCurrent()) return;
-      const phenotypes_data: any = await getEntityPhenotypes(entityId, {}, { signal: request.signal });
-      if (!request.isCurrent()) return;
-      const variation_data: any = await getEntityVariation(entityId, {}, { signal: request.signal });
-      if (!request.isCurrent()) return;
-      const publications_data: any = await getEntityPublications(entityId, {}, { signal: request.signal });
-      if (!request.isCurrent()) return;
+      if (!Array.isArray(review_data) || review_data.length === 0) {
+        throw new Error(`No review found for entity ${entityId}`);
+      }
 
       const new_phenotype = phenotypes_data.map(
         (item: any) => new Phenotype(item.phenotype_id, item.modifier_id)
@@ -223,39 +192,16 @@ export function useEntityInfo(options: UseEntityInfoOptions = {}) {
       };
     } catch (e) {
       if (!request.isCurrent() || isAbortError(e)) return;
-      onToast?.(e, 'Error', 'danger');
+      throw e;
     } finally {
-      finishRequest(reviewRequest, request);
+      reviewOwner.finish(request);
     }
   }
 
-  async function loadStatus(entityId: number): Promise<void> {
-    const request = beginRequest(statusRequest);
-    try {
-      const status_data: any = await getEntityStatus(entityId, { signal: request.signal });
-      if (!request.isCurrent()) return;
-      status_info.value = new Status(
-        status_data[0].category_id,
-        formText(status_data[0].comment),
-        status_data[0].problematic
-      );
-      status_info.value.status_id = status_data[0].status_id;
-      status_info.value.entity_id = status_data[0].entity_id;
-    } catch (e) {
-      if (!request.isCurrent() || isAbortError(e)) return;
-      onToast?.(e, 'Error', 'danger');
-    } finally {
-      finishRequest(statusRequest, request);
-    }
-  }
-
-  function reset(): void {
-    cancelRequest(entityRequest);
-    cancelRequest(reviewRequest);
-    cancelRequest(statusRequest);
-    entity_info.value = {};
+  /** Forgets the loaded review and every edit made to it. */
+  function resetReview(): void {
+    reviewOwner.cancel();
     review_info.value = new Review();
-    status_info.value = new Status();
     select_phenotype.value = [];
     select_variation.value = [];
     confirmed_variation_tags.value = [];
@@ -264,10 +210,15 @@ export function useEntityInfo(options: UseEntityInfoOptions = {}) {
     reviewLoadedData.value = null;
   }
 
+  function reset(): void {
+    entityOwner.cancel();
+    entity_info.value = {};
+    resetReview();
+  }
+
   return {
     entity_info,
     review_info,
-    status_info,
     select_phenotype,
     select_variation,
     confirmed_variation_tags,
@@ -277,7 +228,7 @@ export function useEntityInfo(options: UseEntityInfoOptions = {}) {
     hasReviewChanges,
     loadEntity,
     loadReview,
-    loadStatus,
+    resetReview,
     reset,
   };
 }

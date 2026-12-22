@@ -14,7 +14,7 @@
             dismissible
             :model-value="true"
             class="create-entity-page__draft-alert"
-            @dismissed="dismissDraft"
+            @close="dismissDraft"
           >
             <div class="create-entity-page__draft">
               <div>
@@ -96,7 +96,7 @@
 
 <script lang="ts">
 import AuthenticatedPageShell from '@/components/layout/AuthenticatedPageShell.vue';
-import { defineComponent, ref, provide, onMounted, watch, computed } from 'vue';
+import { defineComponent, ref, provide, nextTick, onMounted, watch, computed } from 'vue';
 import { BOverlay, BAlert, BButton } from 'bootstrap-vue-next';
 
 // Composables
@@ -353,6 +353,7 @@ export default defineComponent({
 
     // Submit handler
     const handleSubmit = async () => {
+      if (isSubmitting.value) return;
       if (!isFormValid.value) {
         makeToast('Please fix validation errors before submitting', 'Validation Error', 'warning');
         return;
@@ -372,9 +373,12 @@ export default defineComponent({
 
         makeToast('Entity submitted successfully', 'Success', 'success');
 
-        // Clear draft and reset form on success
-        clearDraft();
+        // The reset reaches the auto-save watcher like any other edit, so the
+        // draft is cleared after it; otherwise an empty draft would be stored
+        // and offered on the next visit.
         resetForm();
+        await nextTick();
+        clearDraft();
       } catch (e) {
         makeToast(e as Error, 'Submission Error', 'danger');
       } finally {

@@ -352,12 +352,13 @@ export default {
           new_pass_1: this.newPasswordEntry,
           new_pass_2: this.newPasswordRepeat,
         });
-        this.makeToast('Password changed successfully.', 'Success', 'success');
-        this.pass_change_visible = false;
       } catch (e) {
+        // Keep the form: a wrong current password should not cost the new one.
         this.makeToast(e, 'Error', 'danger');
-        this.pass_change_visible = false;
+        return;
       }
+      this.makeToast('Password changed successfully.', 'Success', 'success');
+      this.pass_change_visible = false;
       this.resetPasswordForm();
     },
     resetPasswordForm() {
