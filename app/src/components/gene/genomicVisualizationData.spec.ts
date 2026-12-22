@@ -1,88 +1,90 @@
 import { describe, expect, it } from 'vitest';
 
+import type { ClinVarVariant } from '@/types/external';
 import type { EnsemblGeneStructure } from '@/types/ensembl';
-import { buildExonMap, proteinToGenomic } from './genomicVisualizationData';
+import { buildGenomicVariants, buildProteinPlotData } from './genomicVisualizationData';
 
-function makeEnsembl(
-  strand: number,
-  exons: Array<{ id: string; start: number; end: number }>
-): EnsemblGeneStructure {
-  return {
-    source: 'ensembl',
-    gene_symbol: 'TEST',
-    gene_id: 'ENSG00000000001',
-    chromosome: '1',
+const structure: EnsemblGeneStructure = {
+  source: 'ensembl',
+  gene_symbol: 'TEST',
+  gene_id: 'ENSG00000000001',
+  chromosome: '1',
+  start: 1000,
+  end: 4000,
+  strand: 1,
+  canonical_transcript: {
+    transcript_id: 'ENST00000000001',
     start: 1000,
     end: 4000,
-    strand,
-    canonical_transcript: {
-      transcript_id: 'ENST00000000001',
-      start: 1000,
-      end: 4000,
-      biotype: 'protein_coding',
-      exons,
-    },
-  };
+    biotype: 'protein_coding',
+    exons: [{ id: 'e1', start: 1000, end: 4000 }],
+    cds_start: 1100,
+    cds_end: 2000,
+  },
+};
+
+function variant(overrides: Record<string, unknown>): ClinVarVariant {
+  return {
+    variant_id: '1-1500-A-G',
+    pos: 1500,
+    hgvsc: 'c.10A>G',
+    hgvsp: 'p.Lys4Glu',
+    clinical_significance: 'Pathogenic',
+    clinvar_variation_id: 7,
+    gold_stars: 2,
+    review_status: 'criteria provided',
+    major_consequence: 'missense_variant',
+    in_gnomad: false,
+    ...overrides,
+  } as unknown as ClinVarVariant;
 }
 
-describe('genomicVisualizationData', () => {
-  it('buildExonMap returns [] when no exons are present', () => {
-    expect(buildExonMap(makeEnsembl(1, []))).toEqual([]);
-  });
-
-  it('buildExonMap maps forward-strand exons in genomic order with cumulative offsets', () => {
-    const exonMap = buildExonMap(
-      makeEnsembl(1, [
-        { id: 'e2', start: 3000, end: 3100 },
-        { id: 'e1', start: 1000, end: 1100 },
-      ])
+describe('buildGenomicVariants', () => {
+  it('draws every variant at its reported position, whatever its consequence', () => {
+    const { variants, unplacedCount } = buildGenomicVariants(
+      [
+        variant({}),
+        // Splice, intronic and UTR variants have no protein name; Plumber sends `{}`.
+        variant({ pos: 2101, variant_id: '1-2101-G-A', hgvsc: 'c.88+1G>A', hgvsp: {} }),
+        variant({ pos: 3999, variant_id: '1-3999-C-T', hgvsc: 'c.*37C>T', hgvsp: {} }),
+      ],
+      structure
     );
 
-    expect(exonMap).toEqual([
-      { genomicStart: 1000, genomicEnd: 1100, cumulativeStart: 0, cumulativeEnd: 100 },
-      { genomicStart: 3000, genomicEnd: 3100, cumulativeStart: 100, cumulativeEnd: 200 },
-    ]);
+    expect(variants.map((v) => v.genomicPosition)).toEqual([1500, 2101, 3999]);
+    expect(variants.every((v) => v.positionSource === 'reported')).toBe(true);
+    expect(variants.map((v) => v.isSpliceVariant)).toEqual([false, true, false]);
+    expect(variants[2].proteinHGVS).toBe('N/A');
+    expect(unplacedCount).toBe(0);
   });
 
-  it('buildExonMap orients reverse-strand exons high-to-low', () => {
-    const exonMap = buildExonMap(
-      makeEnsembl(-1, [
-        { id: 'e1', start: 1000, end: 1100 },
-        { id: 'e2', start: 3000, end: 3100 },
-      ])
+  it('counts variants it cannot place instead of dropping them silently', () => {
+    const { variants, unplacedCount } = buildGenomicVariants(
+      [
+        variant({ pos: 999 }), // outside the gene
+        variant({ pos: null, variant_id: '', hgvsc: {}, hgvsp: {} }),
+        variant({ pos: null, variant_id: '', hgvsc: 'c.1A>G' }),
+      ],
+      structure
     );
 
-    expect(exonMap).toEqual([
-      { genomicStart: 3100, genomicEnd: 3000, cumulativeStart: 0, cumulativeEnd: 100 },
-      { genomicStart: 1100, genomicEnd: 1000, cumulativeStart: 100, cumulativeEnd: 200 },
-    ]);
+    expect(unplacedCount).toBe(2);
+    expect(variants).toHaveLength(1);
+    expect(variants[0]).toMatchObject({ genomicPosition: 1100, positionSource: 'estimated' });
   });
 
-  it('proteinToGenomic returns null for an empty exon map', () => {
-    expect(proteinToGenomic(10, [], false, 0)).toBeNull();
+  it('returns nothing until both inputs are there', () => {
+    expect(buildGenomicVariants(null, structure)).toEqual({ variants: [], unplacedCount: 0 });
+    expect(buildGenomicVariants([variant({})], null)).toEqual({ variants: [], unplacedCount: 0 });
   });
+});
 
-  it('proteinToGenomic maps a forward-strand position into the first exon', () => {
-    const exonMap = buildExonMap(
-      makeEnsembl(1, [
-        { id: 'e1', start: 1000, end: 1100 },
-        { id: 'e2', start: 3000, end: 3100 },
-      ])
-    );
-    const totalExonLength = 200;
-    // estimatedProteinLength = floor(200/3) = 66; fraction(1/66) -> cumulative 3 -> first exon
-    expect(proteinToGenomic(1, exonMap, false, totalExonLength)).toBe(1003);
-  });
-
-  it('proteinToGenomic decreases coordinates on the reverse strand', () => {
-    const exonMap = buildExonMap(
-      makeEnsembl(-1, [
-        { id: 'e1', start: 1000, end: 1100 },
-        { id: 'e2', start: 3000, end: 3100 },
-      ])
-    );
-    const totalExonLength = 200;
-    // first bin is genomicStart 3100, offset 3 -> 3097
-    expect(proteinToGenomic(1, exonMap, true, totalExonLength)).toBe(3097);
+describe('buildProteinPlotData', () => {
+  it('is null only when both sources failed or are missing', () => {
+    const none = { uniprotData: null, uniprotError: null, clinvarError: null };
+    expect(buildProteinPlotData({ ...none, clinvarVariants: null })).toBeNull();
+    expect(
+      buildProteinPlotData({ ...none, clinvarVariants: [variant({})] })?.variants
+    ).toHaveLength(1);
   });
 });

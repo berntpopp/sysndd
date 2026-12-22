@@ -5,17 +5,11 @@ import type {
   SeoMetaResult,
   SeoTerm,
 } from './seoTypes';
+import { escapeHtml } from '../utils/escapeHtml';
+
+export { escapeHtml };
 
 const DESCRIPTION_MAX_LENGTH = 160;
-
-export function escapeHtml(value: string | number | null | undefined): string {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
 
 export function buildGeneSeo(payload: GeneSeoPayload, baseUrl: string): SeoMetaResult {
   const canonicalUrl = buildCanonicalUrl(baseUrl, `/Genes/${encodeURIComponent(payload.symbol)}`);

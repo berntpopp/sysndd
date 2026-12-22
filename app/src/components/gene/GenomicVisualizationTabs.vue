@@ -96,7 +96,8 @@
                 <GeneStructurePlotWithVariants
                   v-if="hasGeneStructureData"
                   :gene-data="geneStructureData!"
-                  :variants="genomicVariants"
+                  :variants="genomicVariants.variants"
+                  :unplaced-count="genomicVariants.unplacedCount"
                   :gene-symbol="geneSymbol"
                   @variant-click="handleGenomicVariantClick"
                 />
@@ -286,10 +287,9 @@ const proteinPlotData = computed<ProteinPlotData | null>(() =>
 );
 
 /**
- * Process variants with genomic positions for gene structure plot.
- * Uses exon-aware mapping (variants only appear on exons, NOT introns).
+ * Variants at their genomic positions for the gene structure plot.
  */
-const genomicVariants = computed<GenomicVariant[]>(() =>
+const genomicVariants = computed(() =>
   buildGenomicVariants(props.clinvarVariants, ensemblRawData.value)
 );
 
