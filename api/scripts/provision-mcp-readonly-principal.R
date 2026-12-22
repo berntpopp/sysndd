@@ -1,6 +1,6 @@
 #!/usr/bin/env Rscript
 # Privileged, serialized operator entry point for the SELECT-only MCP reader.
-# Run from api/ after the ordinary migration runner has applied migration 044.
+# Run from api/ after the ordinary migration runner has applied every migration.
 
 source("functions/mcp-readonly-contract.R", local = FALSE)
 source("functions/mcp-readonly-provisioner.R", local = FALSE)
@@ -31,8 +31,9 @@ mcp_readonly_provision_from_environment <- function() {
     "MCP_MIGRATION_PATH",
     unset = file.path("..", "db", "migrations", "044_mcp_public_read_projections.sql")
   )
-  if (!file.exists(migration_path)) {
-    stop("Trusted migration 044 is unavailable", call. = FALSE)
+  migration_path <- mcp_readonly_projection_migration_paths(migration_path)
+  if (!all(file.exists(migration_path))) {
+    stop("A trusted MCP projection migration is unavailable", call. = FALSE)
   }
 
   conn <- DBI::dbConnect(

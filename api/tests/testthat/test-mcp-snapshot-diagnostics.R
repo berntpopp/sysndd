@@ -57,7 +57,7 @@ test_that("MCP snapshot status reads only the eligible manifest projection", {
   api_dir <- get_api_dir()
   source(file.path(api_dir, "functions", "analysis-snapshot-presets.R"), local = TRUE)
   source(file.path(api_dir, "functions", "analysis-snapshot-repository.R"), local = TRUE)
-  source(file.path(api_dir, "functions", "mcp-analysis-cache-repository.R"), local = TRUE)
+  source(file.path(api_dir, "functions", "mcp-search-repository.R"), local = TRUE)
   source(file.path(api_dir, "functions", "mcp-analysis-repository.R"), local = TRUE)
 
   old_db <- get0("db_execute_query", envir = .GlobalEnv, ifnotfound = NULL)

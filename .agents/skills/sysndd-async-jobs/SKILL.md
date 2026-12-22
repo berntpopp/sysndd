@@ -11,7 +11,7 @@ Use this skill before touching any durable background job or worker-executed cod
 
 - Submit: `create_job()` → `async_job_service_submit()` inserts a row. `job_type` is `VARCHAR(64)` with **no enum and no submit-side allowlist** — a typo or unregistered type inserts fine and only fails later, at execution.
 - Execute: the worker claims by `priority ASC, scheduled_at ASC`, then looks the type up in `async_job_handler_registry` (`async-job-handlers.R`). **Unregistered type → the claimed job hard-fails** with "No durable async job handler registered for '<type>'".
-- Two lanes (#486): `default` (interactive) and `maintenance` (heavy/bulk/external), drained by the `worker` and `worker-maintenance` containers respectively.
+- Two lanes (#486): `default` (interactive) and `maintenance` (heavy/bulk/external), drained by the `worker` and `worker-maintenance` containers respectively. Their compose command traps the stop signal, lets the current job finish within `ASYNC_JOB_STOP_GRACE_PERIOD` (default `60s`), and exits with the worker's own code; `scripts/tests/test-compose-commands.sh` covers this.
 
 ## Adding a Durable Job Type
 

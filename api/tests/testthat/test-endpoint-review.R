@@ -38,9 +38,8 @@
 library(testthat)
 
 # -----------------------------------------------------------------------------
-# File path + handler-extraction helpers (file-local copy — we deliberately do
-# NOT mutate the shared `extract_plumber_handler` helper from test-endpoint-auth
-# to keep Layer A of verify-test-gate green).
+# File path + handler-extraction helpers (file-local copy of
+# `extract_plumber_handler` from test-endpoint-auth).
 # -----------------------------------------------------------------------------
 
 source_api_file("core/errors.R", local = FALSE)

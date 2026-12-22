@@ -42,7 +42,7 @@ RESET := \033[0m
 # =============================================================================
 # PHONY Declarations
 # =============================================================================
-.PHONY: help check-r check-npm check-docker install-api install-app dev serve-app build-app verify-app-bundle-budget watch-app test-api test-api-fast test-api-full mcp-transport-spike test-mcp-smoke test-mcp-edge smoke-lane-isolation coverage lint-api lint-app format-api format-app verify-seo-app code-quality-audit pre-commit ci-local _ci-cleanup preflight docker-build docker-up docker-down docker-dev docker-dev-db docker-logs docker-status cache-clear refresh-analysis-snapshots install-dev doctor worktree-setup worktree-prune refresh-fixtures test-ci-scripts verify-gate playwright-stack playwright-stack-down playwright-stack-logs docs-screenshots docs-screenshots-down verify-doc-screenshots _playwright-seed-templates _playwright-seed-users _playwright-seed-e2e-baseline analysis-release-zenodo-package analysis-release-zenodo-upload-draft
+.PHONY: help check-r check-npm check-docker install-api install-app dev serve-app build-app verify-app-bundle-budget watch-app test-api test-api-fast test-api-full mcp-transport-spike test-mcp-smoke test-mcp-edge smoke-lane-isolation coverage lint-api lint-app format-api format-app verify-seo-app code-quality-audit pre-commit ci-local _ci-cleanup preflight docker-build docker-up docker-down docker-dev docker-dev-db docker-logs docker-status cache-clear refresh-analysis-snapshots install-dev doctor worktree-setup worktree-prune refresh-fixtures test-ci-scripts playwright-stack playwright-stack-down playwright-stack-logs docs-screenshots docs-screenshots-down verify-doc-screenshots _playwright-seed-templates _playwright-seed-users _playwright-seed-e2e-baseline analysis-release-zenodo-package analysis-release-zenodo-upload-draft
 
 # =============================================================================
 # Help Target (Self-documenting)
@@ -324,17 +324,15 @@ test-ci-scripts: ## [quality] Run lightweight bash harnesses for CI helper scrip
 	@bash $(ROOT_DIR)/scripts/tests/test-ci-smoke.sh && \
 		printf "$(GREEN)✓ ci-smoke harness green$(RESET)\n" || \
 		(printf "$(RED)✗ ci-smoke harness failed$(RESET)\n" && exit 1)
-
-verify-gate: ## [quality] Run verify-test-gate.sh + its bash harness (Phase B B4)
-	@$(MAKE) test-ci-scripts
-	@printf "$(CYAN)==> Running verify-test-gate.sh harness...$(RESET)\n"
-	@bash $(ROOT_DIR)/scripts/tests/test-verify-test-gate.sh && \
-		printf "$(GREEN)✓ verify-test-gate harness green$(RESET)\n" || \
-		(printf "$(RED)✗ verify-test-gate harness failed$(RESET)\n" && exit 1)
-	@printf "$(CYAN)==> Running verify-test-gate.sh on current branch...$(RESET)\n"
-	@bash $(ROOT_DIR)/scripts/verify-test-gate.sh && \
-		printf "$(GREEN)✓ verify-test-gate clean on current branch$(RESET)\n" || \
-		(printf "$(RED)✗ verify-test-gate rejected current branch$(RESET)\n" && exit 1)
+	@printf "$(CYAN)==> Running ci-summary.sh harness...$(RESET)\n"
+	@bash $(ROOT_DIR)/scripts/tests/test-ci-summary.sh && \
+		printf "$(GREEN)✓ ci-summary harness green$(RESET)\n" || \
+		(printf "$(RED)✗ ci-summary harness failed$(RESET)\n" && exit 1)
+	@if docker compose version >/dev/null 2>&1; then \
+		bash $(ROOT_DIR)/scripts/tests/test-compose-commands.sh; \
+	else \
+		printf "$(YELLOW)Skipped the compose command checks: docker compose is not installed$(RESET)\n"; \
+	fi
 
 # Configuration for preflight validation
 #

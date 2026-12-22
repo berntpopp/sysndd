@@ -132,7 +132,6 @@ bootstrap_load_modules <- function() {
     "functions/variation-provenance-approval.R",
     "functions/mcp-search-repository.R",
     "functions/mcp-repository.R",
-    "functions/mcp-analysis-cache-repository.R",
     "functions/mcp-analysis-repository.R",
     "functions/user-repository.R",
     "functions/user-endpoint-helpers.R",

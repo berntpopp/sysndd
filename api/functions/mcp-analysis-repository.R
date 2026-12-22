@@ -101,12 +101,12 @@ mcp_analysis_repo_get_nddscore_genes <- function(filters = list(),
     if (length(terms) > 0L) {
       clauses <- rep("top_hpo_predictions_json LIKE ?", length(terms))
       where <- c(where, paste0("(", paste(clauses, collapse = " OR "), ")"))
-      params <- c(params, as.list(paste0("%", terms, "%")))
+      params <- c(params, as.list(mcp_search_contains_pattern(terms)))
     }
   }
   if (!is.null(filters$search) && nzchar(as.character(filters$search)[1])) {
     where <- c(where, "(UPPER(hgnc_id) LIKE UPPER(?) OR UPPER(gene_symbol) LIKE UPPER(?))")
-    like <- paste0("%", as.character(filters$search)[1], "%")
+    like <- mcp_search_contains_pattern(as.character(filters$search)[1])
     params <- c(params, list(like, like))
   }
 
@@ -264,6 +264,27 @@ mcp_analysis_repo_manifest_meta <- function(snapshot) {
   )
 }
 
+mcp_analysis_repo_in <- function(column, values) {
+  sprintf("%s IN (%s)", column, paste(rep("?", length(values)), collapse = ", "))
+}
+
+# HGNC IDs of the snapshot nodes that a gene argument (symbol, HGNC ID or bare
+# HGNC number) names.
+mcp_analysis_repo_network_gene_ids <- function(snapshot_id, gene) {
+  gene <- trimws(as.character(gene)[1])
+  hgnc_id <- if (grepl("^[0-9]+$", gene)) paste0("HGNC:", gene) else toupper(gene)
+  rows <- db_execute_query(
+    "SELECT hgnc_id
+       FROM mcp_public_analysis_network_node
+      WHERE snapshot_id = ? AND (hgnc_id = ? OR UPPER(symbol) = UPPER(?))",
+    unname(list(snapshot_id, hgnc_id, gene))
+  )
+  unique(as.character(rows$hgnc_id %||% character()))
+}
+
+# The strongest edges, optionally only those that touch one gene, and the nodes
+# those edges connect. All bounds are applied in SQL: the stored network has up
+# to 10,000 nodes and edges, and the sidecar must not load it for one gene.
 mcp_analysis_repo_get_snapshot_network <- function(gene = NULL, max_edges = 100L) {
   snapshot <- mcp_analysis_repo_get_public_snapshot(
     "gene_network_edges",
@@ -271,33 +292,73 @@ mcp_analysis_repo_get_snapshot_network <- function(gene = NULL, max_edges = 100L
   )
   if (is.null(snapshot)) return(NULL)
   snapshot_id <- snapshot$manifest$snapshot_id[[1]]
-  nodes <- db_execute_query(
-    "SELECT hgnc_id, symbol, cluster_id AS cluster, category, degree,
-            x, y, layout_x, layout_y, igraph_x, igraph_y, display_order
-       FROM mcp_public_analysis_network_node
-      WHERE snapshot_id = ?
-      ORDER BY display_order, hgnc_id
-      LIMIT 10000",
-    unname(list(snapshot_id))
-  )
-  edges <- db_execute_query(
-    "SELECT source_hgnc_id AS source, target_hgnc_id AS target, confidence
-       FROM mcp_public_analysis_network_edge
-      WHERE snapshot_id = ?
-      ORDER BY edge_rank
-      LIMIT 10000",
-    unname(list(snapshot_id))
-  )
-  network <- list(nodes = nodes, edges = edges, metadata = mcp_analysis_repo_manifest_meta(snapshot)$snapshot)
-  network$metadata <- list(snapshot = network$metadata)
-  network <- mcp_analysis_repo_filter_network_gene(network, gene)
   max_edges <- mcp_analysis_repo_limit(max_edges, default = 100L, max = 250L)
-  if (nrow(network$edges) > max_edges) network$edges <- utils::head(network$edges, max_edges)
+  gene_filtered <- !is.null(gene) && nzchar(trimws(as.character(gene)[1]))
+
+  network <- list(
+    nodes = tibble::tibble(hgnc_id = character(), symbol = character()),
+    edges = tibble::tibble(source = character(), target = character(), confidence = numeric()),
+    metadata = c(
+      mcp_analysis_repo_manifest_meta(snapshot),
+      list(gene_filtered = gene_filtered, matching_edge_count = 0L)
+    )
+  )
+  filters <- "snapshot_id = ?"
+  params <- list(snapshot_id)
+  if (gene_filtered) {
+    network$metadata$gene_filter <- as.character(gene)[1]
+    gene_ids <- mcp_analysis_repo_network_gene_ids(snapshot_id, gene)
+    if (length(gene_ids) == 0L) return(mcp_analysis_repo_refresh_network_metadata(network))
+    filters <- c(filters, sprintf(
+      "(%s OR %s)",
+      mcp_analysis_repo_in("source_hgnc_id", gene_ids),
+      mcp_analysis_repo_in("target_hgnc_id", gene_ids)
+    ))
+    params <- c(params, as.list(gene_ids), as.list(gene_ids))
+  }
+  where <- paste("WHERE", paste(filters, collapse = " AND "))
+
+  edges <- db_execute_query(
+    paste(
+      "SELECT source_hgnc_id AS source, target_hgnc_id AS target, confidence
+         FROM mcp_public_analysis_network_edge",
+      where, "ORDER BY confidence DESC, edge_rank LIMIT ?"
+    ),
+    unname(c(params, list(max_edges)))
+  )
+  if (is.null(edges) || nrow(edges) == 0L) return(mcp_analysis_repo_refresh_network_metadata(network))
+  matching <- db_execute_query(
+    paste("SELECT COUNT(*) AS total FROM mcp_public_analysis_network_edge", where),
+    unname(params)
+  )
+  connected <- unique(c(as.character(edges$source), as.character(edges$target)))
+  network$edges <- edges
+  network$nodes <- db_execute_query(
+    paste(
+      "SELECT hgnc_id, symbol, cluster_id AS cluster, category, degree,
+              x, y, layout_x, layout_y, igraph_x, igraph_y, display_order
+         FROM mcp_public_analysis_network_node
+        WHERE snapshot_id = ? AND", mcp_analysis_repo_in("hgnc_id", connected),
+      "ORDER BY display_order, hgnc_id"
+    ),
+    unname(c(list(snapshot_id), as.list(connected)))
+  )
+  network$metadata$matching_edge_count <- as.integer(matching$total[[1]] %||% nrow(edges))
   mcp_analysis_repo_refresh_network_metadata(network)
 }
 
-mcp_analysis_repo_get_snapshot_correlations <- function(analysis_type, phenotype = NULL,
+# Every filter belongs in the WHERE clause. The snapshot stores the full
+# symmetric matrix, and its self-correlations of 1.0 sort first: filtering after
+# LIMIT returned few or no rows.
+#
+# `keys` restricts the result to pairs that contain one of these x/y keys.
+# `label_like` matches part of a key.
+mcp_analysis_repo_get_snapshot_correlations <- function(analysis_type,
+                                                        keys = NULL,
+                                                        label_like = NULL,
                                                         min_abs_correlation = NULL,
+                                                        drop_diagonal = TRUE,
+                                                        triangle_only = FALSE,
                                                         limit = 25L) {
   snapshot <- mcp_analysis_repo_get_public_snapshot(analysis_type, list())
   if (is.null(snapshot)) return(NULL)
@@ -307,10 +368,20 @@ mcp_analysis_repo_get_snapshot_correlations <- function(analysis_type, phenotype
     filters <- c(filters, "abs_value >= ?")
     params <- c(params, list(min_abs_correlation))
   }
-  if (!is.null(phenotype) && nzchar(trimws(as.character(phenotype)[1]))) {
+  if (isTRUE(drop_diagonal)) filters <- c(filters, "x_key <> y_key")
+  if (isTRUE(triangle_only)) filters <- c(filters, "x_key <= y_key")
+  if (!is.null(keys)) {
+    if (length(keys) == 0L) filters <- c(filters, "1 = 0")
+    if (length(keys) > 0L) {
+      filters <- c(filters, sprintf(
+        "(%s OR %s)", mcp_analysis_repo_in("x_key", keys), mcp_analysis_repo_in("y_key", keys)
+      ))
+      params <- c(params, as.list(keys), as.list(keys))
+    }
+  }
+  if (!is.null(label_like)) {
     filters <- c(filters, "(UPPER(x_key) LIKE UPPER(?) OR UPPER(y_key) LIKE UPPER(?))")
-    like <- paste0("%", trimws(as.character(phenotype)[1]), "%")
-    params <- c(params, list(like, like))
+    params <- c(params, rep(list(mcp_search_contains_pattern(label_like)), 2L))
   }
   db_execute_query(
     paste(
@@ -328,11 +399,24 @@ mcp_analysis_repo_get_snapshot_phenotype_correlations <- function(phenotype = NU
                                                                   drop_diagonal = TRUE,
                                                                   triangle_only = FALSE,
                                                                   limit = 25L) {
-  rows <- mcp_analysis_repo_get_snapshot_correlations(
-    "phenotype_correlations", phenotype, min_abs_correlation, limit
+  phenotype <- trimws(as.character(phenotype %||% "")[1])
+  keys <- NULL
+  label_like <- NULL
+  if (grepl("^HP:[0-9]+$", phenotype, ignore.case = TRUE)) {
+    # Correlation keys are HPO term names, so an HPO ID is resolved first.
+    term <- db_execute_query(
+      "SELECT HPO_term FROM mcp_public_phenotype WHERE phenotype_id = ? LIMIT 1",
+      unname(list(toupper(phenotype)))
+    )
+    keys <- as.character(term$HPO_term %||% character())
+  } else if (!is.na(phenotype) && nzchar(phenotype)) {
+    label_like <- phenotype
+  }
+  mcp_analysis_repo_get_snapshot_correlations(
+    "phenotype_correlations",
+    keys = keys, label_like = label_like, min_abs_correlation = min_abs_correlation,
+    drop_diagonal = drop_diagonal, triangle_only = triangle_only, limit = limit
   )
-  if (!is.null(rows) && isTRUE(drop_diagonal) && nrow(rows) > 0L) rows <- rows[rows$x != rows$y, , drop = FALSE]
-  rows
 }
 
 mcp_analysis_repo_get_snapshot_cluster_rows <- function(analysis_type, cluster_kind,
@@ -376,29 +460,23 @@ mcp_analysis_repo_get_snapshot_functional_clusters <- function(gene = NULL, clus
   mcp_analysis_repo_get_snapshot_cluster_rows("functional_clusters", "functional", gene, cluster_id, limit)
 }
 
-mcp_analysis_repo_get_snapshot_phenotype_functional_correlations <- function(gene = NULL, limit = 25L) {
-  rows <- mcp_analysis_repo_get_snapshot_correlations(
-    "phenotype_functional_correlations", min_abs_correlation = NULL, limit = limit
+mcp_analysis_repo_get_snapshot_phenotype_functional_correlations <- function(gene = NULL,
+                                                                             drop_diagonal = TRUE,
+                                                                             triangle_only = FALSE,
+                                                                             limit = 25L) {
+  keys <- NULL
+  if (!is.null(gene) && nzchar(trimws(as.character(gene)[1]))) {
+    phenotype <- mcp_analysis_repo_get_snapshot_phenotype_clusters(gene = gene, limit = 50L)
+    functional <- mcp_analysis_repo_get_snapshot_functional_clusters(gene = gene, limit = 50L)
+    keys <- c(
+      sprintf("pc_%s", unique(as.character(phenotype$records$cluster))),
+      sprintf("fc_%s", unique(as.character(functional$records$cluster)))
+    )
+  }
+  mcp_analysis_repo_get_snapshot_correlations(
+    "phenotype_functional_correlations",
+    keys = keys, drop_diagonal = drop_diagonal, triangle_only = triangle_only, limit = limit
   )
-  if (is.null(rows) || is.null(gene) || nrow(rows) == 0L) return(rows)
-  phenotype <- mcp_analysis_repo_get_snapshot_phenotype_clusters(gene = gene, limit = 50L)
-  functional <- mcp_analysis_repo_get_snapshot_functional_clusters(gene = gene, limit = 50L)
-  keys <- unique(c(
-    paste0("pc_", phenotype$records$cluster %||% character()),
-    paste0("fc_", functional$records$cluster %||% character())
-  ))
-  rows[rows$x %in% keys | rows$y %in% keys, , drop = FALSE]
-}
-
-mcp_analysis_repo_filter_gene_rows <- function(rows, gene) {
-  if (is.null(gene) || !nzchar(trimws(as.character(gene)[1])) || is.null(rows) || nrow(rows) == 0L) return(rows)
-  gene_value <- trimws(as.character(gene)[1])
-  hgnc_value <- toupper(gene_value)
-  if (grepl("^[0-9]+$", hgnc_value)) hgnc_value <- paste0("HGNC:", hgnc_value)
-  keep <- rep(FALSE, nrow(rows))
-  if ("hgnc_id" %in% names(rows)) keep <- keep | toupper(as.character(rows$hgnc_id)) == hgnc_value
-  if ("symbol" %in% names(rows)) keep <- keep | toupper(as.character(rows$symbol)) == toupper(gene_value)
-  rows[keep, , drop = FALSE]
 }
 
 mcp_analysis_repo_refresh_network_metadata <- function(network) {
@@ -411,21 +489,4 @@ mcp_analysis_repo_refresh_network_metadata <- function(network) {
     network$metadata$cluster_count <- length(unique(stats::na.omit(network$nodes$cluster)))
   }
   network
-}
-
-mcp_analysis_repo_filter_network_gene <- function(network, gene) {
-  network$metadata <- network$metadata %||% list()
-  if (is.null(gene) || !nzchar(trimws(as.character(gene)[1]))) {
-    network$metadata$gene_filtered <- FALSE
-    return(mcp_analysis_repo_refresh_network_metadata(network))
-  }
-  matched <- mcp_analysis_repo_filter_gene_rows(network$nodes, gene)
-  ids <- unique(as.character(matched$hgnc_id %||% character()))
-  keep_edges <- network$edges$source %in% ids | network$edges$target %in% ids
-  network$edges <- network$edges[keep_edges, , drop = FALSE]
-  connected <- unique(c(network$edges$source, network$edges$target))
-  network$nodes <- network$nodes[network$nodes$hgnc_id %in% connected, , drop = FALSE]
-  network$metadata$gene_filtered <- TRUE
-  network$metadata$gene_filter <- as.character(gene)[1]
-  mcp_analysis_repo_refresh_network_metadata(network)
 }

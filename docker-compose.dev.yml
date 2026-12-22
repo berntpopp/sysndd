@@ -39,7 +39,7 @@ services:
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-changeme}
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
     ports:
-      - "7654:3306"
+      - "127.0.0.1:7654:3306"
     volumes:
       - mysql_dev_data:/var/lib/mysql
     healthcheck:
@@ -72,7 +72,7 @@ services:
       MYSQL_PASSWORD: Nur7DoofeFliegen.
       MYSQL_ROOT_PASSWORD: root
     ports:
-      - "7655:3306"
+      - "127.0.0.1:7655:3306"
     volumes:
       - mysql_test_data:/var/lib/mysql
     healthcheck:

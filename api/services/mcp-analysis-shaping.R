@@ -158,6 +158,53 @@ mcp_analysis_trim_records <- function(records,
   list(records = kept, budget = budget)
 }
 
+#' Fit a network into the response budget.
+#'
+#' Keeps the strongest edges (the input is sorted by confidence) and only the nodes
+#' that the kept edges connect, so dropping an edge also drops its nodes. At
+#' least one edge stays.
+mcp_analysis_trim_network <- function(network, budget) {
+  total <- nrow(network$edges)
+  subset_network <- function(edge_count) {
+    edges <- utils::head(network$edges, edge_count)
+    connected <- c(as.character(edges$source), as.character(edges$target))
+    network$edges <- edges
+    if (edge_count < total) {
+      network$nodes <- network$nodes[network$nodes$hgnc_id %in% connected, , drop = FALSE]
+    }
+    network
+  }
+  fits <- function(edge_count) {
+    candidate <- subset_network(edge_count)
+    mcp_analysis_estimate_chars(list(
+      nodes = mcp_rows_to_records(candidate$nodes),
+      edges = mcp_rows_to_records(candidate$edges)
+    )) <= budget$max_response_chars
+  }
+
+  kept <- total
+  if (total > 1L && !fits(total)) {
+    # The size only grows with the edge count, so bisect.
+    low <- 1L
+    high <- total
+    while (high - low > 1L) {
+      middle <- (low + high) %/% 2L
+      if (fits(middle)) low <- middle else high <- middle
+    }
+    kept <- low
+  }
+  if (kept < total) {
+    budget$truncated <- TRUE
+    budget$dropped_records <- budget$dropped_records + total - kept
+    budget$dropped_summary <- c(
+      budget$dropped_summary,
+      list(list(section = "gene_network_edges", dropped_records = total - kept))
+    )
+  }
+  network <- mcp_analysis_repo_refresh_network_metadata(subset_network(kept))
+  list(network = network, budget = budget)
+}
+
 mcp_analysis_trim_sections <- function(sections,
                                        priority,
                                        budget) {

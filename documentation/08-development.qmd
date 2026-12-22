@@ -560,7 +560,22 @@ sign that anything needs fixing:
   error/warning branches, so warning text in the per-test output is normal as
   long as the test passes.
 
-This is output hygiene only: real lint/type/test failures still fail
+GitHub Actions runs more than `make ci-local`:
+
+- The **Code Quality** job runs on every pull request: file-size audit, migration
+  prefixes, MSW handlers against the API annotations, the summary logic, and the
+  start commands of the compose services. `make test-ci-scripts` runs the script
+  checks locally.
+- A change under `db/` also starts the R jobs. If it touches migrations, CI proves
+  that each one can be started again after a crash.
+- The production smoke test also fails when a worker, the enrichment API or a
+  cron container stops or restarts.
+- Nightly only: tests against live services, `make verify-mcp-select-principal-live`,
+  and `make verify-seo-app`.
+- **CI Success** is green only if every job that the change needs has succeeded.
+  A skipped job counts only when the path filters did not ask for it.
+
+The filtered local output is hygiene only: real lint/type/test failures still fail
 `make ci-local` exactly as before.
 
 For repository-specific agent guidance, see the root `AGENTS.md`. It is deliberately lean: per-subsystem invariants and the deeper runtime quirks live in the skill guides under `.agents/skills/<name>/SKILL.md` and their `references/` files, which are the authoritative source for their area.

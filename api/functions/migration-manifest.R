@@ -2,8 +2,8 @@
 #
 # Strict migration manifest validation for startup/readiness.
 
-EXPECTED_LATEST_MIGRATION <- "060_analysis_source_version_row_identity.sql"
-EXPECTED_MIGRATION_COUNT <- 56L
+EXPECTED_LATEST_MIGRATION <- "064_connect_index_and_key_type_cleanup.sql"
+EXPECTED_MIGRATION_COUNT <- 59L
 
 #' Validate the migration manifest for strict startup/readiness checks
 #'

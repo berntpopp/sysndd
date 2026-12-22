@@ -10,9 +10,7 @@
 #   /api/health/ready: they never write to any SysNDD table. The ready
 #   endpoint reads migration and pool status via its own connection
 #   (outside the test process), so there is no test-owned DB session
-#   to roll back. No rollback scope is applicable. The C9 orphan
-#   absorption keeps this file green under
-#   `scripts/verify-test-gate.sh --extended`.
+#   to roll back. No rollback scope is applicable.
 
 library(testthat)
 library(httr)
