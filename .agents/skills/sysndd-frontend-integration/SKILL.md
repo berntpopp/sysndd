@@ -13,8 +13,25 @@ All backend access goes through the typed clients in `app/src/api/*` (`client.ts
 
 ## Plumber Response Shapes
 
-- **JSON scalars come back as arrays.** Plumber serializes a scalar as `["abc"]`. Unwrap with `unwrapValue` before feeding a value back into `axios` params — otherwise axios encodes `param[]=value`, which Plumber won't match (e.g. an async `job_id`).
+- **JSON scalars come back as arrays.** Plumber serializes a scalar as `["abc"]`. Unwrap with `unwrapScalar` (`app/src/api/client.ts`) before feeding a value back into `axios` params — otherwise axios encodes `param[]=value`, which Plumber won't match (e.g. an async `job_id`).
 - **Errors are RFC 9457 problem+json.** Read them via `extractApiErrorMessage(err, fallback)` (`app/src/utils/api-errors.ts`, which prefers `detail` → `title`). Don't hand-parse error response shapes.
+
+## Cursor-Paginated Tables
+
+Build every table on a cursor-paginated endpoint with `useCursorTable` (`app/src/composables/useCursorTable.ts`; `useCursorTableState` if the table loads its rows itself). It owns the URL state, cursor reset, page moves, stale-response protection, copy link and Excel export; a table supplies its filter fields and typed API calls. The rules it keeps:
+
+- **A changed filter, sort or page size starts at the first page.** A cursor only points into the list it came from.
+- **The API can only move to the first, previous, next and last page.** Pass `cursor-paging` to `TablePaginationControls`, so it offers nothing else.
+- **Never write a query or filter string by hand.** `useUrlParsing` quotes values the API's filter syntax needs quoted, and `utils/tableUrl.ts` encodes the link. The API answers 400 to an unreadable filter, an unknown column or operator, an unknown cursor and an invalid page size.
+- **Never call `history.replaceState` directly;** use `replaceBrowserUrl`. An empty or stale router state sends Back to the wrong page.
+
+`app/src/components/tables/cursorReset.spec.ts` runs these rules against every table: add new tables there.
+
+## Jobs, Sign-in and Deployments
+
+- `useAsyncJob` ends in `completed`, `failed`, `cancelled` or `unknown`. **`unknown` is not a failure**: the page lost sight of the job, which may still be running. Use `unsuccessfulJobNotice()` for the message.
+- Only a 401 for the current token ends a session. A network or server error must not sign anybody out. Components take sign-in helpers from `app/src/router/signInRedirect.ts`; importing `guards.ts` closes an import cycle.
+- A deployment removes old page code. `app/src/pwa/chunkRecovery.ts` reloads once on public pages, and asks first on signed-in pages, where a form may hold unsaved input. Do not add another reload on import errors.
 
 ## BootstrapVueNext Table & Tooltip Traps
 
@@ -37,4 +54,4 @@ make lint-app                         # ESLint + MSW↔OpenAPI drift check
 
 Authoritative detail, extracted from `AGENTS.md`:
 
-- `references/frontend-gotchas.md` — BVN dotted keys and tooltip reactivity, ontology tag parsing, review-form submit rules, ClinVar significance vocabulary, Playwright tag matching.
+- `references/frontend-gotchas.md` — table state, deployment recovery, BVN dotted keys and tooltip reactivity, ontology tag parsing, review-form submit rules, ClinVar significance vocabulary, Playwright tag matching.
