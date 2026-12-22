@@ -292,6 +292,26 @@ describe('TablesPhenotypes', () => {
     expect(observedFilters.at(-1)).toContain('any(modifier_phenotype_id,HP:0001250)');
   });
 
+  it('keeps an OR link an OR search', async () => {
+    const observedFilters: string[] = [];
+    server.use(
+      http.get('/api/list/phenotype', () => HttpResponse.json({ data: [] })),
+      http.get('/api/phenotype/entities/browse', ({ request }) => {
+        observedFilters.push(new URL(request.url).searchParams.get('filter') || '');
+        return HttpResponse.json({
+          meta: [{ fspec: [], totalItems: 0, currentPage: 1, totalPages: 1, currentItemID: 0 }],
+          data: [],
+        });
+      })
+    );
+    const link = 'any(modifier_phenotype_id,1-HP:0001250,3-HP:0001250)';
+
+    await mountSubject({ filterInput: link });
+
+    expect(observedFilters.length).toBeGreaterThan(0);
+    expect(observedFilters.every((filter) => filter.includes(link))).toBe(true);
+  });
+
   it('re-filters in place without replacing the filter object reference (no recursive-update loop)', async () => {
     // Regression: a refactor changed filtered() to do
     //   this.filter = applyPhenotypeLogicMode(this.filter, ...)

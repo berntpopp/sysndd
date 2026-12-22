@@ -56,7 +56,7 @@ interface UrlParsingMethods {
 const LIST_OPERATORS = ['any', 'all'];
 
 /** `,'...'` as a whole argument; a quote inside the value is doubled. */
-const QUOTED_VALUE = /,\s*'(?:[^']|'(?!\s*(?:[,)]|$)))*'(?=\s*(?:[,)]|$))/g;
+const QUOTED_VALUE = /,\s*'(?:[^']|''|'(?!'|\s*(?:[,)]|$)))*'(?=\s*(?:[,)]|$))/g;
 
 /** The end of one clause: a parenthesis and comma in front of the next operator. */
 const CLAUSE_END = /\)\s*,(?=\s*[A-Za-z]\w*\()/g;
@@ -83,7 +83,8 @@ const hasContent = (field: unknown): field is FilterField => {
   if (field !== Object(field)) return false;
   const { content } = field as FilterField;
   if (content === null || content === undefined || content === 'null') return false;
-  return typeof content === 'string' || Array.isArray(content) ? content.length !== 0 : true;
+  if (Array.isArray(content)) return content.some((value) => String(value).trim() !== '');
+  return typeof content === 'string' ? content.trim() !== '' : true;
 };
 
 /**
