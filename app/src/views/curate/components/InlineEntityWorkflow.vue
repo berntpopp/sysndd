@@ -230,7 +230,12 @@
                 <BFormSelectOption :value="null">Select status...</BFormSelectOption>
               </template>
             </BFormSelect>
-            <BAlert v-else-if="statusOptions !== null" variant="warning" class="mb-0">
+            <BAlert
+              v-else-if="statusOptions !== null"
+              :model-value="true"
+              variant="warning"
+              class="mb-0"
+            >
               No status options available.
             </BAlert>
           </div>

@@ -17,6 +17,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { mount } from '@vue/test-utils';
+import { BAlert } from 'bootstrap-vue-next';
 
 import { server } from '@/test-utils/mocks/server';
 import { primeAuth } from '@/test-utils/primeAuth';
@@ -69,7 +70,7 @@ interface CreateEntityVm {
  * surfaces, so stubbing them lets a spec drive `formData` directly and exercise
  * the submission path without the whole form.
  */
-function mountCreateEntity() {
+function mountCreateEntity(stubs: Record<string, unknown> = {}) {
   return mount(CreateEntity, {
     global: {
       stubs: {
@@ -89,6 +90,7 @@ function mountCreateEntity() {
         StepClassification: { template: '<div />' },
         StepReview: { template: '<div />' },
         'router-link': true,
+        ...stubs,
       },
     },
   });
@@ -198,6 +200,25 @@ describe('CreateEntity — draft and submit', () => {
 
     expect(vm.formData.synopsis).toBe('');
     expect(storedDraft()).toBeNull();
+  });
+
+  it('discards the offered draft when its notice is closed', async () => {
+    primeAuth();
+    const key = 'sysndd_draft_user-1_create-entity';
+    const first = mountCreateEntity();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    seedValidForm(first.vm as unknown as CreateEntityVm);
+    await first.vm.$nextTick();
+    vi.advanceTimersByTime(2000);
+    first.unmount();
+    vi.useRealTimers();
+    expect(localStorage.getItem(key)).not.toBeNull();
+
+    const wrapper = mountCreateEntity({ BAlert });
+    await vi.waitFor(() => wrapper.get('.btn-close'));
+    await wrapper.get('.btn-close').trigger('click');
+
+    expect(localStorage.getItem(key)).toBeNull();
   });
 
   it('keeps the form and its draft when the submit fails', async () => {

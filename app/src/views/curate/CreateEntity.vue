@@ -14,7 +14,7 @@
             dismissible
             :model-value="true"
             class="create-entity-page__draft-alert"
-            @dismissed="dismissDraft"
+            @close="dismissDraft"
           >
             <div class="create-entity-page__draft">
               <div>

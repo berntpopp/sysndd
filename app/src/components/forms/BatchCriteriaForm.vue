@@ -220,7 +220,12 @@
     >
       <div class="batch-action-grid">
         <!-- Validation Message -->
-        <BAlert v-if="!isFormValid" variant="warning" class="py-2 px-3 mb-2 batch-form-alert">
+        <BAlert
+          v-if="!isFormValid"
+          :model-value="true"
+          variant="warning"
+          class="py-2 px-3 mb-2 batch-form-alert"
+        >
           <i class="bi bi-exclamation-triangle me-1" />
           <small>Select entities, set date range, or choose a gene/status filter</small>
         </BAlert>
@@ -296,6 +301,7 @@
         <!-- Gene-atomic boundary warning (issue #29) -->
         <BAlert
           v-if="previewBoundaryGene"
+          :model-value="true"
           variant="warning"
           show
           class="py-2 px-3 mb-2"
@@ -318,7 +324,7 @@
           class="mb-0 compact-table"
         />
       </div>
-      <BAlert v-else variant="warning" class="py-2 px-3 mb-0">
+      <BAlert v-else :model-value="true" variant="warning" class="py-2 px-3 mb-0">
         <i class="bi bi-exclamation-triangle me-1" />
         No matching entities found. Try broader criteria.
       </BAlert>
