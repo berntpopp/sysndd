@@ -185,7 +185,7 @@
             v-if="tableType === 'term_enrichment'"
             v-b-tooltip.hover.leftbottom
             class="overflow-hidden text-truncate"
-            :title="row.fdr != null ? Number(row.fdr).toFixed(10) : ''"
+            :title="row.fdr != null ? String(row.fdr) : ''"
           >
             <span class="sysndd-chip sysndd-chip--warning sysndd-chip--mono">
               {{ formatFdr(row.fdr) }}

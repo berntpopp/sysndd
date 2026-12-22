@@ -9,6 +9,7 @@ import {
   type PhenotypeClusterFilter,
   phenotypeClusterVariableLabel,
   buildPhenotypeClusterExportRows,
+  formatVTest,
 } from './phenotypeClusterTable';
 
 const emptyFilter = (): PhenotypeClusterFilter => ({
@@ -204,5 +205,16 @@ describe('buildPhenotypeClusterExportRows (#630)', () => {
       { variable: 'x', 'p.value': 1, 'v.test': 2, Mean_in_category: 3.5 },
     ]);
     expect(out[0].Mean_in_category).toBe(3.5);
+  });
+});
+
+describe('formatVTest', () => {
+  it('shortens full-precision values and keeps the sign', () => {
+    expect(formatVTest(12.345678901234)).toBe('12.35');
+    expect(formatVTest(-3.1)).toBe('-3.10');
+  });
+  it('shows a dash for missing values', () => {
+    expect(formatVTest(null)).toBe('—');
+    expect(formatVTest(undefined)).toBe('—');
   });
 });

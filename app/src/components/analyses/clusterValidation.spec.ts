@@ -97,25 +97,30 @@ describe('summarizeValidation', () => {
     expect(byLabel['Modularity']).toBe('0.535');
   });
 
-  it('phenotype: prepends a Separation z headline + humanized structure band', () => {
+  it('phenotype: reports the z as a label-shuffle statistic, last and without a p-value', () => {
     const rows = summarizeValidation('phenotype_clusters', {
       algorithm: ['mca_hcpc'],
       mean_silhouette: [0.1944],
       k: [3],
       n_entities_dropped: [0],
       n_resamples_effective: [100],
-      separation_z: [3.1],
-      silhouette_z: [3.1],
-      silhouette_p_empirical: [0.012],
+      separation_z: [54.3],
+      silhouette_z: [54.3],
+      silhouette_p_empirical: [0.001],
       null_model: ['label_permutation'],
       silhouette_interpretation: ['no_substantial_structure_continuum'],
     });
-    expect(rows[0].label).toBe('Separation z');
-    expect(rows[0].value).toBe('3.100');
-    expect(rows[0].hint).toBe('p=0.012 vs label permutation');
-    const byLabel = Object.fromEntries(rows.map((r) => [r.label, r.value]));
-    expect(byLabel['Structure']).toBe('no substantial structure continuum');
-    expect(byLabel['Mean silhouette']).toBe('0.194');
+    const labels = rows.map((r) => r.label);
+    expect(labels).not.toContain('Separation z');
+    expect(rows[0].label).toBe('Mean silhouette');
+    const last = rows[rows.length - 1];
+    expect(last.label).toBe('Label-shuffle z');
+    expect(last.value).toBe('54.300');
+    expect(last.hint).toBe('vs shuffled labels; not a test for structure');
+    expect(rows.some((r) => /p\s*[=<]/.test(r.hint ?? ''))).toBe(false);
+    expect(rows.find((r) => r.label === 'Structure')?.value).toBe(
+      'no substantial structure continuum'
+    );
   });
 
   it('hides Separation z / component / structure metrics when the 2.0 fields are absent', () => {
@@ -131,6 +136,7 @@ describe('summarizeValidation', () => {
     });
     const labels = [...functional, ...phenotype].map((r) => r.label);
     expect(labels).not.toContain('Separation z');
+    expect(labels).not.toContain('Label-shuffle z');
     expect(labels).not.toContain('Isolates / comps');
     expect(labels).not.toContain('Structure');
   });
