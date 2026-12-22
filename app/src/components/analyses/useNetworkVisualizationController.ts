@@ -109,7 +109,7 @@ export function useNetworkVisualizationController(emit: NetworkVisualizationEmit
   } = useCytoscape({
     container: cytoscapeContainer,
     onNodeClick: (nodeId: string) => {
-      router.push({ name: 'Gene', params: { id: nodeId } });
+      router.push({ name: 'Gene', params: { symbol: nodeId } });
       emit('cluster-selected', nodeId);
     },
     onClusterClick: (clusterId: number) => selectSingleCluster(clusterId),
@@ -455,11 +455,6 @@ export function useNetworkVisualizationController(emit: NetworkVisualizationEmit
 
     // Setup network highlight listeners for bidirectional hover
     setupHighlightListeners();
-
-    // Apply initial filters (defaults to Definitive only)
-    await nextTick();
-    if (disposed) return;
-    handleApplyFilters();
 
     // Setup resize observer to refit graph when container is resized
     if (cytoscapeContainer.value) {

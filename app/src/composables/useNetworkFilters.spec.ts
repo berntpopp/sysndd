@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import cytoscape from 'cytoscape';
 import { useNetworkFilters } from './useNetworkFilters';
 import { CLUSTER_BOX_MARGIN } from './geneNetworkLayoutOptions';
@@ -46,6 +46,79 @@ describe('useNetworkFilters cluster boxes', () => {
     expect(box.data('boxWidth')).toBe(120 + 2 * CLUSTER_BOX_MARGIN);
     expect(box.data('boxHeight')).toBe(70 + 2 * CLUSTER_BOX_MARGIN);
     expect(cy.getElementById('cluster-2').visible()).toBe(true);
+    cy.destroy();
+  });
+});
+
+describe('useNetworkFilters visibility', () => {
+  function network() {
+    const cy = flatNetwork();
+    cy.add([
+      { data: { id: 'AB', source: 'A', target: 'B' } },
+      { data: { id: 'BC', source: 'B', target: 'C' } },
+    ]);
+    return cy;
+  }
+  const visibleIds = (cy: ReturnType<typeof network>) =>
+    cy
+      .elements()
+      .filter((element) => element.visible())
+      .map((element) => element.id())
+      .sort();
+
+  it('drops and restores genes, their edges and boxes as the filters change', () => {
+    const cy = network();
+    const filters = useNetworkFilters();
+
+    filters.categoryLevel.value = 'Limited';
+    filters.applyFilters(cy);
+    expect(visibleIds(cy)).toEqual(['A', 'AB', 'B', 'BC', 'C', 'cluster-1', 'cluster-2']);
+
+    filters.showAllClusters.value = false;
+    filters.selectedClusters.value = new Set([1]);
+    filters.applyFilters(cy);
+    expect(visibleIds(cy)).toEqual(['A', 'AB', 'B', 'cluster-1']);
+    expect(filters.getVisibleNodeCount(cy)).toBe(2);
+    expect(filters.getVisibleEdgeCount(cy)).toBe(1);
+
+    filters.selectedClusters.value = new Set([2]);
+    filters.applyFilters(cy);
+    expect(visibleIds(cy)).toEqual(['C', 'cluster-2']);
+
+    filters.showAllClusters.value = true;
+    filters.applyFilters(cy);
+    expect(visibleIds(cy)).toEqual(['A', 'AB', 'B', 'BC', 'C', 'cluster-1', 'cluster-2']);
+    cy.destroy();
+  });
+
+  it('works on compound clusters, whose hidden parent also hides its genes', () => {
+    const cy = cytoscape({
+      headless: true,
+      styleEnabled: true,
+      layout: { name: 'preset' },
+      elements: [
+        { data: { id: 'cluster-1', isClusterParent: true } },
+        { data: { id: 'A', parent: 'cluster-1', cluster: 1, category: 'Definitive' } },
+        { data: { id: 'B', parent: 'cluster-1', cluster: 1, category: 'Moderate' } },
+      ],
+    });
+    const filters = useNetworkFilters();
+    filters.showAllClusters.value = false;
+    filters.selectedClusters.value = new Set([2]);
+    filters.applyFilters(cy);
+    expect(visibleIds(cy)).toEqual([]);
+
+    filters.selectedClusters.value = new Set([1]);
+    filters.applyFilters(cy);
+    expect(visibleIds(cy)).toEqual(['A', 'cluster-1']);
+    cy.destroy();
+  });
+
+  it('applies a filter change in a single batch', () => {
+    const cy = network();
+    const batch = vi.spyOn(cy, 'batch');
+    useNetworkFilters().applyFilters(cy);
+    expect(batch).toHaveBeenCalledOnce();
     cy.destroy();
   });
 });
