@@ -168,6 +168,7 @@ import InlineHelpBadge from '@/components/small/InlineHelpBadge.vue';
 import AnalysisPanel from '@/components/analyses/AnalysisPanel.vue';
 import { CURATION_COLORS } from '@/utils/chartColors';
 import { listPubtatorGenes } from '@/api/publication';
+import { escapeHtml } from '@/utils/escapeHtml';
 import { formatCount } from '@/utils/displayFormat';
 import { countAxis, styleAxisText } from './chartAxes';
 
@@ -262,8 +263,11 @@ async function fetchStats() {
   loadingStats.value = true;
 
   try {
+    // The totals, the histogram and the top genes all describe the whole list, so
+    // load every gene. The default order is by enrichment, not by publications.
     const data = await listPubtatorGenes({
-      page_size: String(STATS_PAGE_SIZE),
+      sort: '-publication_count',
+      page_size: 'all',
       fields: 'gene_symbol,publication_count,is_novel,hgnc_id',
     });
     // Store the raw gene data - each item has gene_symbol, publication_count, and is_novel
@@ -331,7 +335,6 @@ const COLOR_LITERATURE_ONLY = CURATION_COLORS.literatureOnly;
 const COLOR_DEFAULT = CURATION_COLORS.default;
 
 // Chart layout constants
-const STATS_PAGE_SIZE = 2000; // Max genes to fetch for stats aggregation
 const CHART_SVG_WIDTH = 760; // SVG viewBox width (responsive via viewBox)
 const CHART_SVG_HEIGHT = 450; // SVG viewBox height
 const CHART_MARGIN = { top: 30, right: 30, bottom: 150, left: 60 } as const;
@@ -480,7 +483,7 @@ function generateBarPlot() {
 
   const mousemove = function (this: SVGRectElement, event: MouseEvent, d: StatsDataItem) {
     tooltip
-      .html(`<strong>${d.name}</strong><br>Count: ${d.count}`)
+      .html(`<strong>${escapeHtml(d.name)}</strong><br>Count: ${d.count}`)
       .style('left', `${event.layerX + 20}px`)
       .style('top', `${event.layerY + 20}px`);
   };
