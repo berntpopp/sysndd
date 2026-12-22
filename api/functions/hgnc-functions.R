@@ -274,12 +274,22 @@ update_process_hgnc_data <- function(hgnc_link = "https://storage.googleapis.com
       ".txt"
     )
 
-    download.file(hgnc_link, hgnc_file, mode = "wb", quiet = TRUE)
+    import_download_file(
+      hgnc_link, hgnc_file,
+      label = "HGNC gene set", provider = "hgnc",
+      validate_fn = function(path) {
+        import_validate_table_file(path, "hgnc", min_columns = 40L, pattern = "^hgnc_id\tsymbol\t")
+      }
+    )
   }
 
-  # Load the downloaded HGNC file
-  non_alt_loci_set <- suppressWarnings(read_delim(hgnc_file, "\t", col_names = TRUE, show_col_types = FALSE) %>%
-                                         mutate(update_date = current_date))
+  # All columns are text. Guessed types turn sparse columns, which are empty in
+  # the first rows, into logical and lose their values.
+  non_alt_loci_set <- read_delim(
+    hgnc_file, "\t",
+    col_types = readr::cols(.default = readr::col_character()), show_col_types = FALSE
+  ) %>%
+    mutate(update_date = current_date)
 
   ## Step 2/9: STRINGdb mapping
   report("stringdb", "STRINGdb mapping...", current = 2, total = 9)
@@ -383,18 +393,6 @@ update_process_hgnc_data <- function(hgnc_link = "https://storage.googleapis.com
   message("[HGNC update] Starting AlphaFold ID enrichment...")
   non_alt_loci_set_enriched <- enrich_alphafold_ids(non_alt_loci_set_enriched)
 
-  ## Step 9/9: Data type cleanup for database compatibility
-  # Convert logical columns to character (HGNC has some logical columns that
-
-  # need to be stored as VARCHAR in MySQL)
-  non_alt_loci_set_final <- non_alt_loci_set_enriched %>%
-    mutate(across(where(is.logical), ~ as.character(.x)))
-
-  # Convert Date columns to character for MySQL timestamp compatibility
-  # Use inherits() for base R compatibility (is.Date is from lubridate)
-  non_alt_loci_set_final <- non_alt_loci_set_final %>%
-    mutate(across(where(~ inherits(.x, "Date")), ~ as.character(.x)))
-
   # Return the tibble (DB write is reported by the executor)
-  return(non_alt_loci_set_final)
+  return(non_alt_loci_set_enriched)
 }

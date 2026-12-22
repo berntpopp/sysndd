@@ -153,22 +153,22 @@ function(req, res, blocked_job_id = NULL, assigned_user_id = NULL) {
 #* Administrator users.
 #*
 #* # `Details`
-#* The function downloads the latest HGNC file, processes the gene information,
-#* updates STRINGdb identifiers, computes gene coordinates, and then updates
-#* the non_alt_loci_set table in the MySQL database with these new values.
+#* Submits the same durable job as `POST /api/jobs/hgnc_update/submit`: it
+#* downloads the latest HGNC file, computes identifiers and gene coordinates and
+#* replaces the non_alt_loci_set table.
 #*
 #* # `Authorization`
 #* Access to this endpoint is restricted to users with the 'Administrator' role.
 #*
 #* # `Return`
-#* If successful, returns a success message. Otherwise, returns an error message.
+#* 202 with the job id and its status URL, or 409 if an update already runs.
 #*
 #* @tag admin
 #* @serializer json list(na="null")
 #* @put update_hgnc_data
 function(req, res) {
   require_role(req, res, "Administrator")
-  svc_admin_hgnc_update(req, res)
+  svc_job_submit_hgnc_update(res)
 }
 
 #* Retrieves the current API version

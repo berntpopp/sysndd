@@ -165,55 +165,6 @@ svc_admin_force_apply_ontology_prepare <- function(req, res, blocked_job_id, ass
   )
 }
 
-#' PUT /admin/update_hgnc_data body.
-#'
-#' Downloads + processes HGNC data, then atomically replaces
-#' `non_alt_loci_set` inside a transaction with FK checks disabled for the
-#' bulk delete+reinsert.
-#'
-#' @export
-svc_admin_hgnc_update <- function(req, res,
-                                   fetch_hgnc_fn = update_process_hgnc_data,
-                                   transaction_fn = db_with_transaction,
-                                   fk_guard_fn = metadata_with_foreign_key_checks_disabled,
-                                   execute_fn = db_execute_statement) {
-  hgnc_data <- fetch_hgnc_fn()
-
-  tryCatch(
-    {
-      transaction_fn(function(txn_conn) {
-        fk_guard_fn(txn_conn, function() {
-          execute_fn("DELETE FROM non_alt_loci_set", conn = txn_conn)
-
-          if (nrow(hgnc_data) > 0) {
-            cols <- names(hgnc_data)
-            # Quote column names with backticks for MySQL (handles special chars like hyphens)
-            quoted_cols <- paste0("`", cols, "`")
-            placeholders <- paste(rep("?", length(cols)), collapse = ", ")
-            sql <- sprintf(
-              "INSERT INTO non_alt_loci_set (%s) VALUES (%s)",
-              paste(quoted_cols, collapse = ", "), placeholders
-            )
-            for (i in seq_len(nrow(hgnc_data))) {
-              row_values <- unname(as.list(hgnc_data[i, ]))
-              execute_fn(sql, row_values, conn = txn_conn)
-            }
-          }
-        })
-      })
-
-      list(status = "Success", message = "HGNC data update process completed.")
-    },
-    error = function(e) {
-      res$status <- 500
-      list(
-        error = "An error occurred during the HGNC update process. Transaction rolled back.",
-        details = e$message
-      )
-    }
-  )
-}
-
 #' GET /admin/deprecated_entities body.
 #'
 #' Cross-references the latest mim2gene.txt "moved/removed" MIM numbers

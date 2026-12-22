@@ -183,23 +183,14 @@ export async function forceApplyOntology(
 
 /**
  * PUT /api/admin/update_hgnc_data
- * Mirrors api/endpoints/admin_endpoints.R:601 (handler `@put update_hgnc_data`).
+ * Mirrors api/endpoints/admin_endpoints.R (handler `@put update_hgnc_data`).
  *
- * Synchronously updates HGNC data and refreshes the `non_alt_loci_set` table.
- * This is a long-running operation (the handler streams progress to the
- * server but the response only arrives after the whole process completes).
- *
- * Throws AxiosError on non-2xx (500 with `{ error, details }` on transaction
- * failure).
+ * Submits the durable job that refreshes the `non_alt_loci_set` table and
+ * answers 202 with its id. Throws AxiosError on non-2xx (409 while an HGNC
+ * update is already running).
  */
-export async function updateHgncData(
-  config?: AxiosRequestConfig
-): Promise<{ status: string; message: string }> {
-  return apiClient.put<{ status: string; message: string }>(
-    '/api/admin/update_hgnc_data',
-    undefined,
-    config
-  );
+export async function updateHgncData(config?: AxiosRequestConfig): Promise<AsyncJobAccepted> {
+  return apiClient.put<AsyncJobAccepted>('/api/admin/update_hgnc_data', undefined, config);
 }
 
 /**

@@ -24,61 +24,16 @@
   conn <- async_job_db_connect()
   on.exit(DBI::dbDisconnect(conn), add = TRUE)
 
-  db_cols <- DBI::dbListFields(conn, "non_alt_loci_set")
-  tibble_cols <- colnames(hgnc_data)
-  extra_cols <- setdiff(tibble_cols, db_cols)
+  result <- hgnc_replace_gene_table(conn, hgnc_data)
 
-  if (length(extra_cols) > 0) {
-    message(sprintf(
-      "[%s] [job:%s] Dropping %d tibble columns not in DB: %s",
-      Sys.time(), job_id, length(extra_cols), paste(extra_cols, collapse = ", ")
-    ))
-    hgnc_data <- hgnc_data[, setdiff(tibble_cols, extra_cols), drop = FALSE]
-  }
-
-  missing_cols <- setdiff(db_cols, colnames(hgnc_data))
-  if (length(missing_cols) > 0) {
-    message(sprintf(
-      "[%s] [job:%s] DB columns not in tibble (will be NULL): %s",
-      Sys.time(), job_id, paste(missing_cols, collapse = ", ")
-    ))
-  }
-
-  tryCatch(
-    {
-      DBI::dbExecute(conn, "SET FOREIGN_KEY_CHECKS = 0")
-      on.exit(tryCatch(DBI::dbExecute(conn, "SET FOREIGN_KEY_CHECKS = 1"), error = function(e) NULL), add = TRUE)
-
-      DBI::dbWithTransaction(conn, {
-        DBI::dbExecute(conn, "DELETE FROM non_alt_loci_set")
-        if (nrow(hgnc_data) > 0) {
-          DBI::dbAppendTable(conn, "non_alt_loci_set", hgnc_data)
-        }
-      })
-
-      DBI::dbExecute(conn, "SET FOREIGN_KEY_CHECKS = 1")
-    },
-    error = function(e) {
-      stop(sprintf(
-        "Database write failed: %s. Tibble cols: [%s]. DB cols: [%s].",
-        conditionMessage(e),
-        paste(colnames(hgnc_data), collapse = ", "),
-        paste(db_cols, collapse = ", ")
-      ), call. = FALSE)
-    }
-  )
-
-  list(
-    rows_processed = nrow(hgnc_data),
-    columns_written = ncol(hgnc_data),
-    columns_dropped = length(extra_cols),
+  c(result, list(
     gnomad_fallback_recovered = as.integer(
       attr(hgnc_data, "fallback_recovered", exact = TRUE) %||% 0L
     ),
     gnomad_fallback_unresolved = as.integer(
       attr(hgnc_data, "fallback_unresolved", exact = TRUE) %||% 0L
     )
-  )
+  ))
 }
 
 .async_job_run_hgnc_update <- function(job, payload, state, worker_config) {
@@ -96,6 +51,8 @@
     rows_processed = write_result$rows_processed,
     columns_written = write_result$columns_written,
     columns_dropped = write_result$columns_dropped,
+    genes_retained = write_result$genes_retained,
+    coordinates_kept = write_result$coordinates_kept,
     gnomad_fallback_recovered = write_result$gnomad_fallback_recovered,
     gnomad_fallback_unresolved = write_result$gnomad_fallback_unresolved,
     message = "HGNC data updated and written to database successfully"
