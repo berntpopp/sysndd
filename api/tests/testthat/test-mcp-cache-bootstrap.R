@@ -14,7 +14,6 @@ test_that("bootstrap helper binds memoised analysis wrappers into the target env
   test_env$generate_phenotype_correlations <- function(filter = "", min_abs_correlation = NULL) {
     tibble::tibble(x = "Seizure", x_id = "HP:0001250", y = "Ataxia", y_id = "HP:0001251", value = 0.42)
   }
-  test_env$read_log_files <- function() "logs"
   test_env$nest_pubtator_gene_tibble <- function() "pubtator"
 
   source_api_file("functions/public-statistics-cache.R", local = FALSE, envir = test_env)

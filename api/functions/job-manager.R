@@ -23,6 +23,7 @@
 #' @param operation Character string identifying the operation type
 #'   (e.g., "clustering", "phenotype_clustering", "ontology_update")
 #' @param params List of payload parameters for the registered handler.
+#' @param submitted_by User id of the submitter (`req$user_id`), stored with the job.
 #'
 #' @return List with job_id, status="accepted", and estimated_seconds=30.
 #'
@@ -33,10 +34,11 @@
 #'   params = list(genes = c("BRCA1", "TP53"))
 #' )
 #' }
-create_job <- function(operation, params) {
+create_job <- function(operation, params, submitted_by = NULL) {
   submitted <- async_job_service_submit(
     job_type = operation,
-    request_payload = params
+    request_payload = params,
+    submitted_by = submitted_by
   )
 
   job_id <- if (nrow(submitted$job) > 0) submitted$job$job_id[[1]] else NULL

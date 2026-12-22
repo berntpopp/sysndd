@@ -36,7 +36,8 @@
 #* @serializer json list(na="string")
 #*
 #* @response 200 OK. The signup was successful; user added to DB, email sent.
-#* @response 400 Bad Request. If the JSON body is missing, malformed, or empty.
+#* @response 400 Bad Request. If the JSON body is missing, malformed, or empty,
+#*   or the user name, email or ORCID already belongs to an account.
 #* @response 404 Not Found. Invalid registration data.
 #* @response 415 Unsupported Media Type. If the request is not JSON.
 #*
@@ -48,7 +49,7 @@ function(req, res) {
 
   content_type <- req$HTTP_CONTENT_TYPE %||% req$CONTENT_TYPE %||% ""
   media_type <- strsplit(tolower(content_type), ";", fixed = TRUE)[[1]][1]
-  if (media_type != "application/json") {
+  if (!identical(media_type, "application/json")) {
     res$status <- 415
     res$body <- "Content-Type must be application/json."
     return(res)
@@ -165,7 +166,20 @@ function(req, res) {
     cols <- names(user)
     placeholders <- paste(rep("?", length(cols)), collapse = ", ")
     sql <- sprintf("INSERT INTO user (%s) VALUES (%s)", paste(cols, collapse = ", "), placeholders)
-    db_execute_statement(sql, unname(as.list(user)))
+    conflict <- tryCatch(
+      {
+        db_execute_statement(sql, unname(as.list(user)))
+        NULL
+      },
+      db_statement_error = function(e) {
+        user_duplicate_message(conditionMessage(e)) %||% stop(e)
+      }
+    )
+    if (!is.null(conflict)) {
+      res$status <- 400
+      res$body <- conflict
+      return(res)
+    }
 
     # Generate professional HTML email using template
     email_html <- email_registration_request(
@@ -178,23 +192,27 @@ function(req, res) {
     )
 
     # The registration request is recorded once the user row is inserted above.
-    # The notification email is best-effort: a transient SMTP failure must not
-    # fail (or half-complete) the registration — the account already exists and
-    # is visible to admins for approval. Log loudly and continue with a 200.
+    # The notification email is best-effort: a mail failure must not fail (or
+    # half-complete) the registration — the account already exists and is visible
+    # to admins for approval. It is delivered in the background so a slow mail
+    # server cannot hold up this public route or the API process.
+    log_mail_failure <- function(reason) {
+      message(sprintf(
+        "[signup] registration recorded for '%s' but notification email failed (non-fatal): %s",
+        user$user_name, reason
+      ))
+    }
     tryCatch(
       send_noreply_email(
         email_body = email_html,
         email_subject = "SysNDD Registration Request Received",
         email_recipient = user$email,
         email_blind_copy = "curator@sysndd.org",
-        html_content = TRUE
+        html_content = TRUE,
+        background = TRUE,
+        on_failure = log_mail_failure
       ),
-      error = function(e) {
-        message(sprintf(
-          "[signup] registration recorded for '%s' but notification email failed (non-fatal): %s",
-          user$user_name, conditionMessage(e)
-        ))
-      }
+      error = function(e) log_mail_failure(conditionMessage(e))
     )
   } else {
     res$status <- 404
@@ -224,6 +242,7 @@ function(req, res) {
 #* @response 200 OK. Returns the JWT.
 #* @response 400 Bad Request. If JSON body is missing or malformed.
 #* @response 401 Unauthorized. If user or password is wrong or user not approved.
+#* @response 500 Internal Server Error. If the credentials could not be checked.
 #*
 #* @parser auth_body_raw
 #* @post authenticate
@@ -233,7 +252,7 @@ function(req, res) {
 
   content_type <- req$HTTP_CONTENT_TYPE %||% req$CONTENT_TYPE %||% ""
   media_type <- strsplit(tolower(content_type), ";", fixed = TRUE)[[1]][1]
-  if (media_type != "application/json") {
+  if (!identical(media_type, "application/json")) {
     res$status <- 415L
     return(list(error = "Content-Type must be application/json."))
   }
@@ -269,7 +288,9 @@ function(req, res) {
       # Return just the access token for backward compatibility with @get shape
       result$access_token
     },
-    error = function(e) {
+    # Only a rejected credential is a 401. Anything else (e.g. the database is
+    # down) goes to errorHandler and is reported as a server error.
+    error_401 = function(e) {
       res$status <- 401
       res$body <- "User or password wrong."
       return(res)
@@ -309,7 +330,7 @@ function(req, res) {
       # Call auth_verify service function
       auth_verify(jwt, dw)
     },
-    error = function(e) {
+    error_401 = function(e) {
       res$status <- 401
       return(list(error = "Authentication not successful."))
     }
@@ -333,6 +354,7 @@ function(req, res) {
 #*
 #* @response 200 OK. Returns the refreshed JWT.
 #* @response 401 Unauthorized. If token invalid or missing.
+#* @response 500 Internal Server Error. If the token could not be checked.
 #*
 #* @get refresh
 function(req, res) {
@@ -348,7 +370,13 @@ function(req, res) {
       # Call auth_refresh service function (returns new JWT string)
       auth_refresh(jwt, pool, dw)
     },
-    error = function(e) {
+    # The frontend signs the user out on 401, so a database error must not look
+    # like a rejected token. error_400 is an empty token.
+    error_400 = function(e) {
+      res$status <- 401
+      return(list(error = "Authentication not successful."))
+    },
+    error_401 = function(e) {
       res$status <- 401
       return(list(error = "Authentication not successful."))
     }

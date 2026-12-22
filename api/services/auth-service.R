@@ -272,6 +272,10 @@ auth_validate_token <- function(jwt, config) {
   tryCatch(
     {
       user <- jose::jwt_decode_hmac(jwt, secret = key)
+      if (!jwt_is_session(user)) {
+        logger::log_warn("Token validation failed: not a session token")
+        return(NULL)
+      }
       return(user)
     },
     error = function(e) {

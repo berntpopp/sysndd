@@ -65,6 +65,12 @@ items <- jsonlite::fromJSON(jsonlite::toJSON(
 expect_s3_class(items, "data.frame")   # assert the shape, so the test can't drift back
 ```
 
+## Account, log and About routes on the real schema
+
+`helper-account-stack.R` gives a test the real repositories, services and handlers on a pool to the test database: `env <- local_account_stack()`, `account_stack_user(env, "name", ...)`, `account_stack_row(env, id)`. Outgoing mail is recorded in `env$sent`; set `env$mail_error` to make it fail. `db_with_transaction()` commits on its own pooled connection, so these tests cannot use `with_test_db_transaction()`; rows carry `ACCOUNT_TEST_PREFIX` and are deleted instead.
+
+For tests that need a running API, use `skip_if_test_api_unavailable()`. A probe must request `/api/health/` **with** the trailing slash; without it Plumber answers 404 and the test skips for ever. `REQUIRE_TEST_API=true` turns these skips into failures.
+
 ## Teardown Rules (learned the hard way)
 
 - **Register the restore BEFORE the destructive step, not after the assertions.** An expectation failure aborts the block, and a teardown registered later never runs. A migration test that drops its tables and leaves them dropped destroys shared schema for every later file AND every subsequent run.

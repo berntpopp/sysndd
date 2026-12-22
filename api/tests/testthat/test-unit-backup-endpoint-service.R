@@ -6,11 +6,11 @@
 # api/endpoints/backup_endpoints.R and is covered by
 # tests/testthat/test-endpoint-backup.R). Everything here is host-runnable:
 # no real /backup mount and no real database. All downstream helpers
-# (list_backup_files, get_backup_metadata, check_duplicate_job, create_job,
+# (list_backup_files, get_backup_metadata, check_active_job_by_type, create_job,
 # execute_mysqldump, execute_restore, filesystem primitives) are stubbed
 # per test via closures in an isolated sandbox environment, mirroring the
 # approach in test-endpoint-backup.R. There is no DB-state case in this
-# service layer (all DB-touching work is mocked at the check_duplicate_job/
+# service layer (all DB-touching work is mocked at the check_active_job_by_type/
 # create_job boundary), so no skip_if_no_test_db() guard is needed here.
 
 library(testthat)
@@ -50,7 +50,7 @@ source_api_file("functions/backup-functions.R", local = FALSE, envir = .backup_f
 
 #' Build a sandbox env with the stubs svc_backup_* reaches for, then source
 #' the real service file into it so its functions' free variables (dw,
-#' check_duplicate_job, create_job, list_backup_files, get_backup_metadata,
+#' check_active_job_by_type, create_job, list_backup_files, get_backup_metadata,
 #' is_valid_backup_filename, serializer_json, logger) resolve to the stubs.
 make_service_sandbox <- function() {
   env <- new.env(parent = globalenv())
@@ -77,10 +77,10 @@ make_service_sandbox <- function() {
     port = 3306L
   )
 
-  env$check_duplicate_job <- function(operation, params) {
+  env$check_active_job_by_type <- function(operation, params = NULL) {
     list(duplicate = FALSE, existing_job_id = NULL)
   }
-  env$create_job <- function(operation, params) {
+  env$create_job <- function(operation, params, submitted_by = NULL) {
     list(job_id = "job-fixture-1234", error = NULL)
   }
   env$list_backup_files <- function(dir) {
@@ -200,8 +200,8 @@ test_that("svc_backup_create returns 202 with job id and headers on success", {
 
 test_that("svc_backup_create returns 409 when a backup is already running", {
   env <- make_service_sandbox()
-  env$check_duplicate_job <- function(operation, params) {
-    list(duplicate = TRUE, existing_job_id = "existing-job-xyz")
+  env$check_active_job_by_type <- function(operation, params = NULL) {
+    list(duplicate = operation == "backup_create", existing_job_id = "existing-job-xyz")
   }
   res <- make_mock_res()
   result <- env$svc_backup_create(admin_req(), res)
@@ -213,7 +213,7 @@ test_that("svc_backup_create returns 409 when a backup is already running", {
 
 test_that("svc_backup_create returns 503 + Retry-After when job capacity is exceeded", {
   env <- make_service_sandbox()
-  env$create_job <- function(operation, params) {
+  env$create_job <- function(operation, params, submitted_by = NULL) {
     list(error = "CAPACITY_EXCEEDED", retry_after = 30L, message = "All workers busy")
   }
   res <- make_mock_res()
@@ -265,11 +265,11 @@ test_that("svc_backup_restore returns 404 when the backup file does not exist", 
   expect_equal(result$error, "BACKUP_NOT_FOUND")
 })
 
-test_that("svc_backup_restore returns 409 when a restore is already running for this file", {
+test_that("svc_backup_restore returns 409 when a restore is already running", {
   env <- make_service_sandbox()
   env$file.exists <- function(path) TRUE
-  env$check_duplicate_job <- function(operation, params) {
-    list(duplicate = TRUE, existing_job_id = "active-restore")
+  env$check_active_job_by_type <- function(operation, params = NULL) {
+    list(duplicate = operation == "backup_restore", existing_job_id = "active-restore")
   }
   res <- make_mock_res()
   result <- env$svc_backup_restore(admin_req(body = list(filename = "backup-2026-04-01.sql.gz")), res)
@@ -281,7 +281,7 @@ test_that("svc_backup_restore returns 409 when a restore is already running for 
 test_that("svc_backup_restore returns 503 + Retry-After when job capacity is exceeded", {
   env <- make_service_sandbox()
   env$file.exists <- function(path) TRUE
-  env$create_job <- function(operation, params) {
+  env$create_job <- function(operation, params, submitted_by = NULL) {
     list(error = "CAPACITY_EXCEEDED", retry_after = 15L)
   }
   res <- make_mock_res()
@@ -317,7 +317,7 @@ test_that("svc_backup_restore returns 202 with job id on success", {
 test_that("svc_backup_create submits NO DB credential in job params (#535 P1-1)", {
   env <- make_service_sandbox()
   captured <- new.env()
-  env$create_job <- function(operation, params) {
+  env$create_job <- function(operation, params, submitted_by = NULL) {
     captured$params <- params
     list(job_id = "job-fixture-1234", error = NULL)
   }
@@ -333,7 +333,7 @@ test_that("svc_backup_restore submits NO DB credential in job params (#535 P1-1)
   env <- make_service_sandbox()
   env$file.exists <- function(path) TRUE
   captured <- new.env()
-  env$create_job <- function(operation, params) {
+  env$create_job <- function(operation, params, submitted_by = NULL) {
     captured$params <- params
     list(job_id = "job-fixture-1234", error = NULL)
   }

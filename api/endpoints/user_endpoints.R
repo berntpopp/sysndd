@@ -41,7 +41,10 @@ function(req, res, filter = "", sort = "+user_id", page_after = 0,
 #* @serializer json list(na="string")
 #* @get <user_id>/contributions
 function(req, res, user_id) {
-  if (as.integer(user_id) != req$user_id) {
+  if (is.null(req$user_id)) {
+    stop_for_unauthorized("Please authenticate.")
+  }
+  if (!identical(suppressWarnings(as.integer(user_id)), as.integer(req$user_id))) {
     require_role(req, res, "Reviewer")
   }
 
@@ -50,15 +53,20 @@ function(req, res, user_id) {
 
 #* Manages the approval status of a user application.
 #* Only Admin/Curator. If approved, sets user as approved=1, generates a password,
-#* sends mail, etc. If unapproved, removes user from DB.
+#* sends mail, etc. If unapproved, removes user from DB. Both parameters are
+#* required: rejection deletes the application, so it must be asked for.
 #* @tag user
 #* @serializer json list(na="string")
 #* @put approval
-function(req, res, user_id = 0, status_approval = FALSE) {
+function(req, res, user_id = NULL, status_approval = NULL) {
   require_role(req, res, "Curator")
 
-  user_id_approval <- as.integer(user_id)
-  status_approval <- as.logical(status_approval)
+  user_id_approval <- suppressWarnings(as.integer(user_id))
+  status_approval <- suppressWarnings(as.logical(status_approval))
+  if (length(user_id_approval) != 1L || is.na(user_id_approval) ||
+        length(status_approval) != 1L || is.na(status_approval)) {
+    stop_for_bad_request("user_id and status_approval (TRUE or FALSE) are required.")
+  }
 
   user_table <- svc_user_fetch_for_approval(user_id_approval)
 
@@ -122,7 +130,7 @@ function(req, res, roles = "Viewer") {
 function(req, res) {
   content_type <- req$HTTP_CONTENT_TYPE %||% req$CONTENT_TYPE %||% ""
   media_type <- strsplit(tolower(content_type), ";", fixed = TRUE)[[1]][1]
-  if (media_type != "application/json") {
+  if (!identical(media_type, "application/json")) {
     res$status <- 415
     return(list(error = "Content-Type must be application/json."))
   }
@@ -219,7 +227,7 @@ function(req, res) {
 function(req, res, user_id) {
   require_role(req, res, "Administrator")
 
-  svc_user_delete(res, user_id)
+  svc_user_delete(req, res, user_id)
 }
 
 #* Updates the details of an existing user and handles approval process.

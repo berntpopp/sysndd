@@ -56,6 +56,7 @@ test_that("every endpoint sub-router is mounted through mount_endpoint()", {
 # -----------------------------------------------------------------------------
 
 source_api_file("core/errors.R", local = FALSE)
+source_api_file("core/middleware.R", local = FALSE) # request_full_path()
 source_api_file("core/filters.R", local = FALSE)
 
 call_error_handler <- function(body, content_type = "application/json") {

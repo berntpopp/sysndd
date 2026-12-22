@@ -432,6 +432,26 @@ The curator GeneReviews coverage page (`/GeneReviews`, Curator+) lists active en
 
 GeneReviews availability is resolved through NCBI E-utilities (`esearch`/`esummary` against the `books` database, filtered to the GeneReviews book) rather than HTML scraping. The lookup is wrapped with `memoise_external_success_only()` (30-day static cache) so transient NCBI failures are never cached. The default coverage view is cheap (already-linked references only, no external calls); the live availability pass is opt-in via `include_live=true` and is intended for occasional curator use, not high-frequency public traffic. Attaching reuses the existing publication model: the GeneReviews chapter PMID is registered in `publication` (type `gene_review`) and linked to the entity's primary review in `ndd_review_publication_join`. NCBI credentials are optional and read from `NCBI_API_KEY` / `NCBI_EUTILS_EMAIL`; anonymous low-volume use works without them. The frontend uses the typed client `app/src/api/genereviews.ts` (no raw axios).
 
+## Account tests against a running API
+
+`test-e2e-user-lifecycle.R` walks through sign-up, approval, rejection and password reset with a real API, database
+and Mailpit. `test-integration-health.R`, `test-integration-llm-endpoints.R` and
+`test-integration-pubtator-auth.R` need the API too. They skip when it is missing, unless `REQUIRE_TEST_API=true`,
+which turns a missing service into a failure.
+
+```bash
+# The API must use the test database, the test secret and the Mailpit SMTP port,
+# and AUTH_ENDPOINT_PER_CALLER_MAX=1000 (the tests send more than five account
+# requests per minute).
+cd api
+RUN_SLOW_TESTS=true REQUIRE_TEST_API=true \
+  API_URL=http://127.0.0.1:7779 MAILPIT_URL=http://127.0.0.1:8025 \
+  Rscript --no-init-file -e "testthat::test_file('tests/testthat/test-e2e-user-lifecycle.R')"
+```
+
+`API_URL` is the origin without `/api`. `TEST_SECRET` must equal `secret` in the config of the API when the test
+settings come from `MYSQL_*` variables. No worker is needed.
+
 ## End-to-End Tests (Playwright)
 
 The Playwright suite is **local-only**, used for ad-hoc pre-PR regression sanity checks against a real API+DB stack via a Docker Compose overlay isolated from `make dev`. There is no Playwright CI workflow — the official lane (lint, type-check, vitest, R API, smoke) covers automated regression. The Playwright spec files live in `app/tests/e2e/` for manual invocation when a refactor warrants a full-flow check.
@@ -530,6 +550,10 @@ The bench requires `@axe-core/playwright` (a dev dep). If `npm install` complain
 - On Conda/miniforge R installs, `Makefile` derives `HOST_R_LD_LIBRARY_PATH` from `R RHOME` and prepends the sibling `mariadb/` runtime directory so `RMariaDB` can load. Override `HOST_R_LD_LIBRARY_PATH` when the MariaDB client runtime lives elsewhere.
 - External proxy cache tests should use `memoise_external_success_only()` when adding new cached source fetchers. It keeps successes cached but evicts transient `error = TRUE` payloads immediately so one upstream timeout does not affect local development for days.
 - Curation-comparison sources: URLs live in the `comparisons_config` table (patched by migrations, e.g. `013` for gene2phenotype, `038` for geisinger→NDD GeneHub, `040` for the `geisinger_DBD`→`ndd_genehub` key rename), and the per-source parsers live in `api/functions/comparisons-parsers.R`. The refresh is resilient (a failed source keeps its previous rows via per-list replace; status `partial` vs `success`), so verify a source URL end-to-end (real content, not an HTML error page) before wiring it in. `comparisons_update` runs as a **durable async job on the worker** — its write-path files (`comparisons-sources.R`/`-parsers.R`/`-omim.R`/`-functions.R` and `omim-functions.R`) are registered in `api/bootstrap/load_modules.R` (shared by the API and worker); register any new comparisons file there and restart the worker (not the API) to pick up changes: the combined `worker` in dev, `worker-maintenance` in production. The `ndd_genehub` source's `category` is the NDD GeneHub evidence tier (`AR` / `Tier 1`–`Tier 4` / `Missense`), from `ndd_genehub_category_lookup()`. HPO term data now uses the JAX ontology API `https://ontology.jax.org/api/hp/terms/{id}` (the legacy `hpo.jax.org` term API was retired and its JSON shape changed; use the single `/descendants` call for descendant sets). The OMIM-NDD seed is configurable — `adapt_genemap2_for_comparisons(seed_term = ...)` / `omim_ndd_seed_sweep()` (#502).
+
+- Log with named fields: `log_warn("Role change refused", user_id = id)`. `core/logging_setup.R` appends them to the line and redacts secrets. Only a literal message is a glue template; text built from request data is never evaluated.
+- About page: `GET /api/about/draft` and `/published` send the version a page is based on in the `X-About-Version` header. `PUT /draft` and `POST /publish` accept it back as `base_version`; publishing answers `409` when a newer version is live. Without `base_version` nothing is checked.
+- Log table filters (`GET /api/logs/`) are a comma-separated list of `operation(column,value)`, all of which must hold. A filter that cannot be applied is a `400`, never dropped.
 
 ### Interpreting `make ci-local` output
 

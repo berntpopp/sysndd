@@ -12,11 +12,7 @@
 # - All filter VALUES use parameterized queries (? placeholders) in the
 #   repository layer that consumes build_logging_where_clause().
 #
-# Lazy-loaded by endpoints/logging_endpoints.R, which sources this file BEFORE
-# logging-repository.R because the repository query functions (get_logs_filtered,
-# get_logs_first_page) call these builders. logging-repository.R itself is not
-# registered in bootstrap/load_modules.R; both files are sourced on demand from
-# the logging endpoint.
+# Consumed by get_logs_page() in logging-repository.R.
 
 require(rlang)
 
@@ -208,6 +204,7 @@ validate_sort_direction <- function(direction) {
 #'     \item{timestamp_from}{Character, minimum timestamp (>= comparison)}
 #'     \item{timestamp_to}{Character, maximum timestamp (<= comparison)}
 #'     \item{address}{Character, exact match on IP address}
+#'     \item{column_contains}{Named list, column name -> substring}
 #'   }
 #'
 #' @return List with:
@@ -328,6 +325,13 @@ build_logging_where_clause <- function(filters = list()) {
     params <- append(params, list(search_val, search_val, search_val, search_val))
   }
 
+  # Substring match on any other column, by column name.
+  for (column in names(filters$column_contains)) {
+    validate_logging_column(column)
+    where_clause <- paste(where_clause, "AND", column, "LIKE ?")
+    params <- append(params, paste0("%", filters$column_contains[[column]], "%"))
+  }
+
   list(
     clause = where_clause,
     params = params
@@ -389,38 +393,32 @@ build_logging_order_clause <- function(
 
 #' Parse filter string to filter list
 #'
-#' Converts the filter string from the endpoint into a list
-#' that can be passed to get_logs_filtered().
+#' Converts the filter string from the endpoint into a list that can be passed
+#' to get_logs_page(). All conditions apply together. Anything that cannot be
+#' applied is refused: a silently dropped condition would show rows the
+#' administrator believes to have filtered out.
 #'
-#' Supported filter formats (matching frontend conventions):
-#' - contains(status,500) - exact match on status
-#' - contains(request_method,GET) - exact match on method
-#' - contains(path,/api/) - LIKE match on path
-#' - contains(address,127.0.0.1) - exact match on address
-#' - equals(column,value) - exact match
-#' - greaterThan(timestamp,2026-01-01) - timestamp_from
-#' - greaterThanOrEqual(timestamp,2026-01-01) - timestamp_from
-#' - lessThan(timestamp,2026-01-31) - timestamp_to
-#' - lessThanOrEqual(timestamp,2026-01-31) - timestamp_to
-#' - and(expr1,expr2) - multiple filters combined
+#' Supported conditions, separated by commas (optionally wrapped in and(...)):
+#' - contains(col,value) / equals(col,value) - exact match on status,
+#'   request_method, address and host; substring match on every other column
+#' - contains(any,value) - substring of path, agent, query or host
+#' - greaterThan / greaterThanOrEqual(timestamp,value) - timestamp_from
+#' - lessThan / lessThanOrEqual(timestamp,value) - timestamp_to
 #'
 #' @param filter_string Character, filter expression string
 #'
-#' @return Named list of filters for get_logs_filtered()
+#' @return Named list of filters for get_logs_page(). Raises
+#'   `invalid_filter_error` (400) for unknown columns or operations, or(...),
+#'   nested conditions, repeated conditions and unreadable text.
 #'
 #' @examples
 #' \dontrun{
-#' # Single filter
-#' parse_logging_filter("contains(status,500)")
-#' # list(status = 500)
+#' # What the log table sends
+#' parse_logging_filter("contains(status,500),contains(path,/api/)")
+#' # list(status = 500L, path_contains = "/api/")
 #'
-#' # Multiple filters with and()
 #' parse_logging_filter("and(contains(status,200),contains(request_method,GET))")
-#' # list(status = 200, request_method = "GET")
-#'
-#' # Path search
-#' parse_logging_filter("contains(path,/api/)")
-#' # list(path_contains = "/api/")
+#' # list(status = 200L, request_method = "GET")
 #' }
 #'
 #' @export
@@ -429,108 +427,79 @@ parse_logging_filter <- function(filter_string) {
     return(list())
   }
 
-  # URL decode the filter string
-  filter_string <- URLdecode(filter_string)
-  filter_string <- trimws(filter_string)
+  filter_string <- trimws(URLdecode(filter_string))
+  # Unwrap and(...), but only when it closes at the very end.
+  if (grepl("^and\\(.*\\)$", filter_string)) {
+    filter_string <- sub("^and\\((.*)\\)$", "\\1", filter_string)
+  }
+
+  # A new condition starts at "operation(column," after a closing bracket. User
+  # agents contain commas and unbalanced brackets, so neither can be counted.
+  expressions <- strsplit(filter_string, "(?<=\\))\\s*,\\s*(?=\\w+\\(\\s*\\w+\\s*[,(])", perl = TRUE)[[1]]
 
   filters <- list()
-
-  # Helper function to parse a single expression like contains(column,value)
-  parse_single_expr <- function(expr) {
-    expr <- trimws(expr)
-    if (expr == "") return(NULL)
-
-    # Match pattern: operation(column,value)
-    # Handle potential quotes around value
-    match <- regmatches(
-      expr,
-      regexec("^(\\w+)\\(([^,]+),(.+)\\)$", expr)
-    )[[1]]
-
-    if (length(match) == 4) {
-      operation <- match[2]
-      column <- trimws(match[3])
-      value <- trimws(match[4])
-      # Remove surrounding quotes if present
-      value <- gsub("^['\"]|['\"]$", "", value)
-
-      return(list(operation = operation, column = column, value = value))
+  for (expression in expressions) {
+    condition <- .logging_filter_condition(expression)
+    if (condition$key == "column_contains") {
+      duplicate <- !is.null(filters$column_contains[[condition$column]])
+      filters$column_contains[[condition$column]] <- condition$value
+    } else {
+      duplicate <- !is.null(filters[[condition$key]])
+      filters[[condition$key]] <- condition$value
     }
-
-    NULL
-  }
-
-  # Helper function to add a parsed expression to filters
-  add_to_filters <- function(parsed_expr) {
-    if (is.null(parsed_expr)) return()
-
-    op <- parsed_expr$operation
-    col <- parsed_expr$column
-    val <- parsed_expr$value
-
-    # Map operations to filter list keys
-    if (op %in% c("contains", "equals")) {
-      if (col == "status") {
-        filters$status <<- as.integer(val)
-      } else if (col == "request_method") {
-        filters$request_method <<- val
-      } else if (col == "address") {
-        filters$address <<- val
-      } else if (col == "path") {
-        # For path, use LIKE matching
-        filters$path_contains <<- val
-      } else if (col == "host") {
-        filters$host <<- val
-      } else if (col == "agent") {
-        filters$agent_contains <<- val
-      } else if (col == "any") {
-        # Search across all text columns
-        filters$any_contains <<- val
-      }
-    } else if (op %in% c("greaterThan", "greaterThanOrEqual")) {
-      if (col == "timestamp") {
-        filters$timestamp_from <<- val
-      }
-    } else if (op %in% c("lessThan", "lessThanOrEqual")) {
-      if (col == "timestamp") {
-        filters$timestamp_to <<- val
-      }
+    if (duplicate) {
+      .abort_logging_filter("the same condition is given twice", expression)
     }
   }
-
-  # Check if wrapped in and() or or()
-  if (grepl("^and\\(", filter_string) || grepl("^or\\(", filter_string)) {
-    # Extract content inside and() or or()
-    inner <- sub("^(and|or)\\((.*)\\)$", "\\2", filter_string)
-
-    # Split by ),contains or ),equals etc. (careful parsing)
-    # Use a regex that splits on ),operation(
-    # Split carefully - find top-level commas between expressions
-    exprs <- c()
-    depth <- 0
-    current <- ""
-    for (char in strsplit(inner, "")[[1]]) {
-      if (char == "(") depth <- depth + 1
-      if (char == ")") depth <- depth - 1
-      if (char == "," && depth == 0) {
-        exprs <- c(exprs, current)
-        current <- ""
-      } else {
-        current <- paste0(current, char)
-      }
-    }
-    if (current != "") exprs <- c(exprs, current)
-
-    # Parse each expression
-    for (expr in exprs) {
-      parsed <- parse_single_expr(expr)
-      add_to_filters(parsed)
-    }
-  } else {
-    # Single expression
-    parsed <- parse_single_expr(filter_string)
-    add_to_filters(parsed)
-  }
-
   filters
+}
+
+.abort_logging_filter <- function(reason, expression) {
+  rlang::abort(
+    message = paste0("Invalid filter: ", reason, " in '", expression, "'."),
+    class = "invalid_filter_error"
+  )
+}
+
+# Turn one "operation(column,value)" into the filter-list key and value.
+.logging_filter_condition <- function(expression) {
+  parts <- regmatches(
+    expression,
+    regexec("^\\s*(\\w+)\\(([^,(]+),(.+)\\)\\s*$", expression)
+  )[[1]]
+  if (length(parts) != 4L) {
+    .abort_logging_filter("expected operation(column,value)", expression)
+  }
+  operation <- parts[2]
+  column <- trimws(parts[3])
+  value <- gsub("^['\"]|['\"]$", "", trimws(parts[4]))
+
+  if (operation %in% c("greaterThan", "greaterThanOrEqual", "lessThan", "lessThanOrEqual")) {
+    if (column != "timestamp") {
+      .abort_logging_filter("a range is only possible for timestamp", expression)
+    }
+    key <- if (startsWith(operation, "greater")) "timestamp_from" else "timestamp_to"
+    return(list(key = key, value = value))
+  }
+  if (!operation %in% c("contains", "equals")) {
+    .abort_logging_filter(paste0("operation '", operation, "' is not supported"), expression)
+  }
+
+  if (column == "any") {
+    return(list(key = "any_contains", value = value))
+  }
+  validate_logging_column(column)
+  switch(column,
+    status = {
+      status <- suppressWarnings(as.integer(value))
+      if (is.na(status)) .abort_logging_filter("status must be a number", expression)
+      list(key = "status", value = status)
+    },
+    request_method = ,
+    address = ,
+    host = list(key = column, value = value),
+    path = ,
+    agent = list(key = paste0(column, "_contains"), value = value),
+    list(key = "column_contains", column = column, value = value)
+  )
 }

@@ -195,6 +195,37 @@ Dev is single-lane: `make dev` profile-gates `api-enrichment` out (`prod-enrichm
 
 The curator GeneReviews coverage feature (`/api/genereviews`, Curator+) resolves GeneReviews availability through NCBI E-utilities and caches it in the same success-only external cache (30-day static TTL). The API container therefore needs outbound egress to `eutils.ncbi.nlm.nih.gov` when curators run the live availability pass or attach a GeneReviews reference. NCBI credentials are optional: set `NCBI_API_KEY` and `NCBI_EUTILS_EMAIL` to raise NCBI rate limits; anonymous low-volume use works without them. The cheap (already-linked) coverage view and CSV export make no external calls.
 
+### Backup and restore safety
+
+- One backup or restore runs at a time. While either is queued or running, a further request gets `409`
+  (`BACKUP_IN_PROGRESS` or `RESTORE_IN_PROGRESS`).
+- A `.sql.gz` file is checked with `gzip -t` before the restore touches the database. A damaged file fails the
+  job with "Backup file is damaged, nothing was restored". The pre-restore backup is still taken first.
+- Dumps are streamed to disk, so the worker needs free space in `/backup` for the uncompressed dump, but no
+  memory for it. A failed dump leaves no file behind.
+- The job history records who started a backup, a restore or a forced ontology update (`async_jobs.submitted_by`).
+
+### API logs
+
+The API writes its log to standard output, so `docker compose logs api` shows it, and also to a file in
+`/app/logs` inside the container (rotated at 50 MB, three files kept). Named fields follow the message:
+
+```
+WARN [2026-10-05 08:12:44] require_role: Insufficient privileges | user_id=42, user_role=Viewer, required_role=Curator, path=/api/user/list
+```
+
+Values of fields that hold passwords, tokens or secrets are replaced with `[REDACTED]`. Standard output is kept
+by Docker, so set log rotation for the Docker daemon if it is not set already. The request table (`logging`) holds
+the full path of each request; health probes and CORS preflights are not stored.
+
+### Outgoing mail
+
+A mail server that does not answer can hold up a request for 10 seconds at most (5 seconds to connect). Sign-up
+and password-reset mail is sent in the background: the API answers at once, and a failed delivery appears only in
+the API log (`[password-reset] ... delivery FAILED`, `[signup] ... notification email failed`). Mail still waiting when the
+API restarts is lost. When an approval mail fails, the response tells the Curator, and the approved person can set
+a password with the reset form.
+
 ### Request-log and job-history retention (`log-cleanup`)
 
 The `log-cleanup` Compose service prunes old rows from the operational request log table (`logging`) on a daily schedule so the table does not grow unbounded. It reuses the API image (so it shares the `renv` dependencies, `RMariaDB`, and the existing connection-pool/config helpers) and connects over the internal `backend` network only — it needs the database but no outbound egress. The service runs a small no-root scheduler loop that invokes `api/scripts/delete_old_jobs.R` (the fully-bounded `async_jobs` prune, run first) and then `api/scripts/delete_old_logs.R` once per day; the scripts delegate to the unit-tested helpers in `api/functions/async-job-retention.R` and `api/functions/log-cleanup.R`.
@@ -642,6 +673,8 @@ Access logs are enabled only for the three MCP protocol routers; the public app 
 - Public authentication requests use the same generic, bounded client-fingerprint primitive (#550), but keep a **separate** in-memory quota from clustering: `POST /api/auth/signup`, `POST /api/auth/authenticate`, and `POST /api/user/password/reset/request` allow `AUTH_ENDPOINT_PER_CALLER_MAX` (default `5`) attempts per `AUTH_ENDPOINT_WINDOW_SECONDS` (default `60`). Excess returns `429 RATE_LIMITED` with `Retry-After`; an internal limiter failure returns fail-closed `503 THROTTLE_UNAVAILABLE` with `Retry-After`, before JSON parsing, database work, password verification, or email delivery. `AUTH_ENDPOINT_MAX_TRACKED` defaults to `20000` and has the same overflow-bucket protection against a rotating-IP memory flood. There is no kill switch: invalid `MAX`, `WINDOW`, or `MAX_TRACKED` values use safe bounded defaults (`MAX ≤ 1000`, `WINDOW 5..86400`, `MAX_TRACKED 100..200000`), and the effective tracked-caller cap is reduced when needed so `MAX × MAX_TRACKED` never exceeds 2,000,000 retained timestamps. XFF input is limited to 4 KiB and 32 hops before parsing; oversized chains fall back to the direct peer bucket.
   - **Auth client-IP resolution:** `AUTH_ENDPOINT_TRUSTED_PROXY_CIDRS` uses the same right-to-left `X-Forwarded-For` walk as clustering: only configured front-proxy CIDRs are skipped and the first untrusted hop is selected. It defaults to `TRAEFIK_TRUSTED_PROXY_CIDRS`; set that one variable as described under "Trusted reverse proxy" above. The trust list is bounded to 4 KiB and 32 entries; larger input safely trusts no proxy CIDRs. The API router's existing XFF-alias stripping middleware remains required. The per-process multi-replica caveat above applies equally to auth throttling.
 - The public LLM cluster-summary endpoints (`/api/analysis/functional_cluster_summary`, `/api/analysis/phenotype_cluster_summary`) are cache-hit-only for anonymous/Viewer callers and return `404` on a cache miss; on-demand Gemini generation requires a Curator+ token. Pre-warm summaries via admin generation rather than expecting the public path to generate them.
+- Migration `059_about_author_fk_and_empty_orcid.sql` keeps the published About page versions of a deleted user account (the author becomes empty; before, the versions were deleted with the account) and stores a missing ORCID as `NULL`. It can be run again after an interruption.
+- `DELETE /api/logs/` needs `older_than_days` (`0` deletes everything). Scripts that called it without the parameter get `400`.
 - Access-token lifetime is configured by `token_expiry` (seconds) in each `api/config.yml` block (default `3600`); it drives both the JWT `exp` and the `expires_in` returned by `POST /api/auth/authenticate`. The legacy `refresh` key now only controls the password-reset link TTL. Set `token_expiry` explicitly in the production config block.
 - Async job polling now reads durable MySQL-backed state, so sticky sessions are unnecessary for correctness; they were removed on the `api` load balancer in #344 (see the two-lane topology above).
 - `make cache-clear` removes nested `.rds` cache files under `/app/cache`, including external proxy caches.
@@ -793,9 +826,10 @@ Operator notes:
   the next refresh for everyone.
 - No worker change is needed for this feature; `auth-service.R` runs in the API, so a normal API restart
   (which also applies the migration) is sufficient.
-- Deferred follow-ups (**S1b**): immediate access-token revocation (an epoch check in `require_auth`), distinct
-  rotating refresh tokens for theft resistance, and repairing the pre-existing `user-service.R` bulk-approve
-  `account_status` schema mismatch.
+- Deferred follow-ups (**S1b**): immediate access-token revocation (an epoch check in `require_auth`) and distinct
+  rotating refresh tokens for theft resistance.
+- Password-reset links issued before the version that added migration `059` are refused after the update. They
+  are valid for `refresh` seconds only; people request a new one.
 
 ## Security headers
 

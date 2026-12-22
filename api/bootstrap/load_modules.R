@@ -57,6 +57,8 @@ bootstrap_load_modules <- function() {
   function_files <- c(
     "functions/config-functions.R",
     "functions/logging-functions.R",
+    "functions/logging-query-builders.R",
+    "functions/logging-repository.R",
     # Transaction-scope helper first: db-helpers.R attaches RMariaDB, and this
     # decision (pool -> transaction, caller-owned connection -> savepoint) needs
     # only DBI.
@@ -191,6 +193,7 @@ bootstrap_load_modules <- function() {
     "functions/analysis-cluster-validation.R",
     "functions/analysis-network-layout-functions.R",
     "functions/analysis-network-functions.R",
+    "functions/mail-transport.R",
     "functions/account-helpers.R",
     "functions/data-helpers.R",
     "functions/observed-annotations.R",
@@ -262,12 +265,16 @@ bootstrap_load_modules <- function() {
     "core/errors.R",
     "core/responses.R",
     "core/logging_sanitizer.R",
+    "core/logging_setup.R",
+    "core/request_logging.R",
     "core/middleware.R",
     "core/filters.R"
   )
 
   service_files <- c(
     "services/auth-service.R",
+    "services/about-endpoint-service.R",
+    "services/user-approval-service.R",
     "services/user-service.R",
     "services/metadata-vocabulary-service.R",
     "services/entity-service.R",

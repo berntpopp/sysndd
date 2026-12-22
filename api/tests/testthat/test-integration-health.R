@@ -40,14 +40,7 @@ json_scalar <- function(value) {
 
 # Helper to check if API is running
 skip_if_no_api <- function() {
-  tryCatch({
-    resp <- api_get("/health/", timeout(5))
-    if (httr::status_code(resp) != 200) {
-      skip("API not responding (health check failed)")
-    }
-  }, error = function(e) {
-    skip(paste("API not available:", e$message))
-  })
+  skip_if_test_api_unavailable(api_url(""))
 }
 
 describe("/health endpoint", {

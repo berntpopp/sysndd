@@ -6,8 +6,7 @@
 # passing `conn = con` (user_update / user_update_password gained an optional
 # `conn` for exactly this — they otherwise use the global app pool).
 #
-# Fixtures use parameterized SQL against the real `email` column; user_create()
-# is intentionally NOT used (it inserts a nonexistent `user_email` column).
+# Fixtures use parameterized SQL against the real `email` column.
 
 library(testthat)
 
