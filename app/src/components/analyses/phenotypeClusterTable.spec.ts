@@ -155,9 +155,7 @@ describe('phenotypeClusterVariableLabel (#630)', () => {
     expect(phenotypeClusterVariableLabel('phenotype_id_count')).toBe(
       'Intellectual disability terms'
     );
-    expect(phenotypeClusterVariableLabel('gene_entity_count')).toBe(
-      'Disease entities per gene'
-    );
+    expect(phenotypeClusterVariableLabel('gene_entity_count')).toBe('Disease entities per gene');
   });
 
   it('leaves a qualitative HPO variable untouched', () => {
