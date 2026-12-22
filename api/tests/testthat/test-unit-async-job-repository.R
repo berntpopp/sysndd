@@ -690,12 +690,16 @@ test_that("async job repository fail, cancel, and stale recovery follow durable 
     expect_equal(as.character(failed$next_attempt_at[[1]]), as.character(retry_at))
 
     # A cancelled job whose handler fails first is not tried again.
-    seed_async_job(conn, job_id = "job-fail-cancel", request_hash = "fail-cancel-hash", max_attempts = 3L)
+    seed_async_job(
+      conn, job_id = "job-fail-cancel", request_hash = "fail-cancel-hash", max_attempts = 3L, priority = 1L
+    )
     claimed_cancel <- async_job_repository_claim_next(
       worker_id = "worker-fail", worker_hostname = "host-fail", worker_pid = 6161L,
       lease_seconds = 30L, conn = conn
     )
+    expect_equal(claimed_cancel$job_id[[1]], "job-fail-cancel")
     async_job_repository_cancel("job-fail-cancel", conn = conn)
+    expect_equal(async_job_repository_get("job-fail-cancel", conn = conn)$status[[1]], "cancel_requested")
     async_job_repository_fail(
       job_id = "job-fail-cancel", error_code = "TRANSIENT", error_message = "Retry later",
       claim_token = claimed_cancel$claim_token[[1]], next_attempt_at = retry_at, conn = conn
