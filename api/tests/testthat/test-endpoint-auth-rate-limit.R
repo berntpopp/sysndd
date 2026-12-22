@@ -242,7 +242,8 @@ test_that("mounted auth routes suppress credential logging and pre-handler parsi
 
   response <- root_router$call(req)
   expect_equal(response$status, 429L)
-  expect_equal(response$headers[["Retry-After"]], "60")
+  # Seconds until the window ends; the calls above may have used one or two.
+  expect_true(as.integer(response$headers[["Retry-After"]]) %in% 50:60)
   expect_match(paste(unlist(response$body), collapse = " "), "RATE_LIMITED", fixed = TRUE)
   expect_equal(post_body_reads, 0L)
   expect_equal(logged_post_body, "[AUTH_REQUEST_BODY]")
