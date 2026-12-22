@@ -1,6 +1,7 @@
 library(testthat)
 library(DBI)
 
+source_api_file("core/errors.R", local = FALSE, envir = .GlobalEnv)
 source_api_file("functions/db-helpers.R", local = FALSE, envir = .GlobalEnv)
 source_api_file("functions/nddscore-import.R", local = FALSE, envir = .GlobalEnv)
 source_api_file("functions/nddscore-repository.R", local = FALSE, envir = .GlobalEnv)
@@ -120,8 +121,22 @@ test_that("nddscore_repo_genes paginates, filters, searches, and validates sort"
 
     expect_error(
       nddscore_repo_genes(sort = "release_id; DROP TABLE nddscore_release"),
-      "Invalid sort column"
+      "Invalid sort column",
+      class = "error_400"
     )
+    expect_error(nddscore_repo_hpo(sort = "nope"), "Invalid sort column", class = "error_400")
+  })
+})
+
+test_that("a page number beyond the integer range is an empty page", {
+  expect_equal(.nddscore_clamp_page("3", "50")$offset, 100L)
+  for (page in c("99999999", "2147483647", "1e12")) {
+    paging <- .nddscore_clamp_page(page, "200")
+    expect_false(is.na(paging$offset), info = page)
+    expect_gt(paging$offset, 1e9)
+  }
+  with_nddscore_active_fixture({
+    expect_equal(nrow(nddscore_repo_genes(page = "99999999", page_size = "200")$data), 0L)
   })
 })
 

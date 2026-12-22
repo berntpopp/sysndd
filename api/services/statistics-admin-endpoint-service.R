@@ -332,7 +332,7 @@ svc_statistics_admin_rereview_leaderboard <- function(top = 10,
       start_date = start_date,
       end_date = end_date,
       total_reviewers = n_distinct(re_review_with_users$user_id),
-      total_submitted = nrow(re_review_with_users),
+      total_submitted = sum(re_review_with_users$re_review_submitted == 1, na.rm = TRUE),
       total_approved = sum(re_review_with_users$re_review_approved == 1, na.rm = TRUE)
     )
   )
