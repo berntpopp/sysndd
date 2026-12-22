@@ -7,14 +7,6 @@ bootstrap_load_modules()
 source("bootstrap/init_cache.R", local = FALSE)
 bootstrap_init_cache_version()
 bootstrap_bind_memoised(envir = .GlobalEnv)
-source("functions/async-job-progress.R", local = FALSE)
-source("functions/async-job-omim-apply.R", local = FALSE)
-source("functions/async-job-force-apply-payload.R", local = FALSE)
-source("functions/async-job-provider-handlers.R", local = FALSE)
-source("functions/async-job-maintenance-handlers.R", local = FALSE)
-source("functions/async-job-handlers.R", local = FALSE)
-source("functions/async-job-worker.R", local = FALSE)
-source("functions/async-job-worker-loop.R", local = FALSE)
 
 # Initialize the `version_json` global so snapshot generator provenance
 # (resolve_app_version(), #585) records a real application version in the worker,
