@@ -1,5 +1,5 @@
 import { mount } from '@vue/test-utils';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import ReReviewAssignmentMobileRows from './ReReviewAssignmentMobileRows.vue';
 
 const assignedRow = {
@@ -41,6 +41,24 @@ describe('ReReviewAssignmentMobileRows', () => {
 
     expect(wrapper.emitted('open-reassign')?.[0]).toEqual([assignedRow]);
     expect(wrapper.emitted('unassign')?.[0]).toEqual([12]);
+  });
+
+  it('keeps both rows of a batch that two users share', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const first = { ...assignedRow, assignment_id: 1 };
+    const second = { ...assignedRow, assignment_id: 2, user_id: 5, user_name: 'curator_two' };
+    const wrapper = mount(ReReviewAssignmentMobileRows, {
+      props: { items: [first, second, unassignedRow] },
+    });
+    // Vue reports rows with the same key when the list changes.
+    await wrapper.setProps({ items: [unassignedRow, second, first] });
+    expect(wrapper.findAll('li').map((item) => item.text().includes('curator_two'))).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it('shows an unassigned status and only the recalculate action', async () => {

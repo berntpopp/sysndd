@@ -3,7 +3,7 @@
     :items="items"
     label="Re-review batch assignments"
     empty-text="No batches found."
-    :item-key="rowKey"
+    :item-key="batchRowKey"
   >
     <template #default="{ item }">
       <li class="mobile-record-row re-review-mobile-row">
@@ -79,7 +79,7 @@
 
 <script setup lang="ts">
 import MobileTableList from '@/components/table/MobileTableList.vue';
-import type { ReReviewBatchRow } from '@/views/curate/utils/reReviewFilters';
+import { batchRowKey, type ReReviewBatchRow } from '@/views/curate/utils/reReviewFilters';
 
 defineProps<{
   items: ReReviewBatchRow[];
@@ -93,10 +93,6 @@ defineEmits<{
 
 function displayValue(value: unknown): string {
   return value === null || value === undefined || value === '' ? '—' : String(value);
-}
-
-function rowKey(row: ReReviewBatchRow, index: number): string {
-  return displayValue(row.re_review_batch) || `row-${index}`;
 }
 
 function entityCountLabel(value: unknown): string {

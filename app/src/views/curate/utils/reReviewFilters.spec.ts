@@ -56,21 +56,20 @@ describe('reReviewFilters', () => {
   });
 
   it('reads null, "NA" and a missing key as "no user" and "no name"', () => {
-    const empty = { user_id: null, user_name: null, batch_name: null };
+    const empty = { assignment_id: null, user_id: null, user_name: null, batch_name: null };
     expect(normalizeReReviewBatch({ re_review_batch: 5, ...empty })).toMatchObject(empty);
     expect(normalizeReReviewBatch({ re_review_batch: 5 })).toMatchObject(empty);
     expect(
       normalizeReReviewBatch({
         re_review_batch: 5,
+        assignment_id: 'NA' as unknown as number,
         user_id: 'NA' as unknown as number,
         user_name: 'NA',
         batch_name: 'NA',
       })
     ).toMatchObject(empty);
-    expect(normalizeReReviewBatch({ ...rows[0], batch_name: 'Spring' })).toEqual({
-      ...rows[0],
-      batch_name: 'Spring',
-    });
+    const complete = { ...rows[0], assignment_id: 4, batch_name: 'Spring' };
+    expect(normalizeReReviewBatch(complete)).toEqual(complete);
   });
 
   it('sorts batches with null values last and numeric-aware string comparison', () => {

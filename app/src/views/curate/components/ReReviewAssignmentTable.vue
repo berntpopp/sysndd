@@ -206,7 +206,7 @@
               <!-- Recalculate button (only for unassigned batches) -->
               <BButton
                 v-if="!row.user_id"
-                :id="`btn-recalc-${row.re_review_batch}`"
+                :id="`btn-recalc-${batchRowKey(row)}`"
                 size="sm"
                 class="btn-action"
                 variant="secondary"
@@ -217,7 +217,7 @@
               </BButton>
               <BTooltip
                 v-if="!row.user_id"
-                :target="`btn-recalc-${row.re_review_batch}`"
+                :target="`btn-recalc-${batchRowKey(row)}`"
                 placement="top"
                 triggers="hover"
               >
@@ -227,7 +227,7 @@
               <!-- Reassign button (only for assigned batches) -->
               <BButton
                 v-if="row.user_id"
-                :id="`btn-reassign-${row.re_review_batch}`"
+                :id="`btn-reassign-${batchRowKey(row)}`"
                 size="sm"
                 class="btn-action"
                 variant="warning"
@@ -238,7 +238,7 @@
               </BButton>
               <BTooltip
                 v-if="row.user_id"
-                :target="`btn-reassign-${row.re_review_batch}`"
+                :target="`btn-reassign-${batchRowKey(row)}`"
                 placement="top"
                 triggers="hover"
               >
@@ -248,7 +248,7 @@
               <!-- Unassign button -->
               <BButton
                 v-if="row.user_id"
-                :id="`btn-unassign-${row.re_review_batch}`"
+                :id="`btn-unassign-${batchRowKey(row)}`"
                 size="sm"
                 class="btn-action"
                 variant="danger"
@@ -259,7 +259,7 @@
               </BButton>
               <BTooltip
                 v-if="row.user_id"
-                :target="`btn-unassign-${row.re_review_batch}`"
+                :target="`btn-unassign-${batchRowKey(row)}`"
                 placement="top"
                 triggers="hover"
               >
@@ -294,7 +294,7 @@ import type {
   UserOption,
   ReReviewSortEntry,
 } from '@/views/curate/composables/useManageReReview';
-import type { ReReviewBatchRow } from '@/views/curate/utils/reReviewFilters';
+import { batchRowKey, type ReReviewBatchRow } from '@/views/curate/utils/reReviewFilters';
 
 defineProps<{
   filter: string | null;
