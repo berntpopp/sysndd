@@ -204,7 +204,7 @@ export { AxiosError };
  * Multi-element arrays are real arrays, not scalar wrappers, so the helper
  * returns them unchanged.
  */
-export function unwrapScalar<T>(value: T | [T]): T {
+export function unwrapScalar<T>(value: T | T[]): T {
   if (Array.isArray(value) && value.length === 1) {
     return value[0] as T;
   }
