@@ -56,6 +56,7 @@ fetch_ensembl_gene_structure <- function(gene_symbol) {
   if (!validate_gene_symbol(gene_symbol)) {
     return(list(
       error = TRUE,
+      status = 400L,
       source = "ensembl",
       message = "Invalid gene symbol"
     ))
@@ -166,6 +167,7 @@ fetch_ensembl_gene_structure <- function(gene_symbol) {
       if (is.null(canonical_transcript)) {
         return(list(
           error = TRUE,
+          status = 404L, # a fact about the gene, not an upstream failure
           source = "ensembl",
           message = "No canonical transcript found for gene"
         ))
