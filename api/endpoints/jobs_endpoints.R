@@ -167,8 +167,10 @@ function(req, res, limit = 20) {
 #* Poll job status and retrieve results when complete.
 #* Returns Retry-After header for running jobs.
 #*
+#* A full clustering result carries p-values and FDRs, so numbers are not rounded.
+#*
 #* @tag jobs
-#* @serializer json list(na="string", auto_unbox=TRUE)
+#* @serializer json list(na="string", auto_unbox=TRUE, digits=NA)
 #* @get /<job_id>/status
 function(job_id, result_mode = "summary", req, res) {
   svc_job_get_status(job_id, result_mode, req, res)
