@@ -410,6 +410,9 @@ async_job_repository_complete <- function(job_id, result_json, claim_token, conn
 
 #' Mark a job attempt failed and optionally schedule a retry
 #'
+#' A job somebody asked to cancel ends as `cancelled` and is never retried, also
+#' when its handler failed before the cancellation took effect.
+#'
 #' @param job_id Character job identifier.
 #' @param error_code Character error code.
 #' @param error_message Character error message.
@@ -429,17 +432,18 @@ async_job_repository_fail <- function(
   db_execute_statement(
     paste(
       "UPDATE async_jobs",
-      "SET status = 'failed',",
-      "completed_at = CURRENT_TIMESTAMP(6),",
+      "SET completed_at = CURRENT_TIMESTAMP(6),",
       "claimed_by_worker = NULL,",
       "claim_token = NULL,",
       "worker_hostname = NULL,",
       "worker_pid = NULL,",
       "last_heartbeat_at = NULL,",
       "claim_expires_at = NULL,",
-      "last_error_code = ?,",
-      "last_error_message = ?,",
-      "next_attempt_at = ?",
+      "last_error_code = IF(status = 'cancel_requested', last_error_code, ?),",
+      "last_error_message = IF(status = 'cancel_requested', last_error_message, ?),",
+      "next_attempt_at = IF(status = 'cancel_requested', NULL, ?),",
+      # Last: MySQL evaluates the clauses left to right.
+      "status = IF(status = 'cancel_requested', 'cancelled', 'failed')",
       "WHERE job_id = ? AND claim_token = ? AND status IN ('running', 'cancel_requested')"
     ),
     list(

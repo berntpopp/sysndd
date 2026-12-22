@@ -689,6 +689,25 @@ test_that("async job repository fail, cancel, and stale recovery follow durable 
     expect_equal(failed$last_error_code[[1]], "TRANSIENT")
     expect_equal(as.character(failed$next_attempt_at[[1]]), as.character(retry_at))
 
+    # A cancelled job whose handler fails first is not tried again.
+    seed_async_job(conn, job_id = "job-fail-cancel", request_hash = "fail-cancel-hash", max_attempts = 3L)
+    claimed_cancel <- async_job_repository_claim_next(
+      worker_id = "worker-fail", worker_hostname = "host-fail", worker_pid = 6161L,
+      lease_seconds = 30L, conn = conn
+    )
+    async_job_repository_cancel("job-fail-cancel", conn = conn)
+    async_job_repository_fail(
+      job_id = "job-fail-cancel", error_code = "TRANSIENT", error_message = "Retry later",
+      claim_token = claimed_cancel$claim_token[[1]], next_attempt_at = retry_at, conn = conn
+    )
+    cancelled <- async_job_repository_get("job-fail-cancel", conn = conn)
+    expect_equal(cancelled$status[[1]], "cancelled")
+    expect_true(is.na(cancelled$next_attempt_at[[1]]))
+    expect_true(is.na(cancelled$last_error_message[[1]]))
+    expect_equal(nrow(async_job_repository_find_active_duplicate(
+      "hgnc_update", "fail-cancel-hash", conn = conn
+    )), 0L)
+
     expect_error(
       async_job_repository_create(
         list(
