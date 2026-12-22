@@ -36,6 +36,7 @@ import { addAxisTitle, countAxis, styleAxisText } from './chartAxes';
 
 // Typed API client (W5)
 import { getVariantCounts } from '@/api/variant';
+import { escapeHtml } from '@/utils/escapeHtml';
 
 export default {
   name: 'AnalysesVariantCounts',
@@ -178,7 +179,7 @@ export default {
         const scrollTop = window.scrollY || document.documentElement.scrollTop;
 
         tooltip
-          .html(`Count: ${d.count}<br>(${d.variant_name})`)
+          .html(`Count: ${d.count}<br>(${escapeHtml(d.variant_name)})`)
           .style('left', `${event.pageX - containerRect.left - scrollLeft + 15}px`)
           .style('top', `${event.pageY - containerRect.top - scrollTop + 15}px`);
       };
