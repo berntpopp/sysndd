@@ -260,7 +260,7 @@
             size="sm"
             variant="outline-primary"
             :disabled="isLoading || isPreviewLoading || !isFormValid"
-            @click="onPreview"
+            @click="handlePreview"
           >
             <BSpinner v-if="isPreviewLoading" small class="me-1" />
             <i v-else class="bi bi-eye me-1" />
@@ -276,7 +276,7 @@
             variant="outline-secondary"
             :disabled="isLoading"
             title="Reset form"
-            @click="onReset"
+            @click="resetForm"
           >
             <i class="bi bi-x-circle" />
           </BButton>
@@ -394,19 +394,11 @@ const {
   loadOptions,
 });
 
-const onPreview = () => {
-  handlePreview();
-};
-
 const onSubmit = async () => {
   const success = await handleSubmit();
   if (success) {
     emit('batch-created');
   }
-};
-
-const onReset = () => {
-  resetForm();
 };
 </script>
 
