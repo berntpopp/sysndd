@@ -110,7 +110,8 @@ mcp_analysis_response_budget <- function(response_mode = "compact",
 }
 
 mcp_analysis_estimate_chars <- function(value) {
-  nchar(jsonlite::toJSON(value, auto_unbox = TRUE, null = "null"), type = "chars")
+  # Same precision as the emitted text, or the budget undercounts.
+  nchar(jsonlite::toJSON(value, auto_unbox = TRUE, digits = NA, null = "null"), type = "chars")
 }
 
 mcp_analysis_finalize_budget <- function(value, budget) {

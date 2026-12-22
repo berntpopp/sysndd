@@ -5,7 +5,7 @@
 mcp_tool_result_response <- function(id, payload, is_error = FALSE, output_mode = Sys.getenv("MCP_OUTPUT_MODE", "json_text"),
                                      version = mcp_server_version()) {
   payload <- mcp_gts_envelope(payload, is_error = is_error, version = version)
-  text <- jsonlite::toJSON(payload, auto_unbox = TRUE, null = "null", na = "null")
+  text <- jsonlite::toJSON(payload, auto_unbox = TRUE, digits = NA, null = "null", na = "null")
   body <- list(
     content = list(list(type = "text", text = text)),
     isError = isTRUE(is_error),
