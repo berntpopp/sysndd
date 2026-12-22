@@ -38,9 +38,10 @@ on:
     - cron: "0 3 * * *"
   workflow_dispatch:
 
-# Cancel in-progress runs for the same branch
+# Cancel in-progress runs for the same branch. The event name keeps the nightly
+# run and a push to master from cancelling each other.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 # R packages come from the same dated Posit Package Manager snapshot as api/Dockerfile,
@@ -63,6 +64,7 @@ jobs:
     outputs:
       api: ${{ steps.filter.outputs.api }}
       app: ${{ steps.filter.outputs.app }}
+      migrations: ${{ steps.filter.outputs.migrations }}
       doctor: ${{ steps.filter.outputs.doctor }}
       smoke: ${{ steps.filter.outputs.smoke }}
     steps:
@@ -70,20 +72,22 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run fast code-quality audit
-        run: |
-          make code-quality-audit
-          bash scripts/tests/test-code-quality-audit.sh
-
       - uses: dorny/paths-filter@v4
         id: filter
         with:
           filters: |
             api:
               - 'api/**'
+              - 'db/**'
+              - 'docker-compose*.yml'
               - '.github/workflows/ci.yml'
             app:
               - 'app/**'
+              - '.github/workflows/ci.yml'
+            migrations:
+              - 'db/migrations/**'
+              - 'api/functions/migration-*.R'
+              - 'api/scripts/ci-check-migration-rerun.R'
               - '.github/workflows/ci.yml'
             doctor:
               - '.github/workflows/ci.yml'
@@ -102,6 +106,34 @@ jobs:
               - 'scripts/ci-smoke.sh'
               - 'scripts/tests/test-ci-smoke.sh'
               - 'scripts/tests/test-mcp-traefik-edge.sh'
+
+  # Fast checks without R or npm. They run on every event and do not need another
+  # job, so a finding here cannot make GitHub skip the tests.
+  code-quality:
+    name: Code Quality
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run fast code-quality audit
+        run: |
+          make code-quality-audit
+          bash scripts/tests/test-code-quality-audit.sh
+
+      - name: Check the CI summary logic
+        run: bash scripts/tests/test-ci-summary.sh
+
+      - name: Check migration prefixes
+        run: ./scripts/check-migration-prefixes.sh
+
+      - name: Check MSW handlers against the API annotations
+        run: ./scripts/verify-msw-against-openapi.sh
+
+      - name: Check compose service commands and trust defaults
+        run: bash scripts/tests/test-compose-commands.sh
 
   # ============================================================================
   # R API Jobs
@@ -156,7 +188,7 @@ jobs:
       # Same ordering workaround as api/Dockerfile: tseries before forecast, and
       # mcptools' dependencies before mcptools (pak's parallel restore can race them).
       - name: Restore order-sensitive dependencies first
-        run: Rscript -e "if (!requireNamespace('renv', quietly = TRUE)) install.packages('renv'); renv::restore(packages = c('tseries', 'ellmer', 'httpuv', 'httr2', 'nanonext', 'processx', 'promises', 'rlang'), prompt = FALSE); renv::restore(packages = 'mcptools', prompt = FALSE)"
+        run: Rscript -e "if (!requireNamespace('renv', quietly = TRUE)) install.packages('renv', repos = Sys.getenv('RENV_CONFIG_REPOS_OVERRIDE')); renv::restore(packages = c('tseries', 'ellmer', 'httpuv', 'httr2', 'nanonext', 'processx', 'promises', 'rlang'), prompt = FALSE); renv::restore(packages = 'mcptools', prompt = FALSE)"
 
       - uses: r-lib/actions/setup-renv@v2
         with:
@@ -176,7 +208,7 @@ jobs:
         working-directory: ./api
     services:
       mysql:
-        image: mysql:8.4.8
+        image: mysql:8.4.13
         env:
           MYSQL_DATABASE: sysndd_test
           MYSQL_USER: test
@@ -231,7 +263,7 @@ jobs:
       # Same ordering workaround as api/Dockerfile: tseries before forecast, and
       # mcptools' dependencies before mcptools (pak's parallel restore can race them).
       - name: Restore order-sensitive dependencies first
-        run: Rscript -e "if (!requireNamespace('renv', quietly = TRUE)) install.packages('renv'); renv::restore(packages = c('tseries', 'ellmer', 'httpuv', 'httr2', 'nanonext', 'processx', 'promises', 'rlang'), prompt = FALSE); renv::restore(packages = 'mcptools', prompt = FALSE)"
+        run: Rscript -e "if (!requireNamespace('renv', quietly = TRUE)) install.packages('renv', repos = Sys.getenv('RENV_CONFIG_REPOS_OVERRIDE')); renv::restore(packages = c('tseries', 'ellmer', 'httpuv', 'httr2', 'nanonext', 'processx', 'promises', 'rlang'), prompt = FALSE); renv::restore(packages = 'mcptools', prompt = FALSE)"
 
       - uses: r-lib/actions/setup-renv@v2
         with:
@@ -249,6 +281,18 @@ jobs:
           MYSQL_USER: test
           MYSQL_PASSWORD: test
         run: Rscript scripts/ci-load-test-schema.R
+
+      # Simulates a crash after every statement of every migration in scratch
+      # databases. It creates and drops them, so it needs the root account.
+      - name: Check that every migration can be started again
+        if: ${{ needs.changes.outputs.migrations == 'true' }}
+        env:
+          MYSQL_HOST: 127.0.0.1
+          MYSQL_PORT: 3306
+          MYSQL_DATABASE: sysndd_test
+          MYSQL_USER: root
+          MYSQL_PASSWORD: root
+        run: Rscript scripts/ci-check-migration-rerun.R
 
       - name: Run fast testthat tests
         env:
@@ -268,7 +312,7 @@ jobs:
         working-directory: ./api
     services:
       mysql:
-        image: mysql:8.4.8
+        image: mysql:8.4.13
         env:
           MYSQL_DATABASE: sysndd_test
           MYSQL_USER: test
@@ -320,7 +364,7 @@ jobs:
       # Same ordering workaround as api/Dockerfile: tseries before forecast, and
       # mcptools' dependencies before mcptools (pak's parallel restore can race them).
       - name: Restore order-sensitive dependencies first
-        run: Rscript -e "if (!requireNamespace('renv', quietly = TRUE)) install.packages('renv'); renv::restore(packages = c('tseries', 'ellmer', 'httpuv', 'httr2', 'nanonext', 'processx', 'promises', 'rlang'), prompt = FALSE); renv::restore(packages = 'mcptools', prompt = FALSE)"
+        run: Rscript -e "if (!requireNamespace('renv', quietly = TRUE)) install.packages('renv', repos = Sys.getenv('RENV_CONFIG_REPOS_OVERRIDE')); renv::restore(packages = c('tseries', 'ellmer', 'httpuv', 'httr2', 'nanonext', 'processx', 'promises', 'rlang'), prompt = FALSE); renv::restore(packages = 'mcptools', prompt = FALSE)"
 
       - uses: r-lib/actions/setup-renv@v2
         with:
@@ -338,6 +382,17 @@ jobs:
           MYSQL_USER: test
           MYSQL_PASSWORD: test
         run: Rscript scripts/ci-load-test-schema.R
+
+      # Simulates a crash after every statement of every migration in scratch
+      # databases. It creates and drops them, so it needs the root account.
+      - name: Check that every migration can be started again
+        env:
+          MYSQL_HOST: 127.0.0.1
+          MYSQL_PORT: 3306
+          MYSQL_DATABASE: sysndd_test
+          MYSQL_USER: root
+          MYSQL_PASSWORD: root
+        run: Rscript scripts/ci-check-migration-rerun.R
 
       - name: Run full testthat tests
         env:
@@ -379,7 +434,7 @@ jobs:
         working-directory: ./api
     services:
       mysql:
-        image: mysql:8.4.8
+        image: mysql:8.4.13
         env:
           MYSQL_DATABASE: sysndd_test
           MYSQL_USER: test
@@ -393,7 +448,7 @@ jobs:
           --health-timeout=5s
           --health-retries=5
       mailpit:
-        image: axllent/mailpit:latest
+        image: axllent/mailpit:v1.34.0
         ports:
           - 1025:1025
           - 8025:8025
@@ -441,7 +496,7 @@ jobs:
       # Same ordering workaround as api/Dockerfile: tseries before forecast, and
       # mcptools' dependencies before mcptools (pak's parallel restore can race them).
       - name: Restore order-sensitive dependencies first
-        run: Rscript -e "if (!requireNamespace('renv', quietly = TRUE)) install.packages('renv'); renv::restore(packages = c('tseries', 'ellmer', 'httpuv', 'httr2', 'nanonext', 'processx', 'promises', 'rlang'), prompt = FALSE); renv::restore(packages = 'mcptools', prompt = FALSE)"
+        run: Rscript -e "if (!requireNamespace('renv', quietly = TRUE)) install.packages('renv', repos = Sys.getenv('RENV_CONFIG_REPOS_OVERRIDE')); renv::restore(packages = c('tseries', 'ellmer', 'httpuv', 'httr2', 'nanonext', 'processx', 'promises', 'rlang'), prompt = FALSE); renv::restore(packages = 'mcptools', prompt = FALSE)"
 
       - uses: r-lib/actions/setup-renv@v2
         with:
@@ -476,6 +531,43 @@ jobs:
   # =========================================================================
   # End Phase B B3: slow-tests-nightly
   # =========================================================================
+
+  # Slow end-to-end checks that no other job covers. Nightly and manual only.
+  mcp-privilege-nightly:
+    name: MCP SELECT-only account (nightly)
+    runs-on: ubuntu-26.04
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Verify the read-only MCP account in a disposable stack
+        run: make verify-mcp-select-principal-live
+
+  seo-nightly:
+    name: SEO prerender (nightly)
+    runs-on: ubuntu-26.04
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install dependencies
+        working-directory: ./app
+        run: npm ci --legacy-peer-deps --prefer-offline
+
+      - name: Verify prerendered SEO output
+        run: make verify-seo-app
 
   # ============================================================================
   # Frontend Jobs - Combined for efficiency
@@ -541,7 +633,6 @@ jobs:
         run: npm run build:bundle-budget
 
       - name: Assert no source maps or bundle report ship (#535)
-        working-directory: app
         run: |
           maps=$(find dist -name '*.map' 2>/dev/null || true)
           if [ -n "$maps" ]; then
@@ -632,7 +723,7 @@ jobs:
       # Same ordering workaround as api/Dockerfile (see the R jobs above).
       - name: Restore order-sensitive dependencies first
         working-directory: ./api
-        run: Rscript -e "if (!requireNamespace('renv', quietly = TRUE)) install.packages('renv'); renv::restore(packages = c('tseries', 'ellmer', 'httpuv', 'httr2', 'nanonext', 'processx', 'promises', 'rlang'), prompt = FALSE); renv::restore(packages = 'mcptools', prompt = FALSE)"
+        run: Rscript -e "if (!requireNamespace('renv', quietly = TRUE)) install.packages('renv', repos = Sys.getenv('RENV_CONFIG_REPOS_OVERRIDE')); renv::restore(packages = c('tseries', 'ellmer', 'httpuv', 'httr2', 'nanonext', 'processx', 'promises', 'rlang'), prompt = FALSE); renv::restore(packages = 'mcptools', prompt = FALSE)"
 
       - uses: r-lib/actions/setup-renv@v2
         with:
@@ -714,6 +805,7 @@ jobs:
     needs:
       [
         changes,
+        code-quality,
         lint-api,
         test-api-fast,
         test-api-full,
@@ -724,30 +816,14 @@ jobs:
       ]
     if: always()
     steps:
-      - name: Check all jobs passed
-        run: |
-          # API jobs: pass if successful or skipped (no changes)
-          api_ok="${{ needs.lint-api.result == 'success' || needs.lint-api.result == 'skipped' }}"
-          fast_test_ok="${{ needs.test-api-fast.result == 'success' || needs.test-api-fast.result == 'skipped' }}"
-          full_test_ok="${{ needs.test-api-full.result == 'success' || needs.test-api-full.result == 'skipped' }}"
-          # App jobs: pass if successful or skipped (no changes)
-          app_ok="${{ needs.check-app.result == 'success' || needs.check-app.result == 'skipped' }}"
-          build_ok="${{ needs.build-app.result == 'success' || needs.build-app.result == 'skipped' }}"
-          doctor_ok="${{ needs.make-doctor.result == 'success' || needs.make-doctor.result == 'skipped' }}"
-          smoke_ok="${{ needs.smoke-test.result == 'success' || needs.smoke-test.result == 'skipped' }}"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-          if [[ "$api_ok" != "true" ]] || [[ "$fast_test_ok" != "true" ]] || \
-             [[ "$full_test_ok" != "true" ]] || \
-             [[ "$app_ok" != "true" ]] || [[ "$build_ok" != "true" ]] || \
-             [[ "$doctor_ok" != "true" ]] || [[ "$smoke_ok" != "true" ]]; then
-            echo "One or more jobs failed"
-            echo "lint-api: ${{ needs.lint-api.result }}"
-            echo "test-api-fast: ${{ needs.test-api-fast.result }}"
-            echo "test-api-full: ${{ needs.test-api-full.result }}"
-            echo "check-app: ${{ needs.check-app.result }}"
-            echo "build-app: ${{ needs.build-app.result }}"
-            echo "make-doctor: ${{ needs.make-doctor.result }}"
-            echo "smoke-test: ${{ needs.smoke-test.result }}"
-            exit 1
-          fi
-          echo "All CI checks passed!"
+      # A skipped job counts only when the event and the path filters did not ask
+      # for it. The rules and their tests are in the script.
+      - name: Check all required jobs
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: bash scripts/ci-summary.sh
