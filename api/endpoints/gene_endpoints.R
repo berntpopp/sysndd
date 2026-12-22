@@ -117,8 +117,10 @@ function(req,
     cursor_source <- sysndd_db_genes_table
   }
 
+  # The table has one row per entity, but a page lists genes.
   page_after <- resolve_page_after(
-    sysndd_db_genes_table_filtered, page_after, "symbol", cursor_source, sort_rows, page_size
+    dplyr::distinct(sysndd_db_genes_table_filtered, symbol, hgnc_id, .keep_all = TRUE),
+    page_after, "symbol", cursor_source, sort_rows, page_size
   )
 
   # In compact mode the response represents the filtered set, so the fspec
