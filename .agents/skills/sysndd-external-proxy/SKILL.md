@@ -32,7 +32,8 @@ Wrap fetchers in `memoise_external_success_only(f, cache, source = "<provider>")
 
 External calls are protected by an in-memory circuit breaker (`api/functions/external-proxy-circuit-breaker.R`):
 - **States:** `CLOSED` (normal operation), `OPEN` (upstream failing, requests short-circuit immediately with `circuit_breaker_open = TRUE`), and `HALF-OPEN` (canary test request after cooldown).
-- **Thresholds:** 5 consecutive failures trigger `OPEN`; cooldown is 60 seconds before probing `HALF-OPEN`.
+- **Thresholds:** 5 consecutive failures trigger `OPEN`; after a cooldown of 60 seconds exactly one probe request goes through (`HALF-OPEN`). Its result closes or reopens the circuit; a probe that never reports back expires after another cooldown.
+- **What counts:** only transport errors and upstream 5xx/429 answers. A 404 is a success. A short-circuited call is neither a success nor a failure, and a cache hit does not touch the breaker.
 - **Status:** Circuit breaker state is monitored via `GET /health/performance` under `circuit_breakers`.
 - **Cache Eviction:** On transient failures, use `memoise::drop_cache(fn)(...)` with the specific call arguments to invalidate only the failing key; never `memoise::forget(fn)`, which wipes the entire provider cache.
 

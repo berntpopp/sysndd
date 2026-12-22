@@ -1,3 +1,16 @@
+# Operator overrides for the import guards (see "Upstream imports" in
+# documentation/09-deployment.qmd). Empty means the built-in limits apply.
+x-import-guard-environment: &import-guard-environment
+  IMPORT_MIN_ROWS_HGNC: ${IMPORT_MIN_ROWS_HGNC:-}
+  IMPORT_MIN_ROWS_GENEMAP2: ${IMPORT_MIN_ROWS_GENEMAP2:-}
+  IMPORT_MIN_ROWS_MIM2GENE: ${IMPORT_MIN_ROWS_MIM2GENE:-}
+  IMPORT_MIN_ROWS_PHENOTYPE_TO_GENES: ${IMPORT_MIN_ROWS_PHENOTYPE_TO_GENES:-}
+  IMPORT_MIN_ROWS_MONDO_TERMS: ${IMPORT_MIN_ROWS_MONDO_TERMS:-}
+  IMPORT_MIN_ROWS_MONDO_SSSOM: ${IMPORT_MIN_ROWS_MONDO_SSSOM:-}
+  IMPORT_MIN_ROWS_MONDO_SSSOM_FULL: ${IMPORT_MIN_ROWS_MONDO_SSSOM_FULL:-}
+  IMPORT_MIN_ROWS_DISEASE_ONTOLOGY_SET: ${IMPORT_MIN_ROWS_DISEASE_ONTOLOGY_SET:-}
+  PUBTATOR_ENRICHMENT_MIN_COVERAGE: ${PUBTATOR_ENRICHMENT_MIN_COVERAGE:-}
+
 services:
   traefik:
     image: traefik:v3.7.18
@@ -427,6 +440,7 @@ services:
       - ./api/config.yml:/app/config.yml:ro
       - ./api/start_async_worker.R:/app/start_async_worker.R
     environment:
+      <<: *import-guard-environment
       ENVIRONMENT: production
       PASSWORD: ${PASSWORD}
       SMTP_PASSWORD: ${SMTP_PASSWORD}
@@ -540,6 +554,7 @@ services:
       - ./api/config.yml:/app/config.yml:ro
       - ./api/start_async_worker.R:/app/start_async_worker.R
     environment:
+      <<: *import-guard-environment
       ENVIRONMENT: production
       PASSWORD: ${PASSWORD}
       SMTP_PASSWORD: ${SMTP_PASSWORD}

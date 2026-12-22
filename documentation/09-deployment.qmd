@@ -210,15 +210,34 @@ The high-volume `logging` table and the terminal `async_jobs` history are pruned
 
 The `pubtatornidd-cron` Compose service keeps the PubtatorNDD analysis current automatically. It is a *dumb scheduler*: once per night it enqueues a single durable `pubtatornidd_nightly` async job (via `api/scripts/pubtatornidd_nightly_enqueue.R`) and exits the run. The `worker-maintenance` service in production (the combined `worker` in dev), which has the PubTator/PubMed egress, claims and runs the actual refresh (orchestrator in `api/functions/pubtatornidd-nightly.R`), so all retries, single-flight locking, and history live there. Like `log-cleanup` it reuses the API image and connects over the internal `backend` network only (it needs the database to enqueue, not egress).
 
-Each run, the worker-side orchestrator: single-flights via a non-blocking MySQL advisory lock (`GET_LOCK('pubtatornidd_nightly', 0)`) so overlapping runs skip cleanly; resolves the standing query (job payload → `PUBTATORNDD_NIGHTLY_QUERY` → most-recent cached query); incrementally fetches new publications (soft page-watermark, ≤3 req/s); refreshes the per-gene enrichment snapshot; and refreshes the precomputed gene-summary table when present. The structured run summary is persisted in the job `result_json` for observability; a failed refresh step marks the job failed.
+Each run, the worker-side orchestrator: single-flights via a non-blocking MySQL advisory lock (`GET_LOCK('pubtatornidd_nightly', 0)`) so overlapping runs skip cleanly; resolves the standing query (job payload → `PUBTATORNDD_NIGHTLY_QUERY` → most-recent cached query); incrementally fetches new publications (from the newest result page until it reaches known ones, ≤3 req/s); refreshes the per-gene enrichment snapshot; and refreshes the precomputed gene-summary table when present. The structured run summary is persisted in the job `result_json` for observability; a failed refresh step marks the job failed.
 
 Configuration (environment variables, with defaults):
 
 - `PUBTATORNDD_NIGHTLY_AT=02:30` — daily enqueue time, `HH:MM` in container (UTC) time.
 - `PUBTATORNDD_NIGHTLY_QUERY=` — optional PubTator query override for the standing corpus. When empty, the worker refreshes the most-recently-cached query in `pubtator_query_cache`.
 - `PUBTATORNDD_NIGHTLY_MAX_PAGES=` — optional page cap for the incremental fetch (defaults to 50 inside the worker).
+- `PUBTATOR_ENRICHMENT_MIN_COVERAGE=0.95` — share of genes that need a background count before a new enrichment snapshot replaces the current one.
+
+If PubTator fails during a run, the job is marked failed and keeps what it had fetched up to the failed page; the next run continues there. The existing cache and snapshot stay available.
 
 The worker resets the per-request external-time accumulator at the start of every job, and the enrichment batch additionally resets it per external call, so the per-request external ceiling (`EXTERNAL_PROXY_REQUEST_MAX_SECONDS`) — intended for public request paths — does not short-circuit this legitimately external-heavy nightly batch.
+
+### Upstream imports: download checks and row limits
+
+HGNC, OMIM and MONDO updates replace whole tables. Each download is checked before it is used, and an import stops with "Nothing was replaced" when a source has implausibly few rows or the table would lose more than 20% of its rows.
+
+If a source really shrank, set the variable named in the error message in `.env`, recreate the worker (`docker compose up -d worker worker-maintenance`), run the import again, and remove the variable afterwards:
+
+- `IMPORT_MIN_ROWS_HGNC`, `IMPORT_MIN_ROWS_GENEMAP2`, `IMPORT_MIN_ROWS_MIM2GENE`, `IMPORT_MIN_ROWS_PHENOTYPE_TO_GENES`
+- `IMPORT_MIN_ROWS_MONDO_TERMS`, `IMPORT_MIN_ROWS_MONDO_SSSOM`, `IMPORT_MIN_ROWS_MONDO_SSSOM_FULL`
+- `IMPORT_MIN_ROWS_DISEASE_ONTOLOGY_SET`
+
+The HGNC update writes the gene table and the symbol lookup in one transaction, which takes about a minute. Genes that HGNC withdrew stay in the table while an entity uses them, and a known coordinate is kept when Ensembl does not answer.
+
+An OMIM update keeps the version id of every existing disease row. Rows that entities still use but OMIM no longer lists stay as inactive records. The first update after this release may be blocked for review more often than usual: it also reports ids whose gene or inheritance changed in earlier updates.
+
+Download budgets follow the per-source pattern above: `EXTERNAL_PROXY_HGNC_*`, `EXTERNAL_PROXY_OMIM_*`, `EXTERNAL_PROXY_HPO_*`, `EXTERNAL_PROXY_MONDO_*`, `EXTERNAL_PROXY_COMPARISONS_*` and `EXTERNAL_PROXY_ZENODO_*`. Global `EXTERNAL_PROXY_*` values apply to them too and are usually too short for these files, so set the per-source ones when you use global values.
 
 ### Curation-comparison source refresh
 
@@ -227,6 +246,7 @@ The cross-database comparator (`/CurationComparisons`) is refreshed by the Admin
 - **geisinger_DBD** was repointed from the retired `dbd.geisingeradmi.org` CSV (404) to NDD GeneHub (`https://nddgenehub.org/files/Full-Data.csv`) by migration `038`, then the source was renamed `geisinger_DBD` → `ndd_genehub` (migration `040`) so it reads **NDD GeneHub** everywhere (API `list` value, exports, and page columns). This was the single broken source that had been blocking every comparison refresh. Each gene's `category` is now the NDD GeneHub evidence tier (`AR` / `Tier 1`–`Tier 4` / `Missense`, else `Unclassified`), read from the sibling `Full-LoF-Table-Data.csv` / `Full-Missense-Table-Data.csv` tables.
 - The refresh is now **resilient**: a source that fails to download or parse no longer aborts the whole job. Failed sources keep their previously-imported rows (per-list replace) and are named in `comparisons_metadata.last_refresh_error`; the run reports status `partial` (some failed) or `success` (all OK). A refresh only fails outright when *every* source fails. The `GET /api/comparisons/metadata` badge on the page shows the status.
 - OMIM (`omim_ndd`) needs `OMIM_DOWNLOAD_KEY` (and outbound egress) in the environment that runs the refresh; without it that one source is skipped (`partial`) rather than aborting.
+- A source that delivers an empty table or lacks an expected column counts as failed: its previous rows stay and the status is `partial`.
 - The OMIM-NDD NDD seed term is configurable via `OMIM_NDD_SEED_TERM` (default `HP:0012759`, "Neurodevelopmental abnormality"); it does not change the published default set.
 - The refresh runs as a **durable async job on the maintenance lane** (not the API's mirai pool), so **restart `worker-maintenance`** (production) or the combined `worker` (dev), not the API, after deploying comparisons code changes before triggering a refresh (worker-executed code is sourced at worker startup). The write-path functions are loaded via `api/bootstrap/load_modules.R`, shared by the API and the worker.
 - On a database restored via `dbWriteTable`-style tooling, the `ndd_database_comparison` table can drift (narrow text columns, `comparison_id` recreated as `DOUBLE` without AUTO_INCREMENT, dropped `granularity`) and break the refresh; migration `039` idempotently re-asserts the intended schema at startup, so a normally-migrated deploy is unaffected.
@@ -405,7 +425,7 @@ Once a release is published (above), an operator can archive it to Zenodo with t
 
 The `ontology-mapping-cron` Compose sidecar keeps the disease cross-ontology mapping index current. Like `pubtatornidd-cron`, it is a *dumb scheduler*: once per week it enqueues a single durable `disease_ontology_mapping_refresh` async job (via `api/scripts/ontology_mapping_refresh_enqueue.R`) and exits. The maintenance lane claims the job: `worker-maintenance` in production, the combined `worker` in dev. That worker needs outbound egress for the MONDO downloads and runs the orchestrator (`api/functions/disease-ontology-mapping-refresh.R`). The sidecar itself connects over the internal `backend` network only (enqueue only; no egress needed).
 
-The orchestrator: single-flights via a non-blocking MySQL advisory lock (`GET_LOCK('disease_ontology_mapping_refresh', 0)`); conditionally downloads `mondo.obo` (~50 MB) and `mondo.sssom.tsv` (~80 MB) using `If-None-Match`/`If-Modified-Since` headers so unchanged releases skip the full rebuild; rebuilds `mondo_term`, `mondo_xref`, and `disease_ontology_mapping` inside a single DB transaction; updates projection columns on `disease_ontology_set`; writes a `disease_ontology_mapping_meta` provenance row; and returns a structured run summary in the job `result_json`.
+The orchestrator: single-flights via a non-blocking MySQL advisory lock (`GET_LOCK('disease_ontology_mapping_refresh', 0)`); conditionally downloads `mondo.obo` (~50 MB) and `mondo.sssom.tsv` (~80 MB) using `If-None-Match`/`If-Modified-Since` headers so unchanged releases skip the full rebuild (only if the previous run succeeded, the SSSOM file is the same and no disease row is waiting for its mappings); rebuilds `mondo_term`, `mondo_xref`, and `disease_ontology_mapping` inside a single DB transaction; updates projection columns on `disease_ontology_set`; writes a `disease_ontology_mapping_meta` provenance row; and returns a structured run summary in the job `result_json`.
 
 **Configuration (environment variables, with defaults):**
 

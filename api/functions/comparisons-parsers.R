@@ -215,8 +215,8 @@ NDD_GENEHUB_MISSENSE_URL <- "https://nddgenehub.org/files/Full-Missense-Table-Da
 #' Build the NDD GeneHub gene -> evidence-tier category lookup.
 #'
 #' Reads the LoF + Missense tier tables (URLs by default, local paths for tests).
-#' Best-effort: a table that cannot be read contributes nothing. LoF tier wins
-#' over Missense when a gene is in both.
+#' Stops when a table cannot be read. LoF tier wins over Missense when a gene is
+#' in both.
 #'
 #' @return Tibble(gene_symbol, category) with category in
 #'   {AR, Tier 1, Tier 2, Tier 3, Tier 4, Missense}.

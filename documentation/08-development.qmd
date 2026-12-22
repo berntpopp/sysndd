@@ -271,7 +271,7 @@ The PubtatorNDD gene-prioritization table normalizes raw NDD co-occurrence count
 
 The metric math lives in `api/functions/pubtator-enrichment-metrics.R` (pure, unit-tested in `tests/testthat/test-unit-pubtator-enrichment.R`). Background-count collection and DB persistence live in `api/functions/pubtator-enrichment-collector.R`.
 
-Collection makes one external PubTator call per gene plus two corpus-size probes, so it runs only in the durable async worker (`pubtator_enrichment_refresh` job; needs PubTator egress), never on a public request. The external fetcher uses `memoise_external_success_only()` (7-day cache, transient errors not cached). Intended cadence: monthly. Snapshots are stored in `pubtator_corpus_stats` / `pubtator_gene_enrichment` (migration `027`) with exactly one current row; the API serves them via `pubtator_gene_enrichment_view`, LEFT-joined onto the gene listing so genes without a metric yet still appear.
+Collection makes one external PubTator call per gene plus two corpus-size probes, so it runs only in the durable async worker (`pubtator_enrichment_refresh` job; needs PubTator egress), never on a public request. The external fetcher uses `memoise_external_success_only()` (7-day cache, transient errors not cached). A gene whose count could not be fetched has no metric; the job fails and keeps the current snapshot when more than 5% of the genes are affected. Intended cadence: monthly. Snapshots are stored in `pubtator_corpus_stats` / `pubtator_gene_enrichment` (migration `027`) with exactly one current row; the API serves them via `pubtator_gene_enrichment_view`, LEFT-joined onto the gene listing so genes without a metric yet still appear.
 
 Admins submit a refresh and read status with:
 
@@ -309,7 +309,7 @@ curl -sS 'http://localhost/api/admin/ontology/mappings/status' \
 docker exec sysndd-api-1 Rscript /app/scripts/ontology_mapping_refresh_enqueue.R
 ```
 
-The worker picks up the job and runs the orchestrator (`api/functions/disease-ontology-mapping-refresh.R`). It downloads `mondo.obo` (~50 MB) and `mondo.sssom.tsv` (~80 MB) via budgeted conditional GET requests. On repeated runs with no changes (HTTP 304 from the upstream), the job records `status = "skipped"` in `disease_ontology_mapping_meta` — no rebuild occurs.
+The worker picks up the job and runs the orchestrator (`api/functions/disease-ontology-mapping-refresh.R`). It downloads `mondo.obo` (~50 MB) and `mondo.sssom.tsv` (~80 MB) via budgeted conditional GET requests. On repeated runs with no changes (HTTP 304 from the upstream, same SSSOM file, all diseases mapped), the job records `status = "skipped"` in `disease_ontology_mapping_meta` — no rebuild occurs.
 
 **Fixtures for tests** live in `api/tests/testthat/fixtures/`:
 - `mondo-mini.obo` — minimal OBO with a handful of MONDO terms.
