@@ -220,15 +220,18 @@ svc_job_submit_functional_clustering <- function(req, res) {
 
   # Cache-first: if the memoized function already has a cached result,
   # return it immediately without submitting a durable worker job.
-  # The network_edges endpoint (graph) warms this cache on first load,
-  # so subsequent table requests resolve instantly.
+  # A functional-cluster snapshot refresh fills it for the full NDD gene list.
   cache_hit <- tryCatch(
-    memoise::has_cache(gen_string_clust_obj_mem)(genes_list, algorithm = algorithm),
+    memoise::has_cache(gen_string_clust_obj_mem)(
+      canonical_clustering_genes(genes_list), algorithm = algorithm
+    ),
     error = function(e) FALSE
   )
 
   if (cache_hit) {
-    cached_clusters <- gen_string_clust_obj_mem(genes_list, algorithm = algorithm)
+    cached_clusters <- gen_string_clust_obj_mem(
+      canonical_clustering_genes(genes_list), algorithm = algorithm
+    )
 
     categories <- cached_clusters %>%
       dplyr::select(term_enrichment) %>%

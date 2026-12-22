@@ -20,7 +20,7 @@ if (!exists("analysis_snapshot_build_cluster_rows", mode = "function")) {
 analysis_snapshot_hash_json <- function(value) {
   if (exists("analysis_snapshot_canonical_json", mode = "function")) return(analysis_snapshot_canonical_json(value))
   as.character(jsonlite::toJSON(
-    value, auto_unbox = TRUE, null = "null", na = "null", dataframe = "rows",
+    value, auto_unbox = TRUE, digits = NA, null = "null", na = "null", dataframe = "rows",
     POSIXt = "ISO8601", Date = "ISO8601"
   ))
 }
@@ -158,7 +158,7 @@ analysis_snapshot_approved_gene_ids <- function(conn = NULL) {
     conn = conn
   )
 
-  as.character(rows$hgnc_id)
+  canonical_clustering_genes(rows$hgnc_id)
 }
 
 analysis_snapshot_build_payload <- function(analysis_type, params, conn = NULL) {
@@ -235,7 +235,9 @@ analysis_snapshot_build_payload <- function(analysis_type, params, conn = NULL) 
       payload
     },
     phenotype_correlations = {
-      rows <- generate_phenotype_correlations_mem(
+      # Not the memoised wrapper: the snapshot is stamped with the current source
+      # version, so it must be computed from the current rows.
+      rows <- generate_phenotype_correlations(
         filter = params$filter,
         min_abs_correlation = NULL
       )
