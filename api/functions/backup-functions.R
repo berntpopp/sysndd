@@ -289,6 +289,27 @@ get_backup_metadata <- function(backup_dir = "/backup") {
   if (nzchar(reason)) reason else sprintf("gzip -t exited with code %s", status)
 }
 
+#' Check that an uncompressed dump was written to its end.
+#'
+#' A `.sql` file has no checksum, and a copy that stops between two statements is
+#' valid SQL: mysql would replay it and report success with the later tables
+#' missing. mysqldump and mariadb-dump both end with a "Dump completed" comment.
+#'
+#' @param path Path to the `.sql` file.
+#' @return `NULL` when complete, otherwise a one-line reason.
+.backup_sql_problem <- function(path) {
+  con <- file(path, "rb")
+  on.exit(close(con))
+  seek(con, max(0, file.info(path)$size - 1024))
+  # As bytes: the cut may fall inside a multi-byte character.
+  end <- readBin(con, "raw", 1024)
+  marker <- charToRaw("\n-- Dump completed")
+  if (length(grepRaw(marker, c(charToRaw("\n"), end), fixed = TRUE)) > 0) {
+    return(NULL)
+  }
+  "the closing line \"-- Dump completed\" is missing, so the file is probably cut off"
+}
+
 #' @export
 execute_mysqldump <- function(db_config, output_file, progress_fn = NULL,
                                compress = TRUE, create_latest_link = TRUE) {
@@ -485,6 +506,16 @@ execute_restore <- function(db_config, restore_file, progress_fn = NULL) {
 
   file_size <- file.info(restore_file)$size
   is_gzipped <- grepl("\\.gz$", restore_file)
+
+  if (!is_gzipped) {
+    problem <- .backup_sql_problem(restore_file)
+    if (!is.null(problem)) {
+      return(list(
+        success = FALSE,
+        error = sprintf("Backup file is damaged, nothing was restored: %s", problem)
+      ))
+    }
+  }
 
   report("restoring",
          sprintf("Restoring from %s (%.1f MB)...",
