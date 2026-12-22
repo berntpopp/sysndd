@@ -141,8 +141,9 @@ process_password_reset_request <- function(
     }
   }
 
-  # Mint the reset token, stamp the reset date, and email the link. The whole block is best-effort — any failure (SMTP outage, transient
-  # DB error) is logged and swallowed.
+  # Mint the reset token, stamp the reset date, and email the link. The whole
+  # block is best-effort: any failure (SMTP outage, transient DB error) is logged
+  # and swallowed.
   tryCatch(
     {
       ts <- Sys.time()

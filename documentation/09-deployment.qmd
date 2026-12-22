@@ -201,13 +201,13 @@ The curator GeneReviews coverage feature (`/api/genereviews`, Curator+) resolves
   (`BACKUP_IN_PROGRESS` or `RESTORE_IN_PROGRESS`).
 - A `.sql.gz` file is checked with `gzip -t` before the restore touches the database. A damaged file fails the
   job with "Backup file is damaged, nothing was restored". The pre-restore backup is still taken first.
+- Dumps are streamed to disk, so the worker needs free space in `/backup` for the uncompressed dump, but no
+  memory for it. A failed dump leaves no file behind.
+- The job history records who started a backup, a restore or a forced ontology update (`async_jobs.submitted_by`).
 - An uncompressed `.sql` file must end with the line `-- Dump completed`, which `mysqldump` and `mariadb-dump` write
   last. Without it the file was cut off, and the restore is refused. Do not make dumps with `--skip-comments`.
 - A backup contains the job list of its day. After a restore, jobs that were waiting or running then are marked as
   failed (`RESTORED_FROM_BACKUP`), so they neither block a new backup nor start. Start them again if you still need them.
-- Dumps are streamed to disk, so the worker needs free space in `/backup` for the uncompressed dump, but no
-  memory for it. A failed dump leaves no file behind.
-- The job history records who started a backup, a restore or a forced ontology update (`async_jobs.submitted_by`).
 
 ### API logs
 
