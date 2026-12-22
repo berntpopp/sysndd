@@ -25,6 +25,12 @@ services:
       - "--providers.docker.network=sysndd_proxy"
       # HTTP entrypoint
       - "--entryPoints.web.address=:80"
+      # Peers whose X-Forwarded-* headers Traefik keeps. From any other peer it
+      # replaces them with the address it sees itself. The default trusts nobody
+      # (loopback inside this container). Behind a TLS-terminating reverse proxy,
+      # set the source CIDR(s) of that proxy, or all clients look like one address
+      # to the API throttles. See documentation/09-deployment.qmd.
+      - "--entryPoints.web.forwardedHeaders.trustedIPs=${TRAEFIK_TRUSTED_PROXY_CIDRS:-127.0.0.1/32}"
       # Bound slow/incomplete bodies. Enable privacy-bounded access logs globally,
       # opt the shared web entrypoint out, then opt only MCP routers back in.
       - "--entryPoints.web.transport.respondingTimeouts.readTimeout=60s"
@@ -114,7 +120,9 @@ services:
           memory: 512M
 
   mysql-cron-backup:
-    image: fradelg/mysql-cron-backup
+    # Holds the MySQL root password and writes the only backups, so the exact
+    # image is pinned. Update tag and digest together.
+    image: fradelg/mysql-cron-backup:1.15.1@sha256:88acfb6bd74c107569f8f5538fbe73ab589c4d004b56a1115612413db2e2a789
     container_name: sysndd_mysql_backup
     restart: unless-stopped
     security_opt:
@@ -213,16 +221,16 @@ services:
       CLUSTERING_SUBMIT_PER_CALLER_MAX: ${CLUSTERING_SUBMIT_PER_CALLER_MAX:-5}
       CLUSTERING_SUBMIT_WINDOW_SECONDS: ${CLUSTERING_SUBMIT_WINDOW_SECONDS:-60}
       CLUSTERING_SUBMIT_MAX_TRACKED: ${CLUSTERING_SUBMIT_MAX_TRACKED:-20000}
-      # Trusted reverse-proxy source CIDRs (comma-separated). Empty for the shipped
-      # single-Traefik direct-edge topology; set to the front-proxy CIDR(s) ONLY when an
-      # additional trusted proxy sits in front of Traefik (see 09-deployment.qmd).
-      CLUSTERING_SUBMIT_TRUSTED_PROXY_CIDRS: ${CLUSTERING_SUBMIT_TRUSTED_PROXY_CIDRS:-}
+      # Trusted reverse-proxy source CIDRs (comma-separated). They default to the
+      # list Traefik trusts, because both must name the proxy in front of Traefik.
+      # Empty means that clients connect to Traefik directly (see 09-deployment.qmd).
+      CLUSTERING_SUBMIT_TRUSTED_PROXY_CIDRS: ${CLUSTERING_SUBMIT_TRUSTED_PROXY_CIDRS:-${TRAEFIK_TRUSTED_PROXY_CIDRS:-}}
       # #550: same bounded, fail-closed per-caller admission control for public
       # signup/signin/password-reset requests. See 09-deployment.qmd for proxy trust.
       AUTH_ENDPOINT_PER_CALLER_MAX: ${AUTH_ENDPOINT_PER_CALLER_MAX:-5}
       AUTH_ENDPOINT_WINDOW_SECONDS: ${AUTH_ENDPOINT_WINDOW_SECONDS:-60}
       AUTH_ENDPOINT_MAX_TRACKED: ${AUTH_ENDPOINT_MAX_TRACKED:-20000}
-      AUTH_ENDPOINT_TRUSTED_PROXY_CIDRS: ${AUTH_ENDPOINT_TRUSTED_PROXY_CIDRS:-}
+      AUTH_ENDPOINT_TRUSTED_PROXY_CIDRS: ${AUTH_ENDPOINT_TRUSTED_PROXY_CIDRS:-${TRAEFIK_TRUSTED_PROXY_CIDRS:-}}
       # OMIM download key for genemap2.txt (required for ontology/comparisons)
       OMIM_DOWNLOAD_KEY: ${OMIM_DOWNLOAD_KEY}
       # NDDScore release source; defaults match api/config.yml.
@@ -394,10 +402,17 @@ services:
           trap 'touch "$$drain_file"' TERM INT;
           Rscript /app/start_async_worker.R &
           child=$$!;
-          wait "$$child"
+          while true; do
+            wait "$$child"; code=$$?;
+            kill -0 "$$child" 2>/dev/null || break;
+          done;
+          exit "$$code"
     restart: unless-stopped
     init: true
-    stop_grace_period: 60s
+    # `wait` returns as soon as the trap has run, so the loop above goes on
+    # waiting until the R worker has finished its job. A job that takes longer
+    # than this period is killed and fails when its lease expires.
+    stop_grace_period: ${ASYNC_JOB_STOP_GRACE_PERIOD:-60s}
     security_opt:
       - no-new-privileges:true
     logging:
@@ -507,10 +522,17 @@ services:
           trap 'touch "$$drain_file"' TERM INT;
           Rscript /app/start_async_worker.R &
           child=$$!;
-          wait "$$child"
+          while true; do
+            wait "$$child"; code=$$?;
+            kill -0 "$$child" 2>/dev/null || break;
+          done;
+          exit "$$code"
     restart: unless-stopped
     init: true
-    stop_grace_period: 60s
+    # `wait` returns as soon as the trap has run, so the loop above goes on
+    # waiting until the R worker has finished its job. A job that takes longer
+    # than this period is killed and fails when its lease expires.
+    stop_grace_period: ${ASYNC_JOB_STOP_GRACE_PERIOD:-60s}
     security_opt:
       - no-new-privileges:true
     logging:
@@ -885,10 +907,14 @@ services:
       - >
           set -u;
           at="$${PUBTATORNDD_NIGHTLY_AT:-02:30}";
+          if ! printf '%s' "$$at" | grep -Eq '^([01]?[0-9]|2[0-3]):[0-5][0-9]$$'; then
+            echo "[pubtatornidd-cron] FATAL: invalid PUBTATORNDD_NIGHTLY_AT '$$at' (expected HH:MM, 00:00-23:59); refusing to start to avoid a tight enqueue loop";
+            exit 1;
+          fi;
           echo "[pubtatornidd-cron] scheduler started; daily enqueue at $$at (container time)";
           while true; do
             now=$$(date +%s);
-            target=$$(date -d "today $$at" +%s 2>/dev/null || date +%s);
+            target=$$(date -d "today $$at" +%s);
             if [ "$$target" -le "$$now" ]; then target=$$(date -d "tomorrow $$at" +%s); fi;
             sleep_for=$$(( target - now ));
             echo "[pubtatornidd-cron] sleeping $$sleep_for s until next run";
@@ -968,6 +994,10 @@ services:
           set -u;
           at="$${ONTOLOGY_MAPPING_REFRESH_AT:-04:30}";
           dow="$${ONTOLOGY_MAPPING_REFRESH_DOW:-0}";
+          if ! printf '%s %s' "$$at" "$$dow" | grep -Eq '^([01]?[0-9]|2[0-3]):[0-5][0-9] [0-6]$$'; then
+            echo "[ontology-mapping-cron] FATAL: invalid ONTOLOGY_MAPPING_REFRESH_AT '$$at' (expected HH:MM, 00:00-23:59) or ONTOLOGY_MAPPING_REFRESH_DOW '$$dow' (expected 0-6, 0 = Sunday); refusing to start";
+            exit 1;
+          fi;
           echo "[ontology-mapping-cron] scheduler started; weekly enqueue on dow=$$dow at $$at (container time)";
           while true; do
             now=$$(date +%s);
