@@ -141,16 +141,4 @@ describe('useEntityInfo', () => {
     expect(e.hasReviewChanges.value).toBe(true);
   });
 
-  test('loadStatus populates status_info', async () => {
-    server.use(
-      http.get('*/api/entity/7/status', () =>
-        HttpResponse.json([
-          { category_id: 'definitive', comment: 'c', problematic: 0, status_id: 1, entity_id: 7 },
-        ])
-      )
-    );
-    const e = useEntityInfo();
-    await e.loadStatus(7);
-    expect(e.status_info.value.category_id).toBe('definitive');
-  });
 });

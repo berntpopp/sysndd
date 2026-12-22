@@ -224,12 +224,18 @@
           </div>
 
           <div class="combined-workflow__footer-actions">
-            <BButton variant="outline-secondary" size="sm" @click="$emit('cancel')">Cancel</BButton>
+            <BButton
+              variant="outline-secondary"
+              size="sm"
+              :disabled="!!submitting"
+              @click="$emit('cancel')"
+              >Cancel</BButton
+            >
             <BButton
               variant="primary"
               size="sm"
               type="submit"
-              :disabled="submitting === 'combined'"
+              :disabled="submitDisabled || !!submitting"
             >
               <BSpinner v-if="submitting === 'combined'" small class="me-1" />
               {{ directApproval ? 'Submit &amp; approve' : 'Submit' }}
@@ -250,6 +256,8 @@ import TreeMultiSelect from '@/components/forms/TreeMultiSelect.vue';
 const props = defineProps<{
   loading: boolean;
   submitting: string | null;
+  /** True until both the review and the status have loaded. */
+  submitDisabled?: boolean;
   review: any;
   selectPhenotype: string[];
   selectVariation: string[];

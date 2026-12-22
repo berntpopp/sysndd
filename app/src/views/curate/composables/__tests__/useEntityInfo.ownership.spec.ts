@@ -4,14 +4,12 @@ const {
   getEntityPhenotypesMock,
   getEntityPublicationsMock,
   getEntityReviewMock,
-  getEntityStatusMock,
   getEntityVariationMock,
   listEntitiesMock,
 } = vi.hoisted(() => ({
   getEntityPhenotypesMock: vi.fn(),
   getEntityPublicationsMock: vi.fn(),
   getEntityReviewMock: vi.fn(),
-  getEntityStatusMock: vi.fn(),
   getEntityVariationMock: vi.fn(),
   listEntitiesMock: vi.fn(),
 }));
@@ -23,7 +21,6 @@ vi.mock('@/api/entity', async (importOriginal) => {
     getEntityPhenotypes: getEntityPhenotypesMock,
     getEntityPublications: getEntityPublicationsMock,
     getEntityReview: getEntityReviewMock,
-    getEntityStatus: getEntityStatusMock,
     getEntityVariation: getEntityVariationMock,
     listEntities: listEntitiesMock,
   };
@@ -49,17 +46,13 @@ describe('useEntityInfo request ownership', () => {
     getEntityVariationMock.mockResolvedValue([]);
   });
 
-  it('loads a missing ("NA") status and review comment as empty text', async () => {
-    getEntityStatusMock.mockResolvedValue([
-      { status_id: 1, entity_id: 1848, category_id: 1, comment: 'NA', problematic: 0 },
-    ]);
+  it('loads a missing ("NA") review text as empty text', async () => {
     getEntityReviewMock.mockResolvedValue([
       { synopsis: 'NA', comment: 'NA', review_id: 2, entity_id: 1848 },
     ]);
     const data = useEntityInfo();
-    await Promise.all([data.loadStatus(1848), data.loadReview(1848)]);
+    await data.loadReview(1848);
 
-    expect(data.status_info.value.comment).toBe('');
     expect(data.review_info.value.comment).toBe('');
     expect(data.review_info.value.synopsis).toBe('');
   });
@@ -84,19 +77,25 @@ describe('useEntityInfo request ownership', () => {
     expect(data.review_info.value.synopsis).toBeUndefined();
   });
 
-  it('reset prevents a stale status rejection from showing a toast', async () => {
-    const status = deferred<unknown>();
-    const toasts: unknown[][] = [];
-    getEntityStatusMock.mockReturnValue(status.promise);
-    const data = useEntityInfo({ onToast: (...args) => toasts.push(args) });
+  it('a load that fails after a reset stays silent', async () => {
+    const review = deferred<unknown>();
+    getEntityReviewMock.mockReturnValue(review.promise);
+    const data = useEntityInfo();
 
-    const statusRequest = data.loadStatus(1);
+    const reviewRequest = data.loadReview(1);
     data.reset();
-    status.reject(new Error('stale failure'));
-    await statusRequest;
+    review.reject(new Error('stale failure'));
 
-    expect(toasts).toEqual([]);
-    expect(data.status_info.value.status_id).toBeUndefined();
+    await expect(reviewRequest).resolves.toBeUndefined();
+    expect(data.reviewLoadedData.value).toBeNull();
+  });
+
+  it('rejects when the current review cannot be loaded', async () => {
+    getEntityReviewMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([]);
+    const data = useEntityInfo();
+
+    await expect(data.loadReview(1)).rejects.toThrow('offline');
+    await expect(data.loadReview(1)).rejects.toThrow('No review found for entity 1');
   });
 
   it('passes the review subresource abort signal as the typed client config', async () => {
