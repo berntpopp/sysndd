@@ -124,6 +124,8 @@ dialog warns: "Other pending reviews for this entity will be automatically dismi
 the other review holds something worth keeping, copy it into the one you approve with
 **Edit review** first.
 
+A submitted re-review whose review or status is dismissed this way is closed.
+
 ## Approve all pending reviews
 
 ::: {.steps}

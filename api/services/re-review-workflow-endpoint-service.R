@@ -107,6 +107,10 @@ svc_re_review_refuse_clear <- function(re_review_id) {
 #' switch means "not decided here", never "take the live record down". Drafts are
 #' dismissed on the approval pages, which say so.
 #'
+#' A ticked part whose draft a Curator has already dismissed gives a 409 and
+#' changes nothing: the draft lost against another decision, and publishing it
+#' now would undo that one.
+#'
 #' Both parts, their provenance and the re-review flag commit together.
 svc_re_review_approve <- function(re_review_id, status_ok, review_ok, user_id, res, pool) {
   status_ok <- isTRUE(as.logical(status_ok))
@@ -130,7 +134,7 @@ svc_re_review_approve <- function(re_review_id, status_ok, review_ok, user_id, r
     return(list(error = "Re-review record not found"))
   }
 
-  approved <- db_write_transaction(pool, "re_review_approve", fn = function(conn) {
+  conflict <- db_write_transaction(pool, "re_review_approve", fn = function(conn) {
     curation_lock_entities(found$entity_id, conn)
     row <- db_execute_query(
       paste(
@@ -143,7 +147,22 @@ svc_re_review_approve <- function(re_review_id, status_ok, review_ok, user_id, r
     # A finished re-review must not be replayed: its review or status may have
     # been replaced by newer curation since.
     if (nrow(row) == 0L || isTRUE(as.integer(row$re_review_approved[[1L]]) == 1L)) {
-      return(FALSE)
+      return("This re-review has already been approved.")
+    }
+
+    # Before any write, so that a refusal leaves the other part alone too.
+    parts <- c("review", "status")[c(review_ok, status_ok)]
+    dismissed <- parts[vapply(parts, function(kind) {
+      row_id <- row[[paste0(kind, "_id")]][[1L]]
+      !is.na(row_id) && curation_is_dismissed(kind, row_id, conn)
+    }, logical(1))]
+    if (length(dismissed) > 0L) {
+      return(paste0(
+        "The ", paste(dismissed, collapse = " and the "), " draft of this re-review was already ",
+        "dismissed, for example because another edit of this entity was approved. Nothing was ",
+        "changed. Open the draft here and save it again to put it back up for a decision; then ",
+        "approve it here or dismiss it on the approval page. Or approve only the other part."
+      ))
     }
 
     # Through the approval SERVICES, not the repositories (#612): approving a
@@ -160,7 +179,9 @@ svc_re_review_approve <- function(re_review_id, status_ok, review_ok, user_id, r
         stop_for_bad_request(paste0("This re-review has no ", kind, " to approve."))
       }
       if (curation_is_approved(kind, row_id, conn)) {
-        sync_args <- list(approving_user_id = user_id, conn = conn)
+        sync_args <- list(
+          approving_user_id = user_id, conn = conn, entity_ids = found$entity_id
+        )
         sync_args[[paste0(kind, "_ids")]] <- row_id
         do.call(sync_rereview_approval, sync_args)
       } else {
@@ -169,12 +190,12 @@ svc_re_review_approve <- function(re_review_id, status_ok, review_ok, user_id, r
     }
     if (status_ok) approve_part("status", svc_approval_status_approve)
     if (review_ok) approve_part("review", svc_approval_review_approve)
-    TRUE
+    NULL
   })
 
-  if (!approved) {
+  if (!is.null(conflict)) {
     res$status <- 409L
-    return(list(error = "This re-review has already been approved."))
+    return(list(error = conflict))
   }
 
   parts <- c("review", "status")[c(review_ok, status_ok)]

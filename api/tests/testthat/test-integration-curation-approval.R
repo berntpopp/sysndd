@@ -5,6 +5,7 @@
 # approved review and one live, approved status -- after every statement.
 
 source_curation_write_stack()
+genereviews_from_pmid <- function(...) FALSE
 db_execute_statement <- curation_checked_statement(db_execute_statement)
 
 # The submit service uses the global pool; send that to the test transaction.
@@ -215,6 +216,69 @@ test_that("a part the Reviewer left unchanged never brings a superseded row back
     expect_equal(curation_pending_rows("status", f$entity_id, conn)$id, waiting)
     expect_equal(curation_review(conn, ids$review)$is_primary, 1L)
     expect_equal(curation_link(conn, f$re_review)$re_review_approved, 1L)
+  })
+})
+
+test_that("a dismissed draft is not published through its re-review", {
+  skip_if_missing_curation_schema()
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    f <- curation_seed(conn)
+    ids <- submitted_re_review(conn, f)
+    # Taken back to the Reviewer, so the decision below leaves the row open.
+    set_submitted <- function(value) {
+      DBI::dbExecute(
+        conn, "UPDATE re_review_entity_connect SET re_review_submitted = ?
+               WHERE re_review_entity_id = ?", params = list(value, f$re_review)
+      )
+    }
+    set_submitted(0L)
+    newer <- pending_review(conn, f, "Newer.")
+    svc_approval_review_approve(newer, f$curator, TRUE, conn)
+    expect_equal(curation_link(conn, f$re_review)$re_review_approved, 0L)
+    set_submitted(1L)
+
+    res <- mock_res()
+    refused <- svc_re_review_approve(f$re_review, TRUE, TRUE, f$curator, res, conn)
+    expect_equal(res$status, 409L)
+    expect_match(refused$error, "The review draft of this re-review was already dismissed")
+    expect_equal(curation_review(conn, newer)$is_primary, 1L)
+    expect_equal(curation_review(conn, ids$review)$review_approved, 0L)
+    # The status part was fine, but nothing of a refused request is stored.
+    expect_equal(curation_status(conn, ids$status)$status_approved, 0L)
+    expect_equal(curation_link(conn, f$re_review)$re_review_approved, 0L)
+
+    # Way out: save the draft again, which puts it back up for a decision.
+    curation_save_review(
+      conn, f, "Merged.", review_id = ids$review, user_id = f$curator, user_role = "Curator"
+    )
+    res <- mock_res()
+    svc_re_review_approve(f$re_review, TRUE, TRUE, f$curator, res, conn)
+    expect_equal(res$status, 200L)
+    expect_equal(curation_review(conn, ids$review)$is_primary, 1L)
+  })
+})
+
+test_that("approving another draft closes the submitted re-review of the one it dismisses", {
+  skip_if_missing_curation_schema()
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    f <- curation_seed(conn)
+    ids <- submitted_re_review(conn, f)
+    working <- curation_seed_re_review(conn, f, 990001L, user_id = f$other_reviewer)
+    unfinished <- pending_review(conn, f, "Not submitted.")
+    DBI::dbExecute(
+      conn, "UPDATE re_review_entity_connect SET review_id = ? WHERE re_review_entity_id = ?",
+      params = list(unfinished, working)
+    )
+    newer <- pending_review(conn, f, "Newer.")
+    svc_approval_review_approve(newer, f$curator, TRUE, conn)
+
+    expect_equal(curation_review(conn, ids$review)$approving_user_id, f$curator)
+    expect_equal(curation_link(conn, f$re_review)$re_review_approved, 1L)
+    expect_equal(curation_link(conn, f$re_review)$approving_user_id, f$curator)
+    # Somebody still works on this one, and saving it again reopens the draft.
+    expect_equal(curation_link(conn, working)$re_review_approved, 0L)
   })
 })
 

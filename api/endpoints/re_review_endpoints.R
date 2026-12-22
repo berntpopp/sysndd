@@ -89,7 +89,8 @@ function(req, res, re_review_id) {
 #* Allows (Administrator, Curator) to approve the review, the status or both of
 #* a re-review entry in one transaction. A part that is FALSE or missing stays
 #* untouched; this route never rejects anything. 400 when neither part is TRUE,
-#* 409 when the entry was already approved.
+#* 409 when the entry was already approved or a ticked part is linked to a
+#* draft that was already dismissed; nothing is changed then.
 #*
 #* @tag re_review
 #* @serializer json list(na="string")
@@ -230,7 +231,8 @@ function(req, res, limit = 50, offset = 0) {
 #* Create a new Re-Review Batch dynamically
 #*
 #* Creates a batch based on provided criteria (date range, gene list, status, disease).
-#* Optionally assigns to a user during creation.
+#* Optionally assigns to a user during creation. 409 when other batches are
+#* being created at the same moment.
 #*
 #* @tag re_review
 #* @serializer json list(na="string")

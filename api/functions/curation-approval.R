@@ -188,54 +188,58 @@ curation_live_and_newest <- function(kind, entity_ids, conn = NULL) {
 #' @keywords internal
 .curation_apply_decision <- function(kind, rows, approving_user_id, approved, conn) {
   spec <- curation_row_spec(kind)
-  ids <- as.list(rows$id)
-  id_list <- .curation_placeholders(ids)
-  entities <- as.list(unique(rows$entity_id))
-  entity_list <- .curation_placeholders(entities)
+  entities <- unique(rows$entity_id)
+  set_rows <- function(assignments, ids, params = list()) {
+    if (length(ids) > 0L) {
+      db_execute_statement(
+        paste0(
+          "UPDATE ", spec$table, " SET ", assignments, " WHERE ", spec$id,
+          " IN (", .curation_placeholders(ids), ")"
+        ),
+        c(params, as.list(ids)),
+        conn = conn
+      )
+    }
+  }
 
-  curation_lock_entities(unlist(entities), conn)
+  curation_lock_entities(entities, conn)
 
+  lost <- integer()
   if (approved) {
-    # Demote the predecessor before promoting, see the file header.
-    db_execute_statement(
+    # Find the other rows by entity alone and write by primary key. With more
+    # conditions the database may pick an index that locks rows of other
+    # entities. FOR UPDATE reads the current rows even when the caller's
+    # transaction took its snapshot earlier.
+    others <- db_execute_query(
       paste0(
-        "UPDATE ", spec$table, " SET ", spec$live, " = 0 WHERE entity_id IN (", entity_list,
-        ") AND ", spec$live, " = 1 AND ", spec$id, " NOT IN (", id_list, ")"
+        "SELECT ", spec$id, " AS id, ", spec$live, " AS live, ", spec$approved,
+        " AS approved, approving_user_id FROM ", spec$table,
+        " WHERE entity_id IN (", .curation_placeholders(entities), ") FOR UPDATE"
       ),
-      c(entities, ids),
+      as.list(entities),
       conn = conn
     )
-    db_execute_statement(
-      paste0(
-        "UPDATE ", spec$table, " SET ", spec$live, " = 1, ", spec$approved,
-        " = 1, approving_user_id = ? WHERE ", spec$id, " IN (", id_list, ")"
-      ),
-      c(list(approving_user_id), ids),
-      conn = conn
+    others <- others[!others$id %in% rows$id, , drop = FALSE]
+    lost <- as.integer(others$id[others$approved %in% 0L & is.na(others$approving_user_id)])
+
+    # Demote the predecessor before promoting, see the file header.
+    set_rows(paste(spec$live, "= 0"), others$id[others$live %in% 1L])
+    set_rows(
+      paste0(spec$live, " = 1, ", spec$approved, " = 1, approving_user_id = ?"),
+      rows$id, list(approving_user_id)
     )
     # The entity's other pending rows lost against this one: dismiss them.
-    db_execute_statement(
-      paste0(
-        "UPDATE ", spec$table, " SET approving_user_id = ? WHERE entity_id IN (", entity_list,
-        ") AND ", spec$approved, " = 0 AND approving_user_id IS NULL AND ",
-        spec$id, " NOT IN (", id_list, ")"
-      ),
-      c(list(approving_user_id), entities, ids),
-      conn = conn
-    )
+    set_rows("approving_user_id = ?", lost, list(approving_user_id))
   } else {
-    db_execute_statement(
-      paste0(
-        "UPDATE ", spec$table, " SET ", spec$approved,
-        " = 0, approving_user_id = ? WHERE ", spec$id, " IN (", id_list, ")"
-      ),
-      c(list(approving_user_id), ids),
-      conn = conn
+    set_rows(
+      paste0(spec$approved, " = 0, approving_user_id = ?"), rows$id, list(approving_user_id)
     )
   }
 
-  sync_args <- list(approving_user_id = approving_user_id, conn = conn)
-  sync_args[[paste0(kind, "_ids")]] <- rows$id
+  # A dismissed draft is decided as well. Its submitted re-review is closed with
+  # it; left open, it would offer a draft for approval that must not go live.
+  sync_args <- list(approving_user_id = approving_user_id, conn = conn, entity_ids = entities)
+  sync_args[[paste0(kind, "_ids")]] <- c(rows$id, lost)
   do.call(sync_rereview_approval, sync_args)
 
   rows$id

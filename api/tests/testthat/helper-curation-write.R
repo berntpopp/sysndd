@@ -266,3 +266,57 @@ curation_publish_entity <- function(conn, entity_id) {
   )
   list(hgnc_id = hgnc_id, ontology = ontology)
 }
+
+#' Seed committed entities for tests that need more than one connection
+#'
+#' Another connection cannot see the rows of an open test transaction, so these
+#' are committed and deleted again when the calling test ends.
+#'
+#' @param entity_ids Integer vector, see curation_seed().
+#' @param frame Environment whose exit triggers the cleanup.
+#' @return list(conn, seeds) with one curation_seed() result per entity.
+curation_seed_committed <- function(entity_ids, frame = parent.frame()) {
+  setup <- get_test_db_connection()
+  cleanup <- function() {
+    for (entity_id in entity_ids) {
+      for (table in c(
+        "re_review_entity_connect", "ndd_review_publication_join", "ndd_review_phenotype_connect",
+        "ndd_review_variation_ontology_connect", "ndd_entity_status", "ndd_entity_review",
+        "ndd_entity"
+      )) {
+        DBI::dbExecute(
+          setup, sprintf("DELETE FROM %s WHERE entity_id = ?", table), params = list(entity_id)
+        )
+      }
+      DBI::dbExecute(
+        setup, "DELETE FROM re_review_assignment WHERE re_review_batch = ?", params = list(entity_id)
+      )
+    }
+    DBI::dbExecute(setup, "DELETE FROM publication WHERE publication_id LIKE 'PMID:88000_'")
+    DBI::dbExecute(setup, "DELETE FROM phenotype_list WHERE phenotype_id LIKE 'HP:880000_'")
+    DBI::dbExecute(setup, "DELETE FROM variation_ontology_list WHERE vario_id LIKE 'VariO:880_'")
+    DBI::dbExecute(setup, "DELETE FROM `user` WHERE user_id BETWEEN 880001 AND 880003")
+  }
+  cleanup()
+  withr::defer({
+    cleanup()
+    DBI::dbDisconnect(setup)
+  }, envir = frame)
+  list(conn = setup, seeds = lapply(entity_ids, curation_seed, conn = setup))
+}
+
+#' Run `fn(pool)` in a forked process with its own connections
+#'
+#' Collect the result with parallel::mccollect().
+curation_in_child <- function(fn) {
+  parallel::mcparallel({
+    config <- get_test_config()
+    pool <- pool::dbPool(
+      RMariaDB::MariaDB(), dbname = config$dbname, host = config$host, user = config$user,
+      password = config$password, port = as.integer(config$port)
+    )
+    result <- fn(pool)
+    pool::poolClose(pool)
+    result
+  }, silent = TRUE)
+}
