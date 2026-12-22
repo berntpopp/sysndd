@@ -90,3 +90,68 @@ test_that("a failed publish is reported as a failure", {
   expect_match(failed$body$error, "Failed to publish")
   expect_null(failed$body$message)
 })
+
+# Runs in a second R process: save the page as `author` at the same moment as the
+# other writer. The pause before the INSERT is where both would hold the gap lock.
+about_writer <- function(test_dir, dir, name, action, author) {
+  outcome <- tryCatch(
+    {
+      setwd(test_dir)
+      library(testthat)
+      for (helper in c("helper-paths.R", "helper-db.R", "helper-user-endpoint-services.R",
+                       "helper-account-stack.R")) source(helper, local = FALSE)
+      # A second prefix, so that the set-up of this process deletes nothing.
+      ACCOUNT_TEST_PREFIX <<- "zz_acct_child_"
+      env <- local_account_stack(frame = globalenv())
+      write_now <- env$db_execute_statement
+      env$db_execute_statement <- function(sql, ...) {
+        if (startsWith(sql, "INSERT INTO about_content")) Sys.sleep(1)
+        write_now(sql, ...)
+      }
+      file.create(file.path(dir, paste0(name, ".ready")))
+      while (length(list.files(dir, "ready$")) < 2) Sys.sleep(0.01)
+      res <- new.env()
+      res$status <- 200L
+      req <- list(user_id = author, argsBody = list(sections = list(list(title = name))))
+      list(body = env[[action]](req, res), status = res$status)
+    },
+    error = function(e) list(status = 0L, body = conditionMessage(e))
+  )
+  # Report through a file and stay until killed: processx may take the parent
+  # process down when a background R process ends by itself.
+  part <- file.path(dir, paste0(name, ".part"))
+  saveRDS(outcome, part)
+  file.rename(part, file.path(dir, paste0(name, ".rds")))
+  Sys.sleep(300)
+}
+
+run_about_writers <- function(env, action) {
+  dir <- withr::local_tempdir()
+  authors <- c("anna", "ben")
+  writers <- lapply(authors, function(name) {
+    callr::r_bg(about_writer, list(
+      test_dir = file.path(get_api_dir(), "tests", "testthat"), dir = dir,
+      name = name, action = action, author = env[[name]]
+    ))
+  })
+  withr::defer(for (writer in writers) writer$kill())
+  files <- file.path(dir, paste0(authors, ".rds"))
+  wait_for(function() all(file.exists(files)), timeout = 60)
+  lapply(files, readRDS)
+}
+
+test_that("simultaneous publishes are handled one after the other", {
+  env <- local_about()
+  published <- run_about_writers(env, "svc_about_publish")
+
+  expect_equal(lapply(published, `[[`, "status"), list(200L, 200L))
+  versions <- vapply(published, function(result) as.integer(result$body$version %||% NA), 0L)
+  expect_setequal(versions, env$before + 1:2)
+})
+
+test_that("two people can save their first draft at the same time", {
+  env <- local_about()
+  # Neither has a draft, so the DELETE before the INSERT finds no row to lock.
+  saved <- run_about_writers(env, "svc_about_save_draft")
+  expect_equal(lapply(saved, `[[`, "status"), list(200L, 200L))
+})

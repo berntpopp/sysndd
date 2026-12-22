@@ -55,7 +55,10 @@ interface UrlParsingMethods {
 /** Operators that take a list of values. */
 const LIST_OPERATORS = ['any', 'all'];
 
-/** `,'...'` as a whole argument; a quote inside the value is doubled. */
+/**
+ * `,'...'` as a whole argument; a quote inside the value is doubled. A single quote
+ * in the middle of a word is accepted, too.
+ */
 const QUOTED_VALUE = /,\s*'(?:[^']|''|'(?!'|\s*(?:[,)]|$)))*'(?=\s*(?:[,)]|$))/g;
 
 /** The end of one clause: a parenthesis and comma in front of the next operator. */

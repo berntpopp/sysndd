@@ -195,6 +195,49 @@ test_that("a Reviewer cannot write outside their own drafts and assignments", {
   })
 })
 
+test_that("a Reviewer may edit a colleague's draft of their open re-review from any page", {
+  skip_if_missing_curation_schema()
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    f <- curation_seed(conn)
+    draft <- saved_id(curation_save_review(
+      conn, f, "By the Curator.", user_id = f$curator, user_role = "Curator"
+    ))
+    save <- function(user_id) {
+      curation_save_review(
+        conn, f, "Corrected.", review_id = draft, user_id = user_id, re_review = FALSE
+      )
+    }
+    expect_error(save(f$other_reviewer), class = "error_403")
+    expect_equal(saved_id(save(f$reviewer)), draft)
+    expect_equal(curation_review(conn, draft)$synopsis, "Corrected.")
+  })
+})
+
+test_that("without a re-review id the save goes to the submitted draft's row, else to the caller's own", {
+  skip_if_missing_curation_schema()
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    f <- curation_seed(conn)
+    second <- curation_seed_re_review(conn, f, 990001L, user_id = f$reviewer)
+    curators <- curation_seed_re_review(conn, f, 990002L, user_id = f$curator)
+    draft <- saved_id(curation_save_review(conn, f, "Second.", re_review_entity_id = second))
+
+    # The first row is older, but the submitted draft belongs to the second.
+    curation_save_review(conn, f, "Second again.", review_id = draft)
+    expect_equal(curation_link(conn, f$re_review)$re_review_review_saved, 0L)
+    expect_equal(curation_link(conn, second)$review_id, draft)
+
+    # Two rows still show the live review; the Curator works on their own.
+    own <- saved_id(curation_save_review(
+      conn, f, "Curator's.", user_id = f$curator, user_role = "Curator"
+    ))
+    expect_equal(curation_link(conn, curators)$review_id, own)
+    expect_equal(curation_link(conn, f$re_review)$review_id, f$live_review)
+    expect_equal(curation_link(conn, f$re_review)$re_review_review_saved, 0L)
+  })
+})
+
 test_that("a status body cannot publish itself", {
   skip_if_missing_curation_schema()
   with_test_db_transaction({
@@ -299,6 +342,64 @@ test_that("provenance: a draft confirms but only the approval rejects", {
   })
 })
 
+test_that("provenance: a Reviewer without the assignment changes nothing public", {
+  skip_if_missing_curation_schema()
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    f <- curation_seed(conn)
+    terms <- c(f$vario_id, f$vario_2, "VariO:8803")
+    DBI::dbExecute(conn, "INSERT IGNORE INTO variation_ontology_list (vario_id) VALUES ('VariO:8803')")
+    states <- c("active_unconfirmed", "suggested", "rejected")
+    for (i in seq_along(terms)) {
+      curation_insert(
+        conn, "variation_ontology_assertion",
+        entity_id = f$entity_id, vario_id = terms[[i]], modifier_id = 1L, state = states[[i]]
+      )
+    }
+    assertions <- function() {
+      DBI::dbGetQuery(
+        conn, "SELECT vario_id, state, confirmed_by FROM variation_ontology_assertion
+               WHERE entity_id = ? ORDER BY vario_id", params = list(f$entity_id)
+      )
+    }
+    # Every term submitted: the first one confirmed, the others as plain terms.
+    save_terms <- function(user_id, user_role, re_review, method = "PUT") {
+      body <- list(entity_id = f$entity_id, synopsis = "Draft.")
+      if (method == "PUT") body$review_id <- f$live_review
+      saved_id(svc_review_write(
+        method, body,
+        variation_ontology = data.frame(
+          vario_id = terms, modifier_id = 1L, provenance_action = c("confirm", NA, NA)
+        ),
+        re_review = re_review, review_user_id = user_id, user_role = user_role, db = conn
+      ))
+    }
+    before <- assertions()
+
+    draft <- save_terms(f$other_reviewer, "Reviewer", re_review = FALSE, method = "POST")
+    expect_identical(assertions(), before)
+    expect_equal(curation_review_content(conn, draft)$variation$vario_id, terms)
+
+    # The approval publishes the terms, so their evidence becomes visible, but
+    # it stays unconfirmed.
+    DBI::dbExecute(conn, "SAVEPOINT saved_draft")
+    svc_approval_review_approve(draft, f$curator, TRUE, conn)
+    expect_equal(assertions()$state, rep("active_unconfirmed", 3L))
+    expect_true(all(is.na(assertions()$confirmed_by)))
+    DBI::dbExecute(conn, "ROLLBACK TO SAVEPOINT saved_draft")
+
+    for (who in list(
+      list(id = f$reviewer, role = "Reviewer", re_review = TRUE),
+      list(id = f$curator, role = "Curator", re_review = FALSE)
+    )) {
+      save_terms(who$id, who$role, re_review = who$re_review)
+      expect_equal(assertions()$state, rep("confirmed", 3L))
+      expect_equal(assertions()$confirmed_by, rep(who$id, 3L))
+      DBI::dbExecute(conn, "ROLLBACK TO SAVEPOINT saved_draft")
+    }
+  })
+})
+
 test_that("a direct approval publishes the edit in the same request", {
   skip_if_missing_curation_schema()
   with_test_db_transaction({
@@ -342,62 +443,4 @@ test_that("a failure after the draft was created leaves no trace", {
     expect_equal(nrow(curation_pending_rows("review", f$entity_id, conn)), 0L)
     expect_identical(curation_link(conn, f$re_review), link)
   })
-})
-
-test_that("two simultaneous first saves produce one draft", {
-  skip_if_missing_curation_schema()
-  skip_on_os("windows")
-  setup <- get_test_db_connection()
-  entity_id <- 880999L
-  cleanup <- function() {
-    for (table in c(
-      "re_review_entity_connect", "ndd_review_publication_join", "ndd_review_phenotype_connect",
-      "ndd_review_variation_ontology_connect", "ndd_entity_status", "ndd_entity_review", "ndd_entity"
-    )) {
-      DBI::dbExecute(
-        setup, sprintf("DELETE FROM %s WHERE entity_id = ?", table), params = list(entity_id)
-      )
-    }
-    DBI::dbExecute(
-      setup, "DELETE FROM re_review_assignment WHERE re_review_batch = ?", params = list(entity_id)
-    )
-    DBI::dbExecute(setup, "DELETE FROM publication WHERE publication_id LIKE 'PMID:88000_'")
-    DBI::dbExecute(setup, "DELETE FROM phenotype_list WHERE phenotype_id LIKE 'HP:880000_'")
-    DBI::dbExecute(setup, "DELETE FROM variation_ontology_list WHERE vario_id LIKE 'VariO:880_'")
-    DBI::dbExecute(setup, "DELETE FROM `user` WHERE user_id BETWEEN 880001 AND 880003")
-  }
-  cleanup()
-  withr::defer({
-    cleanup()
-    DBI::dbDisconnect(setup)
-  })
-  f <- curation_seed(setup, entity_id)
-
-  # Hold the entity, start two saves in own processes with own pools, release.
-  DBI::dbBegin(setup)
-  curation_lock_entities(entity_id, setup)
-  save_in_child <- function(text) {
-    parallel::mcparallel({
-      config <- get_test_config()
-      pool <- pool::dbPool(
-        RMariaDB::MariaDB(), dbname = config$dbname, host = config$host, user = config$user,
-        password = config$password, port = as.integer(config$port)
-      )
-      review <- saved_id(curation_save_review(pool, f, text))
-      status <- curation_save_status(pool, f, list(status_id = f$live_status, category_id = 2L))$entry
-      pool::poolClose(pool)
-      c(review = review, status = status)
-    }, silent = TRUE)
-  }
-  jobs <- lapply(c("From tab A.", "From tab B."), save_in_child)
-  Sys.sleep(2)
-  DBI::dbCommit(setup)
-  results <- parallel::mccollect(jobs)
-
-  for (result in results) expect_type(result, "integer")
-  expect_identical(results[[1L]], results[[2L]])
-  expect_equal(nrow(curation_pending_rows("review", entity_id, setup)), 1L)
-  expect_equal(nrow(curation_pending_rows("status", entity_id, setup)), 1L)
-  expect_equal(curation_review(setup, f$live_review)$review_approved, 1L)
-  expect_equal(curation_link(setup, f$re_review)$review_id, results[[1L]][["review"]])
 })

@@ -214,7 +214,7 @@ function(symbol, res) {
 #* @param symbol Gene symbol (e.g., "BRCA1")
 #* @response 200 Gene structure information
 #* @response 400 Invalid gene symbol
-#* @response 404 Gene not found in Ensembl
+#* @response 404 Gene not found in Ensembl, or it has no canonical transcript
 #* @response 503 Ensembl API unavailable
 #* @get ensembl/structure/<symbol>
 function(symbol, res) {
@@ -239,7 +239,7 @@ function(symbol, res) {
     res$serializer <- plumber::serializer_unboxed_json(type = "application/problem+json")
     return(create_external_error(
       "ensembl",
-      sprintf("Gene %s not found in Ensembl", symbol),
+      result$message %||% sprintf("Gene %s not found in Ensembl", symbol),
       404L,
       paste0("/api/external/ensembl/structure/", symbol)
     ))

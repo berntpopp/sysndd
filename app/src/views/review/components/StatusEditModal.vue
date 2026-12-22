@@ -28,7 +28,7 @@
       $event.preventDefault();
       $emit('ok');
     "
-    @hide="holdOpenWhile(isSaving, $event)"
+    @hide="onHide"
   >
     <template #title>
       <div class="d-flex align-items-center">
@@ -62,6 +62,8 @@
         </div>
       </div>
     </template>
+
+    <DraftRestoreNotice :draft="draft" label="status" :disabled="isSaving" />
 
     <!-- Entity context header -->
     <div class="bg-light rounded-3 p-3 mb-4">
@@ -193,11 +195,13 @@ import EntityBadge from '@/components/ui/EntityBadge.vue';
 import GeneBadge from '@/components/ui/GeneBadge.vue';
 import DiseaseBadge from '@/components/ui/DiseaseBadge.vue';
 import InheritanceBadge from '@/components/ui/InheritanceBadge.vue';
+import DraftRestoreNotice from '@/views/curate/components/DraftRestoreNotice.vue';
 import { holdOpenWhile } from '@/utils/modalEvents';
 
 export default {
   name: 'StatusEditModal',
   components: {
+    DraftRestoreNotice,
     EntityBadge,
     GeneBadge,
     DiseaseBadge,
@@ -222,11 +226,13 @@ export default {
     },
     loading: { type: Boolean, default: false },
     // Escape closes an untouched form; with edits it is blocked so nothing is lost.
+    // Unsaved text of an earlier session (`useEditorDraft`).
+    draft: { type: Object, default: null },
     dirty: { type: Boolean, default: false },
     isSaving: { type: Boolean, default: false },
     userIcon: { type: Object, default: () => ({}) },
   },
-  emits: ['show', 'ok'],
+  emits: ['show', 'ok', 'closed'],
   computed: {
     normalizedStatusOptions() {
       if (!this.statusOptions || !Array.isArray(this.statusOptions)) return [];
@@ -269,7 +275,11 @@ export default {
     },
   },
   methods: {
-    holdOpenWhile,
+    /** `closed` tells the parent that the text in the form was given up. */
+    onHide(event) {
+      holdOpenWhile(this.isSaving, event);
+      if (!this.isSaving && event.trigger !== 'ok') this.$emit('closed');
+    },
     show() {
       this.$refs[this.modalDescriptor.id]?.show();
     },

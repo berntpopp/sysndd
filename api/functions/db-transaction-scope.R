@@ -55,7 +55,12 @@ db_with_savepoint_or_transaction <- function(db, savepoint, fn,
         result
       },
       error = function(error) {
-        DBI::dbExecute(db, paste("ROLLBACK TO SAVEPOINT", savepoint))
+        # A deadlock ends the whole transaction and its savepoints with it, so
+        # this rollback can fail too. The first error is the one to report.
+        tryCatch(
+          DBI::dbExecute(db, paste("ROLLBACK TO SAVEPOINT", savepoint)),
+          error = function(rollback_error) NULL
+        )
         stop(error)
       }
     ))

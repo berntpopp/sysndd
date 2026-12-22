@@ -31,7 +31,7 @@
 <script>
 import { saveAs } from 'file-saver';
 import useToast from '@/composables/useToast';
-import { canvasToPngBlob, svgToCanvas } from '@/utils/svgToPng';
+import { canvasToPngBlob, standaloneSvgMarkup, svgToCanvas } from '@/utils/svgToPng';
 
 export default {
   name: 'DownloadImageButtons',
@@ -77,7 +77,7 @@ export default {
     async downloadSVG() {
       this.downloadingSVG = true;
       try {
-        const svgString = new XMLSerializer().serializeToString(this.findSvg());
+        const svgString = standaloneSvgMarkup(this.findSvg());
         const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
         saveAs(svgBlob, `${this.fileName}.svg`);
       } catch (error) {

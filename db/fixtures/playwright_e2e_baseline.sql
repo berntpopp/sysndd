@@ -8,9 +8,11 @@
 --
 -- It provisions minimal, self-contained fixture rows AND replaces the heavy
 -- production read views with simplified equivalents so the small fixture
--- surfaces through the app. It is synthetic UI fixture data and must never be
--- referenced from production migrations or imported into production data
--- preparation paths.
+-- surfaces through the app. Every replaced view must keep the columns and the
+-- visibility rules of the migrated view
+-- (api/tests/testthat/test-integration-playwright-fixture-views.R). It is
+-- synthetic UI fixture data and must never be referenced from production
+-- migrations or imported into production data preparation paths.
 
 INSERT INTO `non_alt_loci_set` (
   `hgnc_id`,
@@ -757,6 +759,11 @@ SELECT
   e.`ndd_phenotype`,
   b.`word_english` AS `ndd_phenotype_word`,
   e.`entry_date`,
+  GREATEST(
+    e.`entry_date`,
+    s.`status_date`,
+    COALESCE(r.`review_date`, e.`entry_date`)
+  ) AS `last_update`,
   c.`category`,
   c.`category_id`
 FROM `ndd_entity` e
@@ -772,6 +779,13 @@ JOIN `ndd_entity_status_categories_list` c
   ON s.`category_id` = c.`category_id`
 JOIN `boolean_list` b
   ON e.`ndd_phenotype` = b.`logical`
+LEFT JOIN (
+  SELECT `entity_id`, MAX(`review_date`) AS `review_date`
+  FROM `ndd_entity_review`
+  WHERE `is_primary` = 1 AND `review_approved` = 1
+  GROUP BY `entity_id`
+) r
+  ON e.`entity_id` = r.`entity_id`
 WHERE e.`is_active` = 1;
 
 CREATE OR REPLACE VIEW `ndd_database_comparison_view` AS
@@ -820,7 +834,8 @@ JOIN `phenotype_list` p
 JOIN `ndd_entity_review` r
   ON pc.`review_id` = r.`review_id`
 WHERE pc.`is_active` = 1
-  AND r.`is_primary` = 1;
+  AND r.`is_primary` = 1
+  AND r.`review_approved` = 1;
 
 CREATE OR REPLACE VIEW `ndd_review_variant_connect_view` AS
 SELECT
@@ -838,4 +853,5 @@ JOIN `variation_ontology_list` v
 JOIN `ndd_entity_review` r
   ON vc.`review_id` = r.`review_id`
 WHERE vc.`is_active` = 1
-  AND r.`is_primary` = 1;
+  AND r.`is_primary` = 1
+  AND r.`review_approved` = 1;

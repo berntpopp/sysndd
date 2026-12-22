@@ -8,7 +8,7 @@ import { ref, reactive, computed } from 'vue';
 // v11.0 closeout F2b: route authed calls through the apiClient — the
 // request interceptor injects the Bearer from `useAuth().token.value`,
 // so this composable no longer reads the session token from storage.
-import { apiClient } from '@/api/client';
+import { apiClient, unwrapScalar } from '@/api/client';
 import { extractApiErrorMessage } from '@/utils/api-errors';
 import useToast from './useToast';
 
@@ -38,7 +38,7 @@ interface BatchFormData {
 interface PreviewEntity {
   entity_id: number;
   hgnc_id: number;
-  gene_symbol: string;
+  symbol: string;
   disease_ontology_name: string;
   review_date: string;
 }
@@ -282,19 +282,19 @@ export function useBatchForm() {
     try {
       const response = await apiClient.raw.post<{
         data?: PreviewEntity[];
-        boundary_gene?: string | null;
-        gene_count?: number;
-        entity_count?: number;
+        boundary_gene?: string | string[] | null;
+        gene_count?: number | number[];
+        entity_count?: number | number[];
       }>(`${apiUrl}/api/re_review/batch/preview`, buildCriteria(), { withCredentials: true });
 
       previewEntities.value = response.data.data || [];
-      // Capture gene-atomic boundary hint (issue #29). Plumber's
-      // `list(na="string")` serializer emits NA as the literal "NA" string
-      // for nullable scalars; treat that as "no boundary engaged".
-      const rawBoundary = response.data.boundary_gene;
+      // Capture gene-atomic boundary hint (issue #29). The serializer sends every
+      // scalar as a one-element array and NA as the string "NA", so "no boundary
+      // engaged" arrives as ["NA"].
+      const rawBoundary = unwrapScalar(response.data.boundary_gene);
       previewBoundaryGene.value = rawBoundary == null || rawBoundary === 'NA' ? null : rawBoundary;
-      previewGeneCount.value = response.data.gene_count ?? 0;
-      previewEntityCount.value = response.data.entity_count ?? 0;
+      previewGeneCount.value = unwrapScalar(response.data.gene_count) ?? 0;
+      previewEntityCount.value = unwrapScalar(response.data.entity_count) ?? 0;
       showPreviewModal.value = true;
     } catch (error: unknown) {
       const message = extractApiErrorMessage(error, 'Preview failed');
@@ -363,7 +363,7 @@ export function useBatchForm() {
   // Preview table fields
   const previewFields = [
     { key: 'entity_id', label: 'Entity ID', sortable: true },
-    { key: 'gene_symbol', label: 'Gene', sortable: true },
+    { key: 'symbol', label: 'Gene', sortable: true },
     { key: 'disease_ontology_name', label: 'Disease', sortable: true },
     { key: 'review_date', label: 'Last Review', sortable: true },
   ];

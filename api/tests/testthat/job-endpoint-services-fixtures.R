@@ -41,6 +41,13 @@ job_endpoint_source_service <- function(filename) {
   env$async_job_submit_admission_guard <- function(req, res) list(admitted = TRUE)
   sys.source(file.path(get_api_dir(), "functions", "clustering-gene-universe.R"), envir = env)
   sys.source(file.path(get_api_dir(), "functions", "analysis-phenotype-mca-prep.R"), envir = env)
+  env$canonical_clustering_genes <- function(hgnc_ids) sort(unique(hgnc_ids), method = "radix")
+  env$analysis_phenotype_cache_fingerprint <- function() "phenotype-test"
+  env$async_job_service_payload_json <- function(payload) {
+    as.character(jsonlite::toJSON(payload, auto_unbox = TRUE, null = "null", digits = NA))
+  }
+  # No stored result to reuse, unless a test says so.
+  env$async_job_service_reuse_completed <- function(...) NULL
   sys.source(file.path(get_api_dir(), "services", filename), envir = env)
   env
 }

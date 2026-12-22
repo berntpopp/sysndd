@@ -13,7 +13,7 @@ Derive the timeout/retry window from `external_proxy_budget(api_name, default_ti
 
 ## Cache Only Successes
 
-Wrap fetchers in `memoise_external_success_only(f, cache, source = "<provider>")`, **not** raw `memoise::memoise()`. It caches successful and true not-found responses but **not** transient `list(error = TRUE, ...)` failures, so a blip does not poison the 7/14/30-day caches. Passing `source =` also emits one structured timing log per call:
+Wrap fetchers in `memoise_external_success_only(f, cache, source = "<provider>")`, **not** raw `memoise::memoise()`. It caches successful and true not-found responses but **not** transient `list(error = TRUE, ...)` failures, so a blip does not poison the 7/14/30-day caches. A fact about the gene, such as "Ensembl has no canonical transcript", is a `list(found = FALSE, ...)` answer (404, cached), never an `error`, which the route would report as a 503 outage. Passing `source =` also emits one structured timing log per call:
 
 ```
 [external-proxy] ... event=complete status=... elapsed_ms=... cache=hit|miss

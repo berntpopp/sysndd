@@ -122,6 +122,47 @@ describe('useUserData', () => {
     expect(toasts).toHaveLength(1);
   });
 
+  it.each([
+    ['returns to the first page once when the API no longer knows the cursor', 1, 0],
+    ['reports the error when the first page is refused, too', 2, 1],
+  ])('%s', async (_name, refusals, expectedToasts) => {
+    const axios = await getAxiosMock();
+    const refused = Object.assign(new Error('Bad Request'), {
+      isAxiosError: true,
+      response: { status: 400, data: { detail: 'Unknown cursor' } },
+    });
+    for (let i = 0; i < refusals; i += 1) axios.get.mockRejectedValueOnce(refused);
+    axios.get.mockResolvedValueOnce({ status: 200, data: userTablePayload });
+    const onToast = vi.fn();
+    const data = useUserData({ onToast });
+    data.hydrate({ pageAfterInput: '99' });
+
+    await data.loadDataNow();
+    await flushPromises();
+
+    expect(axios.get.mock.calls.map(([, config]) => String(config.params.page_after))).toEqual([
+      '99',
+      '0',
+    ]);
+    expect(onToast).toHaveBeenCalledTimes(expectedToasts);
+    expect(data.users.value).toHaveLength(expectedToasts ? 0 : 2);
+    expect(data.isBusy.value).toBe(false);
+  });
+
+  it('says when an export does not hold every user', async () => {
+    const axios = await getAxiosMock();
+    axios.get.mockResolvedValue({ status: 200, data: userTablePayload });
+    const onToast = vi.fn();
+    const data = useUserData({ onToast });
+    data.totalRows.value = 10_001;
+    await data.handleExport();
+    expect(onToast).toHaveBeenCalledWith(
+      expect.stringContaining('10,000 of 10,001'),
+      'Export incomplete',
+      'warning'
+    );
+  });
+
   it('loadRoleList populates role_options', async () => {
     const axios = await getAxiosMock();
     axios.get.mockResolvedValueOnce({

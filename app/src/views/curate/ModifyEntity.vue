@@ -143,6 +143,9 @@
                 </BButton>
               </div>
 
+              <DraftRestoreNotice :draft="reviewDraft" label="review" :disabled="!!submitting" />
+              <DraftRestoreNotice :draft="statusDraft" label="status" :disabled="!!submitting" />
+
               <BAlert
                 v-if="workflowLoadFailed"
                 :model-value="true"
@@ -277,6 +280,7 @@ import { useModifyEntityWorkflows } from './composables/useModifyEntityWorkflows
 
 import EntityInfoHeader from './components/EntityInfoHeader.vue';
 import EntitySearchPanel from './components/EntitySearchPanel.vue';
+import DraftRestoreNotice from './components/DraftRestoreNotice.vue';
 import InlineEntityWorkflow from './components/InlineEntityWorkflow.vue';
 import ReactivateEntityPanel from './components/ReactivateEntityPanel.vue';
 import CombinedStatusReviewWorkflow from './components/CombinedStatusReviewWorkflow.vue';
@@ -289,6 +293,7 @@ export default defineComponent({
     AuthenticatedPageShell,
     EntityInfoHeader,
     EntitySearchPanel,
+    DraftRestoreNotice,
     InlineEntityWorkflow,
     ReactivateEntityPanel,
     CombinedStatusReviewWorkflow,

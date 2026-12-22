@@ -266,6 +266,7 @@ service_analysis_snapshot_status <- function(presets = NULL,
       available = "available",
       snapshot_stale = "stale",
       source_version_mismatch = "source_version_mismatch",
+      schema_version_mismatch = "schema_version_mismatch",
       snapshot_missing = "missing",
       status_code
     )
@@ -273,7 +274,7 @@ service_analysis_snapshot_status <- function(presets = NULL,
       available <- available + 1L
     } else if (identical(state, "stale")) {
       stale <- stale + 1L
-    } else if (identical(state, "source_version_mismatch")) {
+    } else if (state %in% c("source_version_mismatch", "schema_version_mismatch")) {
       mismatch <- mismatch + 1L
     } else if (identical(state, "missing")) {
       missing <- missing + 1L

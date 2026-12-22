@@ -20,7 +20,10 @@
     </div>
 
     <!-- Active Viewer Layout (70% viewer + 30% variant panel) -->
-    <div v-show="isInitialized && !isLoading && !loading && structureUrl" class="viewer-layout">
+    <div
+      v-show="isInitialized && !isLoading && !loading && !viewerError && structureUrl"
+      class="viewer-layout"
+    >
       <!-- Left: NGL Viewer (70%) -->
       <div class="viewer-section">
         <!-- Controls Toolbar (STRUCT3D-02, STRUCT3D-06, A11Y-04) -->

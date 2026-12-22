@@ -47,6 +47,12 @@ cat >"$WORK/bin/Rscript" <<'STUB'
 #!/usr/bin/env bash
 if [ -n "${STUB_EXIT_NOW:-}" ]; then exit "$STUB_EXIT_NOW"; fi
 echo started >"$STUB_DIR/started"
+if [ -n "${STUB_STARTUP_SECONDS:-}" ]; then
+  # The worker looks for the drain file only after it has loaded its code.
+  sleep "$STUB_STARTUP_SECONDS"
+  [ -e "$ASYNC_JOB_DRAIN_FILE" ] && exit 7
+  exit 9
+fi
 while [ ! -e "$ASYNC_JOB_DRAIN_FILE" ]; do sleep 0.05; done
 sleep 1
 echo finished >"$STUB_DIR/finished"
@@ -73,7 +79,19 @@ for service in worker worker-maintenance; do
   code=0
   STUB_EXIT_NOW=3 PATH="$WORK/bin:$PATH" bash "$dir/command.sh" || code=$?
   [ "$code" = 3 ] || fail "$service: a worker crash (3) was reported as $code"
+
+  # A stop signal that arrives while R is still loading must not be lost.
+  mkdir "$dir/early"
+  STUB_DIR="$dir/early" STUB_STARTUP_SECONDS=1 PATH="$WORK/bin:$PATH" bash "$dir/command.sh" &
+  wrapper=$!
+  for _ in $(seq 100); do [ -e "$dir/early/started" ] && break; sleep 0.05; done
+  kill -TERM "$wrapper"
+  code=0
+  wait "$wrapper" || code=$?
+  [ "$code" = 7 ] || fail "$service: a stop signal during startup was lost (exit $code)"
 done
+! grep -Eq '(unlink|file\.remove)\(.*drain_file' "$ROOT/api/start_async_worker.R" ||
+  fail "start_async_worker.R deletes the drain file, which may be a stop signal sent during startup"
 unset STUB_DIR ASYNC_JOB_DRAIN_FILE
 
 # --- Scheduler loops ---------------------------------------------------------

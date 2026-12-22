@@ -69,6 +69,8 @@ expect_s3_class(items, "data.frame")   # assert the shape, so the test can't dri
 
 `helper-account-stack.R` gives a test the real repositories, services and handlers on a pool to the test database: `env <- local_account_stack()`, `account_stack_user(env, "name", ...)`, `account_stack_row(env, id)`. Outgoing mail is recorded in `env$sent`; set `env$mail_error` to make it fail. `db_with_transaction()` commits on its own pooled connection, so these tests cannot use `with_test_db_transaction()`; rows carry `ACCOUNT_TEST_PREFIX` and are deleted instead.
 
+To test a race, start each writer with `callr::r_bg()` so that it has its own connection (`test-integration-about-publish.R`). Let the process write its result to a file and sleep until the test kills it: on some hosts processx crashes the parent when a background process ends by itself.
+
 For tests that need a running API, use `skip_if_test_api_unavailable()`. A probe must request `/api/health/` **with** the trailing slash; without it Plumber answers 404 and the test skips for ever. `REQUIRE_TEST_API=true` turns these skips into failures.
 
 ## Teardown Rules (learned the hard way)

@@ -215,6 +215,7 @@ beside the **Next** button shows when it last saved.
 
 When you open **Create entity** again with a draft present, the message **Unsaved draft
 found** appears. Select **Restore Draft** to continue, or **Discard** to start empty.
+Autosave is paused until you choose, so the stored draft is not overwritten.
 
 The draft lives only in the browser and on the device where you started it, and only the
 account that wrote it can see it. A draft older

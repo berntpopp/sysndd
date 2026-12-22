@@ -64,8 +64,12 @@ export interface AssignBatchParams {
 
 export interface AssignBatchResponse {
   message: string;
-  batch_number: number;
-  entity_count: number;
+  batch_number: number | number[];
+  entity_count: number | number[];
+  user_name?: string | string[];
+  /** False when the batch is assigned but the user could not be told by mail. */
+  email_sent?: boolean | boolean[];
+  email_error?: string | string[];
   error?: string;
 }
 
@@ -78,11 +82,17 @@ export interface AssignmentTableParams {
   offset?: number;
 }
 
+/**
+ * One batch. A batch that waits for a user has no assignment: `assignment_id`,
+ * `user_id` and `user_name` are null then. Batches created before names were
+ * stored have no `batch_name`. A batch that two users share has two rows.
+ */
 export interface AssignmentRow {
-  assignment_id: number;
-  user_id: number;
-  user_name: string;
+  assignment_id: number | null;
+  user_id: number | null;
+  user_name: string | null;
   re_review_batch: number;
+  batch_name: string | null;
   re_review_review_saved: number;
   re_review_status_saved: number;
   re_review_submitted: number;

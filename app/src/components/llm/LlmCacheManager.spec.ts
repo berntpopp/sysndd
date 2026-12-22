@@ -12,7 +12,7 @@
  * `primeAuth`.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { mount } from '@vue/test-utils';
 
@@ -62,6 +62,54 @@ describe('LlmCacheManager — F2a Bearer-via-interceptor', () => {
     // resolver path to complete.
     await new Promise((r) => setTimeout(r, 0));
     expect(sawRequest).toBe(true);
+  });
+
+  it('marks an unpublished replacement and reloads when the statistics change', async () => {
+    primeAuth();
+    let requests = 0;
+    const row = {
+      cluster_type: 'functional',
+      cluster_number: 3,
+      validation_status: 'pending',
+      summary_json: {},
+    };
+    server.use(
+      http.get('*/api/llm/cache/summaries', () => {
+        requests += 1;
+        return HttpResponse.json({
+          data: [
+            { ...row, cache_id: 7, is_current: 1 },
+            { ...row, cache_id: 9, is_current: 0 },
+          ],
+          total: 2,
+          page: 1,
+          per_page: 20,
+        });
+      })
+    );
+    const wrapper = mount(LlmCacheManager, {
+      props: { stats: { total_entries: 2 } as never },
+      global: {
+        stubs: {
+          BCard: { template: '<div><slot /></div>' },
+          BBadge: { template: '<span class="badge"><slot /></span>' },
+          BTable: {
+            props: ['items'],
+            template:
+              '<ul><li v-for="it in items" :key="it.cache_id">' +
+              '<slot name="cell(is_current)" :item="it" :value="it.is_current" /></li></ul>',
+          },
+          BPagination: true,
+          BFormSelect: true,
+          BModal: true,
+        },
+      },
+    });
+    await vi.waitFor(() => expect(wrapper.findAll('li')).toHaveLength(2));
+    expect(wrapper.findAll('li').map((item) => item.text())).toEqual(['Current', 'Proposed']);
+
+    await wrapper.setProps({ stats: { total_entries: 1 } as never });
+    await vi.waitFor(() => expect(requests).toBe(2));
   });
 
   it('renders the judge verdict badge from a rejected summary_json (#448)', async () => {

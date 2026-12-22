@@ -40,6 +40,8 @@ export interface LlmConfig {
   current_model: string;
   source: 'admin' | 'env' | 'config' | 'default' | string;
   default_model: string;
+  /** Model stored by an administrator; null when the server configuration decides. */
+  selected_model?: string | null;
   valid: boolean;
   operator_allowed: boolean;
   warning: string | null;
@@ -205,6 +207,17 @@ export async function updateLlmModel(
     ...config,
     params: { ...(config?.params as object | undefined), ...params },
   });
+}
+
+/**
+ * DELETE /api/llm/config/model
+ * Mirrors api/endpoints/llm_admin_endpoints.R (handler `@delete /config/model`).
+ *
+ * Administrator-only. Removes the stored model, so the server configuration or
+ * the built-in default applies again; the response names that model.
+ */
+export async function resetLlmModel(config?: AxiosRequestConfig): Promise<UpdateLlmModelResponse> {
+  return apiClient.delete<UpdateLlmModelResponse>('/api/llm/config/model', config);
 }
 
 /**

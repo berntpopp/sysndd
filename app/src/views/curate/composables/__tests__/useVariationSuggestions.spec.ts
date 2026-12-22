@@ -70,9 +70,7 @@ describe('row identity', () => {
   it('always carries the modifier, so present and absent are distinct rows', () => {
     expect(suggestionRowKey(row())).not.toEqual(suggestionRowKey(row({ modifier_id: 5 })));
     expect(suggestionRowKey(row())).not.toEqual(suggestionRowKey(row({ entity_id: 43 })));
-    expect(suggestionRowKey(row())).not.toEqual(
-      suggestionRowKey(row({ vario_id: 'VariO:0017' }))
-    );
+    expect(suggestionRowKey(row())).not.toEqual(suggestionRowKey(row({ vario_id: 'VariO:0017' })));
   });
 });
 
@@ -209,6 +207,23 @@ describe('loading', () => {
     expect(queue.page.value).toBe(1);
   });
 
+  it('reports the reason of the server, not the status code text', async () => {
+    const errors: string[] = [];
+    const refusal = (data: unknown) =>
+      Object.assign(new Error('Request failed with status code 409'), { response: { data } });
+    vi.mocked(api.listVariationSuggestions).mockRejectedValue(
+      refusal({ title: 'Conflict', detail: 'The provenance run is locked.' })
+    );
+    vi.mocked(api.confirmVariationSuggestions).mockRejectedValue(
+      refusal({ error: ['Too many rows.'] })
+    );
+    const queue = useVariationSuggestions({ onError: (m) => errors.push(m) });
+    queue.rows.value = [row({ state: 'suggested', served: false })];
+    queue.selected.value = queue.rows.value.map(suggestionRowKey);
+    await queue.confirmSelected();
+    expect(errors).toEqual(['Too many rows.', 'The provenance run is locked.']);
+  });
+
   it('surfaces a load failure and empties the page rather than showing stale rows', async () => {
     const errors: string[] = [];
     vi.mocked(api.listVariationSuggestions).mockRejectedValue(new Error('nope'));
@@ -238,8 +253,6 @@ describe('result reporting', () => {
   });
 
   it('says so plainly when nothing was skipped', () => {
-    expect(describeApplyResult({ requested: 3, applied: 3, skipped: [] })).toBe(
-      '3 of 3 applied.'
-    );
+    expect(describeApplyResult({ requested: 3, applied: 3, skipped: [] })).toBe('3 of 3 applied.');
   });
 });

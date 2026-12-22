@@ -5,5 +5,10 @@ import { useGeneExternalSource, type GeneSymbolInput } from './useGeneExternalSo
 import type { ResourceState } from './useResource';
 
 export function useGeneRGD(symbol: GeneSymbolInput): ResourceState<RGDPhenotypeData | null> {
-  return useGeneExternalSource('rgd', symbol, (gene, signal) => getRgdPhenotypes(gene, { signal }));
+  return useGeneExternalSource(
+    'rgd',
+    symbol,
+    (gene, signal) => getRgdPhenotypes(gene, { signal }),
+    (payload) => (Array.isArray(payload.phenotypes) ? payload : undefined)
+  );
 }

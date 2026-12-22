@@ -48,7 +48,11 @@ axios.interceptors.response.use(
     if (usedReplacedToken(error.config, auth.token.value)) {
       return Promise.reject(error);
     }
-    auth.handle401();
+    // No session and none needed here: nobody is redirected, so the caller has to
+    // show the error.
+    if (!auth.handle401()) {
+      return Promise.reject(error);
+    }
 
     // Mark every such failure as handled, not only the first: each caller has its
     // own .catch(), and `makeToast` skips the tagged ones. Rejecting keeps

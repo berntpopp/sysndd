@@ -77,6 +77,34 @@ test_that("known and unknown addresses get the same answer", {
   expect_length(env$sent, 1)
 })
 
+test_that("an address without an account keeps the process busy just as long", {
+  env <- local_account_stack()
+  account_stack_user(env, "timed", approved = 1L, password = "x")
+  source_api_file("functions/account-helpers.R", local = FALSE, envir = env)
+  suppressPackageStartupMessages(library(blastula))
+  withr::local_envvar(SMTP_PASSWORD = "unused")
+  # Nothing listens on port 1; only the work in this process is measured.
+  env$dw[c("mail_noreply_host", "mail_noreply_port", "mail_noreply_user")] <- list("127.0.0.1", 1L, "")
+  env$dw$mail_noreply_use_ssl <- FALSE
+
+  deferred <- NULL
+  env$run_after_response <- function(work, label) deferred <<- work
+  busy_time <- function(address) {
+    # Not through the route: it allows only a few requests per minute.
+    env$svc_user_password_reset_request(json_req(list(email = address)), make_mock_res())
+    elapsed <- system.time(deferred())[["elapsed"]]
+    env$.mail_background$pending <- 0L
+    elapsed
+  }
+  for (address in c("timed@acct.example", "nobody@acct.example")) busy_time(address)
+  times <- replicate(15, c(
+    known = busy_time("timed@acct.example"), unknown = busy_time("nobody@acct.example")
+  ))
+
+  # Without the same work the unknown address takes about a tenth of the time.
+  expect_gt(median(times["unknown", ]) / median(times["known", ]), 0.5)
+})
+
 test_that("reset tokens and session tokens are not interchangeable", {
   env <- local_account_stack()
   id <- account_stack_user(env, "tokens", approved = 1L, password = env$hash_password("Old-Pass-1!"))

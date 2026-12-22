@@ -46,7 +46,8 @@ genereviews_entity_gene_set <- function() {
 #'
 #' Reads `gene_review`-typed rows from `ndd_review_publication_join` joined to
 #' the `publication` table for the NBK accession (stored in
-#' `other_publication_id` as "Bookshelf_ID:NBK...").
+#' `other_publication_id` as "Bookshelf_ID:NBK..."). Only the entity's primary
+#' review counts: drafts and superseded reviews are not what the entity shows.
 #'
 #' @return Tibble: entity_id, publication_id (PMID), nbk_id, title.
 #' @export
@@ -54,6 +55,13 @@ svc_genereviews_existing_links <- function() {
   links <- pool %>%
     dplyr::tbl("ndd_review_publication_join") %>%
     dplyr::filter(publication_type == "gene_review") %>%
+    dplyr::inner_join(
+      pool %>%
+        dplyr::tbl("ndd_entity_review") %>%
+        dplyr::filter(is_primary == 1) %>%
+        dplyr::select(review_id),
+      by = "review_id"
+    ) %>%
     dplyr::select(entity_id, publication_id) %>%
     dplyr::distinct() %>%
     dplyr::collect()
@@ -248,11 +256,12 @@ svc_genereviews_attach_to_entity <- function(entity_id, pmid) {
   review_row <- if (nrow(primary) > 0L) primary[1, ] else reviews[1, ]
   review_id <- review_row$review_id
 
-  # Idempotency: already linked?
+  # Idempotency: already linked to this review? A link on a superseded review
+  # does not count, its replacement may have dropped the reference.
   already <- pool %>%
     dplyr::tbl("ndd_review_publication_join") %>%
     dplyr::filter(
-      entity_id == !!entity_id,
+      review_id == !!review_id,
       publication_id == !!publication_id,
       publication_type == "gene_review"
     ) %>%

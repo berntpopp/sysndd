@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { ref } from 'vue';
+import { nextTick, ref } from 'vue';
 import { createRouter, createWebHistory } from 'vue-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ReloadPrompt from './ReloadPrompt.vue';
@@ -15,6 +15,8 @@ const offlineReady = ref(false);
 
 let registerOptions:
   | {
+      onNeedRefresh?: () => void;
+      onNeedReload?: () => void;
       onRegisteredSW?: (swUrl: string, registration: ServiceWorkerRegistration | undefined) => void;
     }
   | undefined;
@@ -78,6 +80,7 @@ describe('ReloadPrompt', () => {
     updateServiceWorker.mockReset();
     needRefresh.value = false;
     chunkLoadFailure.value = null;
+    reloadAfterChunkFailure.mockReset();
     offlineReady.value = false;
     registerOptions = undefined;
   });
@@ -112,7 +115,6 @@ describe('ReloadPrompt', () => {
 
   it('offers a reload when part of the app could not be loaded', async () => {
     chunkLoadFailure.value = { target: '/Genes' };
-    needRefresh.value = true;
     const { wrapper } = await mountPrompt();
 
     expect(wrapper.findAll('.reload-prompt')).toHaveLength(1);
@@ -121,6 +123,24 @@ describe('ReloadPrompt', () => {
     expect(reloadAfterChunkFailure).toHaveBeenCalledOnce();
     await wrapper.get('button.btn-link').trigger('click');
     expect(dismissChunkFailure).toHaveBeenCalledOnce();
+  });
+
+  it('activates a waiting service worker before it opens the missing page', async () => {
+    const { wrapper } = await mountPrompt();
+    registerOptions?.onNeedRefresh?.();
+    needRefresh.value = true;
+    await nextTick();
+    await wrapper.get('button.reload-prompt__dismiss').trigger('click');
+    chunkLoadFailure.value = { target: '/ManageUser' };
+    await nextTick();
+
+    expect(wrapper.findAll('.reload-prompt')).toHaveLength(1);
+    await wrapper.get('button.btn-primary').trigger('click');
+    expect(updateServiceWorker).toHaveBeenCalledWith(true);
+    expect(reloadAfterChunkFailure).not.toHaveBeenCalled();
+
+    registerOptions?.onNeedReload?.();
+    expect(reloadAfterChunkFailure).toHaveBeenCalledOnce();
   });
 
   it('offsets the fixed prompt above the fixed footer', () => {

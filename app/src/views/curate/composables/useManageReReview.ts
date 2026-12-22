@@ -29,11 +29,14 @@ import {
   type RecalculateBatchRequest,
 } from '@/api/re_review';
 import { extractApiErrorMessage } from '@/utils/api-errors';
+import { unwrapScalar } from '@/utils/apiUtils';
+import { mailFailed } from '@/utils/mailNotice';
 import { listUsersByRole } from '@/api/user';
 import { listStatusCategories, type StatusCategoryRow } from '@/api/list';
 import { useUiStore } from '@/stores/ui';
 import {
   filterReReviewBatches,
+  normalizeReReviewBatch,
   sortReReviewBatches,
   type ReReviewBatchRow,
   type ReReviewAssignmentFilter,
@@ -72,7 +75,6 @@ export interface UseManageReReviewDeps {
   announce: (message: string, politeness?: 'polite' | 'assertive') => void;
 }
 
-/** Pull `response.data.message` off an unknown (axios) error, strict-safely. */
 export function useManageReReview(deps: UseManageReReviewDeps) {
   const { onToast, announce } = deps;
 
@@ -213,7 +215,7 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
     try {
       const data: unknown = await getAssignmentTable();
       if (Array.isArray(data)) {
-        items_ReReviewTable.value = data as ReReviewBatchRow[];
+        items_ReReviewTable.value = (data as ReReviewBatchRow[]).map(normalizeReReviewBatch);
         totalRows.value = data.length;
       } else if (
         data &&
@@ -224,7 +226,7 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
           data: ReReviewBatchRow[];
           meta?: Array<{ totalItems?: number }>;
         };
-        items_ReReviewTable.value = paginated.data;
+        items_ReReviewTable.value = paginated.data.map(normalizeReReviewBatch);
         totalRows.value = paginated.meta?.[0]?.totalItems || paginated.data.length;
       } else {
         console.error('Unexpected re-review table response format:', data);
@@ -258,8 +260,8 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
       previewBoundaryGene.value = null;
       previewGeneCount.value = 0;
       previewEntityCount.value = 0;
-    } catch (_e) {
-      onToast('Failed to load available entities', 'Error', 'danger');
+    } catch (e) {
+      onToast(e, 'Failed to load available entities', 'danger');
     } finally {
       isLoadingEntities.value = false;
     }
@@ -318,9 +320,17 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
   // -------------------------------------------------------------------------
   async function handleNewBatchAssignment(): Promise<void> {
     try {
-      await assignReReviewBatch({ user_id: user_id_assignment.value });
-      onToast('New batch assigned successfully.', 'Success', 'success');
-      announce('New batch assigned successfully');
+      const result = await assignReReviewBatch({ user_id: user_id_assignment.value });
+      if (mailFailed(result)) {
+        const message =
+          `Batch ${unwrapScalar(result.batch_number)} is assigned, but no email could be sent to ` +
+          `${unwrapScalar(result.user_name) ?? 'the user'}. Please tell them yourself; do not assign it again.`;
+        onToast(message, 'Email not sent', 'warning', false);
+        announce(message, 'assertive');
+      } else {
+        onToast('New batch assigned successfully.', 'Success', 'success');
+        announce('New batch assigned successfully');
+      }
     } catch (e) {
       onToast(e, 'Error', 'danger');
       announce('Failed to assign batch', 'assertive');

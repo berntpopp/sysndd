@@ -4,6 +4,7 @@ import { changePassword as apiChangePassword } from '@/api/auth';
 import { deleteUser as apiDeleteUser, updateUser as apiUpdateUser } from '@/api/user';
 import type { UpdateUserRequest } from '@/api/user';
 import { extractApiErrorMessage } from '@/utils/api-errors';
+import { approvalMailWarning, mailFailed } from '@/utils/mailNotice';
 
 export interface UseUserMutationsOptions {
   onToast?: (...args: unknown[]) => void;
@@ -106,10 +107,15 @@ export function useUserMutations(options: UseUserMutationsOptions = {}) {
     if (payload.orcid !== undefined) updatePayload.orcid = payload.orcid?.trim() || null;
     if (payload.comment !== undefined) updatePayload.comment = payload.comment ?? '';
     try {
-      await apiUpdateUser({
+      const result = await apiUpdateUser({
         user_details: updatePayload as UpdateUserRequest['user_details'],
       });
-      onToast?.('User updated successfully', 'Success', 'success');
+      if (mailFailed(result)) {
+        const warning = approvalMailWarning([payload.user_name]);
+        onToast?.(warning, 'Approved, but email not sent', 'warning', false);
+      } else {
+        onToast?.('User updated successfully', 'Success', 'success');
+      }
       onSuccess?.();
     } catch (e) {
       onToast?.(extractApiErrorMessage(e, 'Failed to update the user.'), 'Error', 'danger');

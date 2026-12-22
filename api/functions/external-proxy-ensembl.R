@@ -19,6 +19,7 @@ require(jsonlite) # JSON parsing
 #'   \item{Success}{list(source = "ensembl", gene_symbol, gene_id, chromosome,
 #'     start, end, strand, canonical_transcript = list(...))}
 #'   \item{Gene not found}{list(found = FALSE, source = "ensembl")}
+#'   \item{No canonical transcript}{list(found = FALSE, source = "ensembl", message)}
 #'   \item{Invalid symbol}{list(error = TRUE, source = "ensembl", message = "Invalid gene symbol")}
 #'   \item{Error}{list(error = TRUE, source = "ensembl", message = <details>)}
 #' }
@@ -174,13 +175,13 @@ fetch_ensembl_gene_structure <- function(gene_symbol) {
         }
       }
 
-      # If no canonical transcript found, return error
+      # A fact about the gene, not an upstream failure: "not found" like an unknown
+      # gene, so it is cached and never reported as an outage.
       if (is.null(canonical_transcript)) {
         return(list(
-          error = TRUE,
-          status = 404L, # a fact about the gene, not an upstream failure
+          found = FALSE,
           source = "ensembl",
-          message = "No canonical transcript found for gene"
+          message = sprintf("Ensembl has no canonical transcript for gene %s", gene_symbol)
         ))
       }
 

@@ -60,11 +60,13 @@ seed_mcp_snapshot <- function(con, analysis_type, params = list()) {
        (analysis_type, parameter_hash, schema_version, data_class, status, public_ready,
         generated_at, activated_at, stale_after, source_data_version, parameters_json,
         input_hash, payload_hash)
-     SELECT ?, ?, '1.2', 'curated_derived_analysis', 'public_ready', 1,
+     SELECT ?, ?, ?, 'curated_derived_analysis', 'public_ready', 1,
             UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP() + INTERVAL 1 DAY,
             sv.source_data_version, '{}', REPEAT('0', 64), REPEAT('0', 64)
        FROM mcp_public_analysis_source_version sv",
-    params = list(normalized$analysis_type, normalized$parameter_hash)
+    params = list(
+      normalized$analysis_type, normalized$parameter_hash, ANALYSIS_SNAPSHOT_SCHEMA_VERSION
+    )
   )
   DBI::dbGetQuery(con, "SELECT LAST_INSERT_ID() AS id")$id[[1]]
 }

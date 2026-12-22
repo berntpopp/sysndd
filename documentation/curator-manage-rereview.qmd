@@ -97,13 +97,16 @@ are available for re-review.
 
 ## Assign, reassign and unassign batches
 
-The **Submissions** table lists every assigned batch with its progress. Unassigned batches
-do not appear in it; the **Unassigned** count at the top of the page shows how many there are.
+The **Submissions** table lists every assigned batch with its progress, followed by the batches
+that wait without a user. Archived batches, and unassigned batches in which every entity is
+approved, do not appear in it. The **Unassigned** count at the top of the page shows how many
+batches wait.
 
 | Column | Shows |
 | --- | --- |
-| **User** | the assigned user |
+| **User** | the assigned user, or **Unassigned** |
 | **Batch** | the batch number |
+| **Name** | the batch name, or **Unnamed** for a batch without one |
 | **Saved**, **Status** | entities whose review or status the user has saved |
 | **Submitted**, **Approved** | entities submitted by the user, and approved by a curator |
 | **Total** | entities in the batch |
@@ -113,8 +116,8 @@ do not appear in it; the **Unassigned** count at the top of the page shows how m
 :::
 
 ::: {.marker-legend}
-1. **Search batches or users**, **Assigned user**, **Assignment status**: filter the
-   table.
+1. **Search batches or users** (number, batch name or user), **Assigned user**,
+   **Assignment status**: filter the table.
 2. **Assign next legacy batch**: gives the lowest-numbered unassigned batch to the
    selected user.
 3. **Reassign to different user**: moves an assigned batch to another user.
@@ -126,9 +129,10 @@ do not appear in it; the **Unassigned** count at the top of the page shows how m
 Batches created with **Assign later**, and older pre-computed batches, wait unassigned.
 Select a user under **Assign next legacy batch** and select **Assign**. This gives the user
 the lowest-numbered unassigned batch, whether pre-computed or created with **Assign later**,
-and emails them. The message "New batch assigned successfully." confirms it. **Assign**
-stays disabled until you select a user, and it works only when the **Unassigned** count is
-above zero.
+and emails them. The message "New batch assigned successfully." confirms it. If the email
+cannot be sent, the batch is still assigned and a warning names the user: tell them yourself,
+and do not assign again. **Assign** stays disabled until you select a user, and it works only
+when the **Unassigned** count is above zero.
 
 To give a specific batch to someone, create it with that user under **Assign to**.
 
@@ -143,8 +147,8 @@ To give a specific batch to someone, create it with that user under **Assign to*
 ### Unassign a batch
 
 Select **Unassign this batch** to return a batch to the unassigned pool. The message "Batch
-unassigned successfully." confirms it. The batch leaves the **Submissions** table and is
-counted under **Unassigned**; **Assign next legacy batch** can give it out again.
+unassigned successfully." confirms it. The batch stays in the **Submissions** table without a
+user and is counted under **Unassigned**; **Assign next legacy batch** can give it out again.
 
 The user lists on this page offer accounts with the Reviewer or Curator role.
 
@@ -222,6 +226,13 @@ Clearing a refusal changes no review and no status.
   gives the reason, for example that the batch is archived or that somebody has started it.
 - **I approved only one part of a re-review.** That closes the re-review. The draft of the
   other part waits in [Approve reviews and statuses](curator-approve.qmd).
+- **"The review (...) was already dismissed."** Another edit of the entity
+  was approved while the Reviewer was still working, which dismissed this draft. Nothing was
+  changed. Compare the draft with the public entity. To use it, open it in the re-review
+  table, save it again and approve it. To drop it, approve only the other part, or save it
+  again and dismiss it on the approval page. **Unsubmit Review** returns it to the Reviewer.
+- **"Other batches are being created right now."** Several Curators created batches at the same
+  moment. Nothing was created; select **Create Batch** again.
 - **Curation mode is not shown.** Your account does not have the Curator or Administrator
   role.
 

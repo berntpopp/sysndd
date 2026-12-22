@@ -266,11 +266,7 @@ get_backup_metadata <- function(backup_dir = "/backup") {
     shQuote(db_config$user),
     shQuote(db_config$dbname)
   )
-  if (is_gzipped) {
-    sprintf("set -o pipefail; gunzip -c %s | %s", shQuote(restore_file), base)
-  } else {
-    sprintf("%s < %s", base, shQuote(restore_file))
-  }
+  sprintf("set -o pipefail; %s | %s", .backup_filtered_dump_command(restore_file, is_gzipped), base)
 }
 
 #' Check a gzip archive end to end (header, data, CRC and length trailer).
@@ -287,6 +283,27 @@ get_backup_metadata <- function(backup_dir = "/backup") {
   }
   reason <- paste(trimws(output), collapse = " ")
   if (nzchar(reason)) reason else sprintf("gzip -t exited with code %s", status)
+}
+
+#' Check that an uncompressed dump was written to its end.
+#'
+#' A `.sql` file has no checksum, and a copy that stops between two statements is
+#' valid SQL: mysql would replay it and report success with the later tables
+#' missing. mysqldump and mariadb-dump both end with a "Dump completed" comment.
+#'
+#' @param path Path to the `.sql` file.
+#' @return `NULL` when complete, otherwise a one-line reason.
+.backup_sql_problem <- function(path) {
+  con <- file(path, "rb")
+  on.exit(close(con))
+  seek(con, max(0, file.info(path)$size - 1024))
+  # As bytes: the cut may fall inside a multi-byte character.
+  end <- readBin(con, "raw", 1024)
+  marker <- charToRaw("\n-- Dump completed")
+  if (length(grepRaw(marker, c(charToRaw("\n"), end), fixed = TRUE)) > 0) {
+    return(NULL)
+  }
+  "the closing line \"-- Dump completed\" is missing, so the file is probably cut off"
 }
 
 #' @export
@@ -450,7 +467,8 @@ execute_mysqldump <- function(db_config, output_file, progress_fn = NULL,
 #' @details
 #' For .sql.gz files: the archive is tested first, then gunzip is piped to mysql
 #' in a bash pipeline with `pipefail`.
-#' For .sql files: bash with a mysql input redirect.
+#' Both kinds go through functions/backup-restore-filter.awk, which makes dumps with
+#' generated columns restorable. A dump that it cannot convert is refused first.
 #'
 #' @examples
 #' \dontrun{
@@ -486,6 +504,16 @@ execute_restore <- function(db_config, restore_file, progress_fn = NULL) {
   file_size <- file.info(restore_file)$size
   is_gzipped <- grepl("\\.gz$", restore_file)
 
+  if (!is_gzipped) {
+    problem <- .backup_sql_problem(restore_file)
+    if (!is.null(problem)) {
+      return(list(
+        success = FALSE,
+        error = sprintf("Backup file is damaged, nothing was restored: %s", problem)
+      ))
+    }
+  }
+
   report("restoring",
          sprintf("Restoring from %s (%.1f MB)...",
                  basename(restore_file), file_size / 1024 / 1024),
@@ -501,6 +529,14 @@ execute_restore <- function(db_config, restore_file, progress_fn = NULL) {
         error = sprintf("Backup file is damaged, nothing was restored: %s", problem)
       ))
     }
+  }
+
+  problem <- .backup_dump_problem(restore_file, is_gzipped)
+  if (!is.null(problem)) {
+    return(list(
+      success = FALSE,
+      error = sprintf("Backup file cannot be restored, nothing was changed: %s", problem)
+    ))
   }
 
   # Password is passed via a mode-0600 option file, never the shell command

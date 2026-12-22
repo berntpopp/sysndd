@@ -17,12 +17,15 @@ import {
   sanitizePMID as sanitizeInput,
 } from '@/composables/review/useReviewHelpers';
 import Review from '@/assets/js/classes/submission/submissionReview';
+import { isOutdatedRecordError } from '@/utils/api-errors';
 import {
   hasReviewSnapshotChanges,
   type ReviewLoadedSnapshot,
 } from '../utils/reviewApprovalSnapshots';
 import type { ApprovalEditorOptions } from './useApprovalStatusEditor';
 import useApproveReviewProvenance from './useApproveReviewProvenance';
+import { reviewRefsDraftSource } from './editorDraftSources';
+import { useEditorDraft } from './useEditorDraft';
 import { useEditSession } from './useEditSession';
 
 const emptyReview = () => new Review() as unknown as ReviewInfoShape;
@@ -66,6 +69,21 @@ export function useApprovalReviewEditor(options: ApprovalEditorOptions) {
     );
   sanitizeTags(select_additional_references);
   sanitizeTags(select_gene_reviews);
+
+  const reviewDraft = useEditorDraft({
+    ...reviewRefsDraftSource({
+      info: review_info,
+      phenotypes: select_phenotype,
+      variationOntology: select_variation,
+      variationConfirmed: provenance.confirmedTags,
+      publications: select_additional_references,
+      genereviews: select_gene_reviews,
+    }),
+    isDirty: () => hasReviewChanges.value,
+    session,
+    record: () => ({ entityId: review_info.value.entity_id, recordId: session.target.value }),
+    makeToast,
+  });
 
   function closeReview(): void {
     if (!session.close()) return;
@@ -120,6 +138,8 @@ export function useApprovalReviewEditor(options: ApprovalEditorOptions) {
     } catch (e) {
       makeToast(e, 'Error', 'danger');
       announce('Error submitting review', 'assertive');
+      // The editor keeps the text; the queue behind it shows the current state.
+      if (isOutdatedRecordError(e)) void onSaved();
       return;
     }
     const message = 'The new review for this entity has been submitted successfully.';
@@ -137,6 +157,7 @@ export function useApprovalReviewEditor(options: ApprovalEditorOptions) {
     select_additional_references,
     select_gene_reviews,
     reviewLoadedData,
+    reviewDraft,
     variationZones: provenance.zones, // #612
     hasReviewChanges,
     reviewSession: session,

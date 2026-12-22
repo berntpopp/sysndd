@@ -468,8 +468,15 @@ log_generation_attempt <- function(
 #' @param validation_status Character, new status ("pending", "validated", "rejected")
 #' @param validated_by Integer or NULL, user_id of the admin who decided
 #'
-#' @return Logical, TRUE when the row was updated, FALSE when `cache_id` does not
-#'   exist or the status is unknown. Database errors propagate to the caller.
+#' @return Character: "updated", "not_found" when `cache_id` does not exist,
+#'   "superseded" when the row was replaced by a newer one, or "invalid_status".
+#'   Database errors propagate to the caller.
+#'
+#' @details
+#' Two kinds of rows can be decided on: the current row of a cluster, and a
+#' `pending` row that is newer than it (a forced regeneration the judge did not
+#' accept, kept next to the published summary). Validating either makes it the
+#' only current row of its cluster, in one transaction.
 #'
 #' @examples
 #' \dontrun{
@@ -485,21 +492,40 @@ update_validation_status <- function(cache_id, validation_status, validated_by =
   valid_statuses <- c("pending", "validated", "rejected")
   if (!validation_status %in% valid_statuses) {
     log_error("Invalid validation_status: {validation_status}")
-    return(FALSE)
+    return("invalid_status")
   }
   cache_id <- suppressWarnings(as.integer(cache_id))
   user_id <- if (is.null(validated_by)) NA_integer_ else as.integer(validated_by)
 
-  updated <- db_with_transaction(function(txn_conn) {
-    # MySQL does not report a row that already holds these values as affected,
-    # so existence is checked separately.
-    row <- db_execute_query(
-      "SELECT cache_id FROM llm_cluster_summary_cache WHERE cache_id = ? FOR UPDATE",
+  outcome <- db_with_transaction(function(txn_conn) {
+    # Lock every row of the cluster, like save_summary_to_cache().
+    rows <- db_execute_query(
+      "SELECT r.cache_id, r.cluster_hash, r.cluster_type, r.is_current, r.validation_status
+       FROM llm_cluster_summary_cache r
+       JOIN llm_cluster_summary_cache t
+         ON t.cluster_hash = r.cluster_hash AND t.cluster_type = r.cluster_type
+       WHERE t.cache_id = ?
+       FOR UPDATE",
       list(cache_id),
       conn = txn_conn
     )
+    row <- rows[rows$cache_id == cache_id, ]
     if (nrow(row) == 0L) {
-      return(FALSE)
+      return("not_found")
+    }
+    current_ids <- rows$cache_id[rows$is_current == 1]
+    is_candidate <- row$validation_status == "pending" && any(current_ids < cache_id)
+    if (row$is_current != 1 && !is_candidate) {
+      return("superseded")
+    }
+
+    if (validation_status == "validated") {
+      db_execute_statement(
+        "UPDATE llm_cluster_summary_cache SET is_current = (cache_id = ?)
+         WHERE cluster_hash = ? AND cluster_type = ? AND (is_current = TRUE OR cache_id = ?)",
+        list(cache_id, row$cluster_hash, row$cluster_type, cache_id),
+        conn = txn_conn
+      )
     }
     db_execute_statement(
       "UPDATE llm_cluster_summary_cache
@@ -510,13 +536,9 @@ update_validation_status <- function(cache_id, validation_status, validated_by =
       list(validation_status, validation_status, user_id, cache_id),
       conn = txn_conn
     )
-    TRUE
+    "updated"
   })
 
-  if (updated) {
-    log_info("Updated cache_id={cache_id} to validation_status={validation_status}")
-  } else {
-    log_warn("No cached summary with cache_id={cache_id}")
-  }
-  updated
+  log_info("Validation status {validation_status} for cache_id={cache_id}: {outcome}")
+  outcome
 }

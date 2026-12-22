@@ -212,7 +212,7 @@ test_that("mounted auth routes suppress credential logging and pre-handler parsi
   expect_false(grepl("real-password", logged_post_body, fixed = TRUE))
 
   sanitized_admitted <- sanitize_request(admitted_req)
-  expect_equal(sanitized_admitted$body, "[AUTH_REQUEST_BODY]")
+  expect_null(sanitized_admitted$body)
   expect_null(sanitized_admitted$argsBody)
   expect_false(grepl(
     "real-password", paste(unlist(sanitized_admitted), collapse = " "),
@@ -221,9 +221,16 @@ test_that("mounted auth routes suppress credential logging and pre-handler parsi
 
   auth_endpoint_rate_limit_reset()
   on.exit(auth_endpoint_rate_limit_reset(), add = TRUE)
+  # A stopped clock: the quota is used up now, the request comes 20 seconds later.
+  real_rate_limit <- auth_endpoint_rate_limit
+  started_at <- as.numeric(Sys.time())
   for (i in seq_len(AUTH_ENDPOINT_PER_CALLER_MAX)) {
-    expect_true(auth_endpoint_rate_limit("unknown")$allowed)
+    expect_true(auth_endpoint_rate_limit("unknown", now = started_at)$allowed)
   }
+  assign("auth_endpoint_rate_limit", function(fingerprint) {
+    real_rate_limit(fingerprint, now = started_at + 20)
+  }, envir = .GlobalEnv)
+  on.exit(assign("auth_endpoint_rate_limit", real_rate_limit, envir = .GlobalEnv), add = TRUE)
 
   post_body_reads <- 0L
   req <- new.env(parent = emptyenv())
@@ -242,7 +249,7 @@ test_that("mounted auth routes suppress credential logging and pre-handler parsi
 
   response <- root_router$call(req)
   expect_equal(response$status, 429L)
-  expect_equal(response$headers[["Retry-After"]], "60")
+  expect_equal(response$headers[["Retry-After"]], as.character(AUTH_ENDPOINT_WINDOW_SECONDS - 20L))
   expect_match(paste(unlist(response$body), collapse = " "), "RATE_LIMITED", fixed = TRUE)
   expect_equal(post_body_reads, 0L)
   expect_equal(logged_post_body, "[AUTH_REQUEST_BODY]")
@@ -305,7 +312,7 @@ test_that("mounted auth exceptions never send credentials to error logging", {
 
   response <- root$call(req)
   expect_equal(response$status, 500L)
-  expect_equal(captured_error_log$request$body, "[AUTH_REQUEST_BODY]")
+  expect_null(captured_error_log$request$body)
   expect_null(captured_error_log$request$argsBody)
   expect_false(grepl(
     "exception-secret", paste(unlist(captured_error_log), collapse = " "),

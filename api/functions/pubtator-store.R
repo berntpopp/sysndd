@@ -164,7 +164,7 @@ pubtator_store_update <- function(conn, query, q_hash, publications, annotations
     score = rows$score,
     text_hl = substr(rows$text_hl, 1, 5000),
     stringsAsFactors = FALSE
-  ), chunk_size = 200L)
+  ))
 }
 
 .pubtator_insert_annotations <- function(conn, query_id, annotations) {

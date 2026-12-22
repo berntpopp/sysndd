@@ -410,6 +410,9 @@ async_job_repository_complete <- function(job_id, result_json, claim_token, conn
 
 #' Mark a job attempt failed and optionally schedule a retry
 #'
+#' A job somebody asked to cancel ends as `cancelled` and is never retried, also
+#' when its handler failed before the cancellation took effect.
+#'
 #' @param job_id Character job identifier.
 #' @param error_code Character error code.
 #' @param error_message Character error message.
@@ -429,17 +432,18 @@ async_job_repository_fail <- function(
   db_execute_statement(
     paste(
       "UPDATE async_jobs",
-      "SET status = 'failed',",
-      "completed_at = CURRENT_TIMESTAMP(6),",
+      "SET completed_at = CURRENT_TIMESTAMP(6),",
       "claimed_by_worker = NULL,",
       "claim_token = NULL,",
       "worker_hostname = NULL,",
       "worker_pid = NULL,",
       "last_heartbeat_at = NULL,",
       "claim_expires_at = NULL,",
-      "last_error_code = ?,",
-      "last_error_message = ?,",
-      "next_attempt_at = ?",
+      "last_error_code = IF(status = 'cancel_requested', last_error_code, ?),",
+      "last_error_message = IF(status = 'cancel_requested', last_error_message, ?),",
+      "next_attempt_at = IF(status = 'cancel_requested', NULL, ?),",
+      # Last: MySQL evaluates the clauses left to right.
+      "status = IF(status = 'cancel_requested', 'cancelled', 'failed')",
       "WHERE job_id = ? AND claim_token = ? AND status IN ('running', 'cancel_requested')"
     ),
     list(
@@ -451,6 +455,45 @@ async_job_repository_fail <- function(
     ),
     conn = conn
   )
+}
+
+#' Find a completed job whose stored result still answers a request
+#'
+#' Same request and same provenance: the payload's `provenance` names everything
+#' else the result depends on (source data, clustering version, cache identity).
+#' A match is marked as used, so retention keeps it as long as it is served.
+#'
+#' @param job_type Character job type.
+#' @param request_hash Character durable request hash.
+#' @param provenance_json Character JSON, compared with the payload's `provenance`.
+#' @param conn Optional connection or pool for dependency injection.
+#'
+#' @return Character job_id, or NULL when there is none.
+#' @export
+async_job_repository_reuse_completed <- function(job_type, request_hash, provenance_json, conn = NULL) {
+  match <- db_execute_query(
+    paste(
+      "SELECT job_id FROM async_jobs",
+      "WHERE job_type = ? AND request_hash = ? AND status = 'completed'",
+      "AND result_json IS NOT NULL",
+      "AND JSON_EXTRACT(request_payload_json, '$.provenance') = CAST(? AS JSON)",
+      "ORDER BY completed_at DESC LIMIT 1"
+    ),
+    list(job_type, request_hash, provenance_json),
+    conn = conn
+  )
+  if (nrow(match) == 0L) {
+    return(NULL)
+  }
+
+  job_id <- as.character(match$job_id[[1]])
+  # No row affected: the daily cleanup removed it in the meantime.
+  kept <- db_execute_statement(
+    "UPDATE async_jobs SET updated_at = CURRENT_TIMESTAMP(6) WHERE job_id = ? AND status = 'completed'",
+    list(job_id),
+    conn = conn
+  )
+  if (kept > 0L) job_id else NULL
 }
 
 #' Return recent durable async jobs for operator history views

@@ -67,7 +67,7 @@ A sign-in session lasts 1 hour. After that, SysNDD signs you out.
 Five, three and one minute before the end, a **Session ending soon** message appears in the top-right corner for a few seconds. Select **Token** when you see it.
 
 ::: {.callout-warning title="Save before your session ends"}
-Unsaved text in an open window is lost when the session ends. Save long synopses before the 1-hour limit, or renew the session first.
+Unsaved text in an open review or status window is kept in your browser when the session ends. Sign in again on the same device with the same account, open the same entity and select **Restore my changes**. Text in other windows is lost. Save long synopses before the 1-hour limit, or renew the session first.
 :::
 
 ## Open your re-review list
@@ -227,7 +227,7 @@ Some entities carry machine-derived terms. The field then shows up to two groups
 - **Confirmed**: terms a person has already confirmed.
 - **Needs confirmation**: machine-derived terms. Select **Confirm** if the source supports the term, or **Remove** if it does not. Saving without a choice leaves the term in place, unconfirmed.
 
-Apply the source-based workflow above to every decision. Confirm a term only when your source states the variant class or mechanism.
+Apply the source-based workflow above to every decision. Confirm a term only when your source states the variant class or mechanism. A confirmation takes effect when you save the review, before a Curator approves it: the public page then shows the term as "Confirmed by a curator".
 
 [Curator]{.role}s and [Administrator]{.role}s may also see a third group, **Suggested — not in the entity**, with candidate terms to accept or dismiss. [GeneReviews and variation suggestions](curator-genereviews-variation.qmd#review-variation-suggestions) describes it.
 
@@ -408,7 +408,7 @@ Curators handle refused entities on **Curation › Manage re-review**; see [Hand
 - **A PMID is not accepted.** Type `PMID:` followed by a number of 5 to 8 digits, for example `PMID:32433956`. A bare number or a link is not accepted.
 - **Save Review fails with "Cannot save review: Synopsis is required" or "Cannot save review: Synopsis must be at least 10 characters".** Write a synopsis of 10 to 5,000 characters before saving; phenotypes or PMIDs alone cannot be saved. The window stays open with your edits, so you can correct the synopsis and save again.
 - **My changes do not show on the entity page.** Saved and submitted changes stay private until a Curator approves them. Check that you selected **Submit entity review** after saving.
-- **I was signed out while editing.** Sessions last 1 hour. The **Session ending soon** message shows only for a few seconds, so it is easy to miss. Renew with **Token** in your user menu before the time in its badge runs out.
+- **I was signed out while editing.** Sessions last 1 hour. The **Session ending soon** message shows only for a few seconds, so it is easy to miss. Renew with **Token** in your user menu before the time in its badge runs out. To get your text back, sign in again with the same account, open the same entity and select **Restore my changes**.
 - **SysNDD says that the entity is not assigned to me.** As a Reviewer you can only change entities in a batch assigned to you, and drafts you wrote. The batch may have been reassigned or finished; ask a Curator.
 - **My list is empty.** You have submitted or refused every assigned entity, or a filter hides every row. Clear the search box and filters; if the list stays empty, select **New batch** to ask for more.
 - **The Submit entity review button is disabled.** You have not saved a review for this entity yet. Open **Edit review** and select **Save Review**, unchanged if nothing needs editing.

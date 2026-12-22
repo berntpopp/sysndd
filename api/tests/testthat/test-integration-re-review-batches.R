@@ -6,6 +6,7 @@
 library(dplyr)
 
 source_curation_write_stack()
+source_api_file("functions/filter-apply.R", local = FALSE)
 source_api_file("services/re-review-query-endpoint-service.R", local = FALSE)
 
 # Everything runs inside the test's own transaction: services that use the
@@ -81,6 +82,121 @@ test_that("a batch keeps its name, and a batch nobody could fill is not created"
   })
 })
 
+test_that("a batch number that is taken twice in a row is a 409, other errors stay errors", {
+  skip_if_missing_curation_schema()
+  test_env <- environment(batch_create)
+  real_insert <- re_review_batch_insert
+  withr::defer(assign("re_review_batch_insert", real_insert, envir = test_env))
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    ids <- seed_entities(conn)
+    attempts <- 0L
+    fail_with <- function(message, times) {
+      attempts <<- 0L
+      assign("re_review_batch_insert", function(...) {
+        attempts <<- attempts + 1L
+        if (attempts <= times) stop(message)
+        real_insert(...)
+      }, envir = test_env)
+    }
+    taken <- "Duplicate entry '7' for key 're_review_batch_info.PRIMARY' [1062]"
+    creators <- list(
+      function() batch_create(by_ids(ids), NULL, "Busy", conn),
+      function() entity_assign(ids, 880002L, "Busy", conn)
+    )
+    for (create in creators) {
+      fail_with(taken, times = 2L)
+      expect_equal(create()$status, 409)
+      expect_equal(attempts, 2L)
+      fail_with("Data too long for column 'batch_name'", times = 2L)
+      expect_error(create(), "Data too long")
+      expect_equal(attempts, 1L)
+    }
+    fail_with(taken, times = 1L)
+    created <- creators[[2L]]()
+    expect_equal(created$status, 200)
+    expect_equal(nrow(batch_rows(conn, created$entry$batch_id)), length(ids))
+  })
+})
+
+test_that("a batch with two Reviewers lists each entity once", {
+  skip_if_missing_curation_schema()
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    ids <- seed_entities(conn)
+    batch <- entity_assign(ids, 880002L, "Shared", conn)$entry$batch_id
+    # The second Reviewer is assigned twice, which nothing in the table forbids.
+    for (user in c(880003L, 880003L)) {
+      curation_insert(conn, "re_review_assignment", user_id = user, re_review_batch = batch)
+    }
+    table <- function(curate = FALSE, refused = FALSE, user = 880003L) {
+      svc_re_review_table_query("", curate, refused, user, conn)
+    }
+    expected <- sort(batch_rows(conn, batch)$re_review_entity_id)
+
+    for (user in 880002:880003) expect_equal(table(user = user)$re_review_entity_id, expected)
+    expect_equal(nrow(table(user = 880001L)), 0L)
+    # Assignment columns are not part of the response.
+    expect_false(any(c("user_id", "assignment_id") %in% names(table())))
+
+    # One row per assignment here, each with the totals of the batch.
+    overview <- svc_re_review_assignment_table_endpoint(conn)
+    overview <- overview[overview$re_review_batch == batch, ]
+    expect_equal(sort(overview$user_id), c(880002L, 880003L, 880003L))
+    expect_false(anyDuplicated(overview$assignment_id) > 0L)
+    expect_equal(as.integer(overview$entity_count), rep(length(ids), 3L))
+
+    DBI::dbExecute(
+      conn, "UPDATE re_review_entity_connect SET re_review_submitted = 1 WHERE re_review_batch = ?",
+      params = list(batch)
+    )
+    expect_equal(table(curate = TRUE)$re_review_entity_id, expected)
+    DBI::dbExecute(
+      conn, "UPDATE re_review_entity_connect SET re_review_refused = 1 WHERE re_review_batch = ?",
+      params = list(batch)
+    )
+    expect_equal(table(refused = TRUE)$re_review_entity_id, expected)
+  })
+})
+
+test_that("the batch overview also lists batches that wait for an assignment", {
+  skip_if_missing_curation_schema()
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    ids <- seed_entities(conn)
+    create <- function(id, name, user = NULL) {
+      batch_create(by_ids(id), user, name, conn)$entry$batch_id
+    }
+    waiting <- create(ids[[1L]], "Waiting")
+    archived <- create(ids[[2L]], "Archived")
+    batch_archive(archived, 880001L, conn)
+    assigned <- create(ids[[2L]], "Assigned", 880002L)
+    finished <- create(ids[[3L]], "Finished")
+    DBI::dbExecute(
+      conn, "UPDATE re_review_entity_connect SET re_review_approved = 1 WHERE re_review_batch = ?",
+      params = list(finished)
+    )
+
+    overview <- svc_re_review_assignment_table_endpoint(conn)
+    expect_named(overview, c(
+      "assignment_id", "user_id", "user_name", "re_review_batch", "batch_name",
+      "re_review_review_saved", "re_review_status_saved", "re_review_submitted",
+      "re_review_approved", "entity_count"
+    ))
+    # The unassigned ones come last.
+    expect_equal(overview$re_review_batch, c(assigned, waiting))
+    expect_equal(overview$user_id, c(880002L, NA))
+    expect_equal(overview$batch_name, c("Assigned", "Waiting"))
+    expect_equal(as.integer(overview$entity_count), c(1L, 1L))
+
+    # The route must send null, not the text "NA", for the missing user.
+    source_lines <- readLines(file.path(get_api_dir(), "endpoints", "re_review_endpoints.R"))
+    route <- grep("@get assignment_table", source_lines, fixed = TRUE)
+    serializers <- grep("@serializer", source_lines, fixed = TRUE)
+    expect_match(source_lines[max(serializers[serializers < route])], 'na="null"', fixed = TRUE)
+  })
+})
+
 test_that("an archived batch is never handed out, reassigned or recalculated", {
   skip_if_missing_curation_schema()
   with_test_db_transaction({
@@ -117,9 +233,36 @@ test_that("an archived batch is never handed out, reassigned or recalculated", {
     res <- mock_res()
     assigned <- svc_re_review_batch_assign(880002L, res, conn)
     expect_equal(assigned$batch_number, second)
+    expect_true(assigned$email_sent)
     svc_re_review_batch_assign(880002L, res, conn)
     expect_equal(res$status, 409)
     expect_equal(batch_archive(2147483647L, 880001L, conn)$status, 404)
+  })
+})
+
+test_that("a mail problem does not undo or hide a stored batch assignment", {
+  skip_if_missing_curation_schema()
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    ids <- seed_entities(conn)
+    batch <- batch_create(by_ids(ids[[1L]]), NULL, "mail", conn)$entry$batch_id
+    res <- mock_res()
+
+    working_mail <- send_noreply_email
+    send_noreply_email <<- function(...) stop("smtp down")
+    result <- tryCatch(
+      svc_re_review_batch_assign(880002L, res, conn),
+      finally = send_noreply_email <<- working_mail
+    )
+
+    expect_equal(res$status, 200L)
+    expect_equal(result$batch_number, batch)
+    expect_false(result$email_sent)
+    expect_equal(result$email_error, "smtp down")
+    expect_match(result$message, "could not be notified")
+    assigned <- DBI::dbGetQuery(conn, "SELECT user_id, re_review_batch FROM re_review_assignment")
+    expect_equal(assigned$re_review_batch, batch)
+    expect_equal(assigned$user_id, 880002L)
   })
 })
 

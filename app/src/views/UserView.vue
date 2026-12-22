@@ -456,8 +456,7 @@ export default {
         );
         this.isEditingProfile = false;
       } catch (e) {
-        const errorMessage = e.response?.data?.error || e.message || 'Failed to update profile.';
-        this.makeToast(errorMessage, 'Error', 'danger');
+        this.makeToast(e, 'Error', 'danger');
       } finally {
         this.isSavingProfile = false;
       }

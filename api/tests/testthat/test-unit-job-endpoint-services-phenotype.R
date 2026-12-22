@@ -60,7 +60,7 @@ test_that("phenotype clustering: duplicate job returns 409 with Location", {
   expect_match(res$headers[["Location"]], "/api/jobs/dup-pheno/status")
 })
 
-test_that("phenotype clustering: cache hit stores a completed job without calling create_job", {
+test_that("phenotype clustering: cache hit stores a completed job without submitting one", {
   local_mocked_bindings(
     has_cache = function(f) function(...) TRUE,
     .package = "memoise"
@@ -76,14 +76,14 @@ test_that("phenotype clustering: cache hit stores a completed job without callin
     store_args <<- list(...)
     tibble::tibble(job_id = "cached-pheno-1")
   }
-  create_job_called <- FALSE
-  env$create_job <- function(...) create_job_called <<- TRUE
+  submit_called <- FALSE
+  env$async_job_service_submit <- function(...) submit_called <<- TRUE
   req <- list(user_id = 7L)
   res <- job_endpoint_fake_res()
 
   out <- env$svc_job_submit_phenotype_clustering(req, res)
 
-  expect_false(create_job_called)
+  expect_false(submit_called)
   expect_equal(res$status, 202)
   expect_equal(out$job_id, "cached-pheno-1")
   expect_equal(store_args$submitted_by, 7L)
@@ -104,21 +104,20 @@ test_that("phenotype clustering: capacity guard (503) then a cache miss under ca
   expect_equal(out$error, "CAPACITY_EXCEEDED")
 
   env$async_job_capacity_exceeded <- function(...) FALSE
-  create_job_params <- NULL
-  env$create_job <- function(operation, params) {
-    create_job_params <<- params
-    list(job_id = "new-pheno-1", status = "accepted", estimated_seconds = 30)
+  submit_args <- NULL
+  env$async_job_service_submit <- function(...) {
+    submit_args <<- list(...)
+    list(job = tibble::tibble(job_id = "new-pheno-1"), duplicate = FALSE)
   }
   res <- job_endpoint_fake_res()
   out <- env$svc_job_submit_phenotype_clustering(req, res)
   expect_equal(res$status, 202)
   expect_equal(res$headers[["Retry-After"]], "5")
   expect_equal(out$job_id, "new-pheno-1")
-  # estimated_seconds is hardcoded to 60 for the new-submit response (matches
-  # the original handler, which does not thread through create_job's value).
   expect_equal(out$estimated_seconds, 60)
   # The worker reads the tables itself; the row stores the request only.
-  expect_equal(create_job_params, list(categories = "Definitive"))
+  expect_setequal(names(submit_args$request_payload), c("categories", "provenance"))
+  expect_equal(submit_args$hash_payload, list(categories = "Definitive"))
 })
 
 test_that("phenotype clustering: admission throttle runs FIRST, before collecting tables", {
@@ -130,9 +129,9 @@ test_that("phenotype clustering: admission throttle runs FIRST, before collectin
     pool_touched <<- TRUE
     stop("DB must not be touched when the throttle blocks")
   }
-  create_job_called <- FALSE
-  env$create_job <- function(...) {
-    create_job_called <<- TRUE
+  submit_called <- FALSE
+  env$async_job_service_submit <- function(...) {
+    submit_called <<- TRUE
     NULL
   }
   env$async_job_submit_admission_guard <- function(req, res) {
@@ -145,5 +144,5 @@ test_that("phenotype clustering: admission throttle runs FIRST, before collectin
   expect_equal(res$status, 429)
   expect_equal(out$error, "RATE_LIMITED")
   expect_false(pool_touched)
-  expect_false(create_job_called)
+  expect_false(submit_called)
 })

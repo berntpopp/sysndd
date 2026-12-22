@@ -15,6 +15,7 @@ import { server } from '@/test-utils/mocks/server';
 import { primeAuth } from '@/test-utils/primeAuth';
 import { buttonIn, dialog, flowStubs, recordWrites } from '@/test-utils/curationFlow';
 import { useAuth } from '@/composables/useAuth';
+import { extractApiErrorMessage } from '@/utils/api-errors';
 import ApproveReview from './ApproveReview.vue';
 import ApproveStatus from './ApproveStatus.vue';
 
@@ -27,6 +28,10 @@ vi.mock('@/composables', () => ({
   useAriaLive: () => ({ message: '', politeness: 'polite', announce }),
 }));
 
+vi.mock('@/router', () => ({
+  default: { push: vi.fn(), currentRoute: { value: { path: '/x', fullPath: '/x' } } },
+}));
+
 const reviewRow = (n: number) => ({
   review_id: 100 + n,
   entity_id: 500 + n,
@@ -35,6 +40,17 @@ const reviewRow = (n: number) => ({
   newest_status: 200 + n,
 });
 const statusRow = (n: number) => ({ status_id: 200 + n, entity_id: 500 + n, symbol: `GENE${n}` });
+
+/** One machine suggestion as the API sends it: every scalar in an array. */
+const suggestionOf = (entityId: number) => ({
+  entity_id: [entityId],
+  vario_id: ['VariO:0508'],
+  modifier_id: [1],
+  vario_name: ['frameshift variation'],
+  state: ['suggested'],
+  max_strength: [1],
+  sources: [],
+});
 
 interface ReadOptions {
   /** Paths that answer 500 until removed. */
@@ -188,6 +204,43 @@ describe('approval page flows', () => {
       expect(modal('review-modal').find('textarea').element.value).toBe('Synopsis of 102');
     });
 
+    it('never offers the variation suggestions of one entity in the review of another', async () => {
+      let releaseFirst = () => {};
+      const first = new Promise<void>((resolve) => (releaseFirst = resolve));
+      const asked: unknown[] = [];
+      serveReads();
+      server.use(
+        http.get('*/api/entity/:id/variation/suggestions', async ({ params }) => {
+          asked.push(params.id);
+          if (params.id !== '501') return HttpResponse.json([]);
+          await first;
+          return HttpResponse.json([suggestionOf(501)]);
+        })
+      );
+      const writes = recordWrites();
+      await mountPage(ApproveReview);
+      // No flushRequests() while an answer is held back: it waits for all of them.
+      const page = wrapper.vm as unknown as Page;
+      page.infoReview(reviewRow(1));
+      await vi.waitFor(() => expect(asked).toEqual(['501']));
+      await buttonIn(modal('review-modal'), 'Cancel').trigger('click');
+      page.infoReview(reviewRow(2));
+      await vi.waitFor(() => expect(asked).toEqual(['501', '502']));
+      await flushRequests(300);
+      expect(modal('review-modal').find('textarea').element.value).toBe('Synopsis of 102');
+      releaseFirst();
+      await flushRequests();
+
+      expect(modal('review-modal').find('[data-testid="variation-zone-suggested"]').exists()).toBe(
+        false
+      );
+      await modal('review-modal').find('textarea').setValue('Edited');
+      await click('review-modal', 'Save Review');
+      expect(writes[0].body).toMatchObject({
+        review_json: { entity_id: 502, variation_ontology: [] },
+      });
+    });
+
     it('asks before closing with edits and keeps them when told to', async () => {
       serveReads();
       await mountPage(ApproveReview);
@@ -206,12 +259,12 @@ describe('approval page flows', () => {
     });
   });
 
-  describe('approving a review', () => {
-    async function openApprove(withStatus: boolean) {
-      await open('infoApproveReview', reviewRow(1));
-      if (withStatus) await modal('approve-modal').find('input').setValue(true);
-    }
+  async function openApprove(withStatus: boolean) {
+    await open('infoApproveReview', reviewRow(1));
+    if (withStatus) await modal('approve-modal').find('input').setValue(true);
+  }
 
+  describe('approving a review', () => {
     it('does not approve the status when the review could not be approved', async () => {
       serveReads();
       const writes = recordWrites(() => ({ status: 500, json: { detail: 'deadlock' } }));
@@ -302,6 +355,141 @@ describe('approval page flows', () => {
       // A dismissed draft is somebody's work: name it, and do not auto-hide.
       expect(toasts('success')[0][0]).toBe(`${summary} Entities with a dismissed row: sysndd:502.`);
       expect(toasts('success')[0][3]).toBe(false);
+    });
+  });
+
+  it.each([
+    ['review', ApproveReview, 'infoReview', reviewRow(1), 'Save Review'],
+    ['status', ApproveReview, 'infoStatus', reviewRow(1), 'Save Status'],
+    ['status', ApproveStatus, 'infoStatus', statusRow(1), 'Save Status'],
+  ] as const)(
+    'offers the typed %s back after the session expired on save',
+    async (kind, view, opener, row, save) => {
+      serveReads();
+      let expired = true;
+      const writes = recordWrites(() =>
+        expired ? { status: 401, json: { error: 'Authentication required' } } : undefined
+      );
+      const text = () => modal(`${kind}-modal`).find('textarea').element.value;
+      await mountPage(view);
+      await open(opener, row);
+      await modal(`${kind}-modal`).find('textarea').setValue('An hour of editing');
+      await click(`${kind}-modal`, save);
+      expect(useAuth().isAuthenticated.value).toBe(false);
+      expect(toasts('warning')).toHaveLength(1);
+      wrapper.unmount();
+
+      expired = false;
+      primeAuth();
+      await mountPage(view);
+      await open(opener, row);
+      expect(text()).not.toBe('An hour of editing');
+      await click(`${kind}-modal`, 'Restore my changes');
+      expect(text()).toBe('An hour of editing');
+      await click(`${kind}-modal`, save);
+      expect(JSON.stringify(writes[1].body)).toContain('An hour of editing');
+
+      await open(opener, row);
+      expect(modal(`${kind}-modal`).text()).not.toContain('Restore my changes');
+    }
+  );
+
+  describe('decided rows', () => {
+    const CONFLICT = 'The row (1) was already approved. Nothing was changed.';
+    /** The queue answers once with three rows, two of one entity, then fails. */
+    function serveQueueOnce(path: string, rows: unknown[]) {
+      let calls = 0;
+      serveReads();
+      server.use(
+        http.get(path, () => {
+          calls += 1;
+          return calls === 1
+            ? HttpResponse.json(rows as never)
+            : HttpResponse.json({ detail: 'database unavailable' }, { status: 503 });
+        })
+      );
+      return () => calls;
+    }
+    const second = { entity_id: 501, symbol: 'GENE1' };
+    const listed = (key: string) =>
+      (wrapper.vm as unknown as Record<string, Array<Record<string, unknown>>>)[key];
+    const reviews = () => listed('items_ReviewTable').map((item) => item.review_id);
+    const statuses = () => listed('items_StatusTable').map((item) => item.status_id);
+
+    it('leave the review queue even when it cannot be reloaded', async () => {
+      serveQueueOnce('*/api/review', [reviewRow(1), { ...second, review_id: 90 }, reviewRow(2)]);
+      recordWrites();
+      await mountPage(ApproveReview);
+      await open('infoDismissReview', reviewRow(2));
+      await confirmDialog('dismiss-modal');
+      expect(reviews()).toEqual([101, 90]);
+
+      // Approving decides the other pending reviews of the entity too.
+      await open('infoApproveReview', reviewRow(1));
+      await confirmDialog('approve-modal');
+      expect(reviews()).toEqual([]);
+    });
+
+    it('leave the status queue even when it cannot be reloaded', async () => {
+      serveQueueOnce('*/api/status', [statusRow(1), { ...second, status_id: 90 }, statusRow(2)]);
+      recordWrites();
+      await mountPage(ApproveStatus);
+      await open('infoDismissStatus', statusRow(2));
+      await confirmDialog('dismiss-modal');
+      expect(statuses()).toEqual([201, 90]);
+
+      await open('infoApproveStatus', statusRow(1));
+      await confirmDialog('approve-modal');
+      expect(statuses()).toEqual([]);
+    });
+
+    it.each([
+      ['review', ApproveReview, 'infoDismissReview', reviewRow(1), '*/api/review', reviews],
+      ['status', ApproveStatus, 'infoDismissStatus', statusRow(1), '*/api/status', statuses],
+    ] as const)(
+      'a %s somebody else decided meanwhile is refused, explained and taken off the list',
+      async (_kind, view, opener, row, path, ids) => {
+        const calls = serveQueueOnce(path, [row, { ...second, review_id: 90, status_id: 90 }]);
+        recordWrites(() => ({ status: 409, json: { title: 'Conflict', detail: CONFLICT } }));
+        await mountPage(view);
+        await open(opener, row);
+        await confirmDialog('dismiss-modal');
+
+        expect(extractApiErrorMessage(toasts('danger')[0][0], '')).toBe(CONFLICT);
+        expect(modal('dismiss-modal')).toBeUndefined();
+        expect(ids()).toEqual([90]);
+        expect(calls()).toBe(2);
+      }
+    );
+
+    it('does not offer to retry a status somebody else decided meanwhile', async () => {
+      serveReads();
+      recordWrites((write) =>
+        write.path.startsWith('/api/status')
+          ? { status: 409, json: { detail: CONFLICT } }
+          : undefined
+      );
+      await mountPage(ApproveReview);
+      await openApprove(true);
+      await confirmDialog('approve-modal');
+
+      expect(String(toasts('danger')[0][0])).toContain(
+        `The review was approved, but the status was not: ${CONFLICT}`
+      );
+      expect(String(toasts('danger')[0][0])).not.toContain('retry');
+      expect(modal('approve-modal')).toBeUndefined();
+    });
+
+    it('keeps the typed text when a save is refused, and reloads the queue behind it', async () => {
+      const calls = serveQueueOnce('*/api/review', [reviewRow(1)]);
+      recordWrites(() => ({ status: 409, json: { detail: CONFLICT } }));
+      await mountPage(ApproveReview);
+      await open('infoReview', reviewRow(1));
+      await modal('review-modal').find('textarea').setValue('Typed text');
+      await click('review-modal', 'Save Review');
+
+      expect(modal('review-modal').find('textarea').element.value).toBe('Typed text');
+      expect(calls()).toBe(2);
     });
   });
 

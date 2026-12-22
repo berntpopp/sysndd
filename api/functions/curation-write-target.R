@@ -60,7 +60,8 @@ curation_is_curator <- function(user_role) {
 #' @inheritParams .re_review_open_rows
 #' @inheritParams curation_row_spec
 #' @param row_id Review or status id the client submitted, or NULL. It breaks
-#'   the tie when the client did not send `re_review_entity_id`.
+#'   the tie when the client did not send `re_review_entity_id`. Among rows that
+#'   are still equal, the one assigned to the caller wins, then the oldest.
 #' @param user_id Integer id of the authenticated user.
 #' @param user_role Role of the authenticated user.
 #' @return Single-row tibble from .re_review_open_rows().
@@ -90,6 +91,10 @@ re_review_find_link <- function(kind, entity_id, row_id, user_id, user_role, con
     if (nrow(matching) > 0L) {
       rows <- matching
     }
+  }
+  own <- rows$assigned_user_id %in% user_id
+  if (any(own)) {
+    rows <- rows[own, , drop = FALSE]
   }
   rows[1L, , drop = FALSE]
 }

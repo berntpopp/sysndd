@@ -448,6 +448,13 @@ test_that("changed mappings, uncovered diseases and failed runs force a full dow
 
   expect_error(.run_refresh(conn, function(...) stop("upstream down")), "upstream down")
   expect_equal(.run_refresh(conn, .stub_obo_200)$status, "success")
+
+  # Mappings built by another version of the rules are not current either.
+  fn_env <- environment(disease_ontology_mapping_refresh_run)
+  withr::defer(assign("DISEASE_MAPPING_LOGIC_VERSION", current_version, envir = fn_env))
+  current_version <- get("DISEASE_MAPPING_LOGIC_VERSION", envir = fn_env)
+  assign("DISEASE_MAPPING_LOGIC_VERSION", "next", envir = fn_env)
+  expect_equal(.run_refresh(conn, .stub_obo_200)$status, "success")
 })
 
 test_that("a release with too few terms leaves index and mappings untouched", {

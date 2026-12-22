@@ -110,6 +110,9 @@ export interface UseReviewData {
    */
   updateRow: (re_review_entity_id: unknown, patch: ReReviewTableRow) => void;
 
+  /** Takes a row that left this queue off the screen without waiting for a reload. */
+  removeRow: (re_review_entity_id: unknown) => void;
+
   // Reset helpers
   resetEntityContext: () => void;
 }
@@ -205,6 +208,10 @@ export function useReviewData(options: UseReviewDataOptions = {}): UseReviewData
     );
   }
 
+  function removeRow(re_review_entity_id: unknown): void {
+    items.value = items.value.filter((row) => row.re_review_entity_id !== re_review_entity_id);
+  }
+
   async function loadPhenotypesList(): Promise<void> {
     const request = phenotypesRequest.begin();
     try {
@@ -252,9 +259,12 @@ export function useReviewData(options: UseReviewDataOptions = {}): UseReviewData
   async function getEntity(entity_input: number | string): Promise<void> {
     const request = entityRequest.begin();
     try {
-      const payload = await listEntities({
-        filter: `equals(entity_id,${entity_input})`,
-      }, { signal: request.signal });
+      const payload = await listEntities(
+        {
+          filter: `equals(entity_id,${entity_input})`,
+        },
+        { signal: request.signal }
+      );
       if (!request.isCurrent()) return;
       const [first] = payload.data as Array<Partial<ReviewEntityInfo>>;
       if (first) {
@@ -370,6 +380,7 @@ export function useReviewData(options: UseReviewDataOptions = {}): UseReviewData
     loadReviewInfo,
     loadStatusInfo,
     updateRow,
+    removeRow,
     resetEntityContext,
   };
 }

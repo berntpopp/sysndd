@@ -9,6 +9,8 @@ export interface LlmConfig {
   current_model: string;
   source: 'admin' | 'env' | 'config' | 'default' | string;
   default_model: string;
+  /** Model stored by an administrator; null when the server configuration decides. */
+  selected_model?: string | null;
   valid: boolean;
   operator_allowed: boolean;
   warning: string | null;
@@ -89,6 +91,7 @@ export interface CachedSummary {
   prompt_version: string;
   summary_json: Record<string, unknown>;
   tags: string[] | null;
+  /** False: a proposed replacement for the published summary of this cluster. */
   is_current: boolean;
   validation_status: ValidationStatus;
   created_at: string;
@@ -178,5 +181,6 @@ export interface ValidationUpdateResponse {
  */
 export interface ModelUpdateResponse {
   success: boolean;
-  current_model: string;
+  message: string;
+  model: string;
 }

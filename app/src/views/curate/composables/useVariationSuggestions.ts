@@ -39,6 +39,7 @@ import {
   type VariationSuggestionSort,
   type VariationSuggestionState,
 } from '@/api/curate_variation';
+import { extractApiErrorMessage } from '@/utils/api-errors';
 
 export interface VariationSuggestionFilters {
   state: VariationSuggestionState | null;
@@ -157,7 +158,7 @@ export default function useVariationSuggestions(options: UseVariationSuggestions
     } catch (error) {
       rows.value = [];
       total.value = 0;
-      reportError(error instanceof Error ? error.message : 'Could not load suggestions.');
+      reportError(extractApiErrorMessage(error, 'Could not load suggestions.'));
     } finally {
       loading.value = false;
     }
@@ -218,7 +219,7 @@ export default function useVariationSuggestions(options: UseVariationSuggestions
       lastResult.value = result;
       return result;
     } catch (error) {
-      reportError(error instanceof Error ? error.message : `Could not ${action} the selection.`);
+      reportError(extractApiErrorMessage(error, `Could not ${action} the selection.`));
       return null;
     } finally {
       loading.value = false;

@@ -36,6 +36,7 @@ import * as d3 from 'd3';
 
 // Typed API client (W5)
 import { getVariantCorrelation } from '@/api/variant';
+import { escapeHtml } from '@/utils/escapeHtml';
 import { variantCorrelationLink } from './correlogramLinks';
 
 export default {
@@ -87,8 +88,8 @@ export default {
       const margin = {
         top: 20,
         right: 50,
-        bottom: 210, // rotated 12 px category names (longest ~29 characters)
-        left: 220,
+        bottom: 240, // rotated 12 px category names (longest 42 characters)
+        left: 240,
       };
       const data = this.itemsMatrix;
 
@@ -178,7 +179,7 @@ export default {
         const scrollTop = window.scrollY || document.documentElement.scrollTop;
 
         tooltip
-          .html(`R: ${d.value}<br>(${d.x} &<br>${d.y})`)
+          .html(`R: ${d.value}<br>(${escapeHtml(d.x)} &amp;<br>${escapeHtml(d.y)})`)
           .style('left', `${event.pageX - containerRect.left - scrollLeft + 15}px`)
           .style('top', `${event.pageY - containerRect.top - scrollTop + 15}px`);
       };

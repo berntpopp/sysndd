@@ -3,6 +3,7 @@
 
 library(testthat)
 
+source_api_file("functions/backup-restore-filter.R", local = FALSE)
 source_api_file("functions/backup-functions.R", local = FALSE)
 `%||%` <- rlang::`%||%`
 
@@ -39,6 +40,29 @@ test_that("a truncated archive is refused before the database is touched", {
   expect_false(result$success)
   expect_match(result$error, "nothing was restored")
   expect_false(file.exists(replayed))
+})
+
+test_that("a .sql dump without its closing line is refused before the database is touched", {
+  replayed <- withr::local_tempfile()
+  local_command("mysql", sprintf("cat > '%s'", replayed))
+  rows <- sprintf("INSERT INTO t VALUES (%d, '-- Dump \u00e4 completed');", 1:2000)
+  whole <- withr::local_tempfile(fileext = ".sql")
+
+  for (end in c("-- Dump completed on 2026-01-01  0:00:00", "-- Dump completed")) {
+    writeLines(c(rows, end), whole)
+    expect_true(execute_restore(fake_db, whole)$success)
+  }
+  expect_length(readLines(replayed), 2001)
+  unlink(replayed)
+
+  # Cut off between two statements, so what is left is valid SQL. And an empty file.
+  for (kept in list(rows, character(0))) {
+    writeLines(kept, whole)
+    result <- execute_restore(fake_db, whole)
+    expect_false(result$success)
+    expect_match(result$error, "nothing was restored")
+    expect_false(file.exists(replayed))
+  }
 })
 
 test_that("a pipeline whose gunzip fails counts as failed", {

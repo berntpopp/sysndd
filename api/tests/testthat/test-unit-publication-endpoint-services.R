@@ -340,7 +340,7 @@ test_that("async submit returns 202 with Location/Retry-After and the job body o
   seen_args <- NULL
   out <- svc_publication_pubtator_update_submit(
     list(), res, "epilepsy", 10L, FALSE, "hash123",
-    submit_fn = function(job_type, request_payload, hash_payload) {
+    submit_fn = function(job_type, request_payload, hash_payload, ...) {
       seen_args <<- list(operation = job_type, params = request_payload, identity = hash_payload)
       list(job = tibble::tibble(job_id = "job-abc", status = "queued"), duplicate = FALSE)
     }
