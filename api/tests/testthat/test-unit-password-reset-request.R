@@ -22,7 +22,6 @@ library(tibble)
 library(dplyr)
 suppressWarnings(suppressMessages({
   library(jose)
-  library(openssl) # provides bare md5() used by the token hash
 }))
 
 # --- Source the units under test -------------------------------------------
@@ -35,6 +34,7 @@ source_if <- function(rel) {
   }
   stop(sprintf("could not locate %s from %s", rel, getwd()))
 }
+source_if("core/security.R") # JWT_PURPOSE_PASSWORD_RESET
 source_if("functions/user-endpoint-helpers.R")
 source_if("functions/account-helpers.R") # is_valid_email()
 source_if("functions/email-templates.R") # email_password_reset()

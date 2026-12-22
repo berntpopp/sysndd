@@ -27,14 +27,13 @@ test_that("assert_not_targeting_admin blocks a non-admin caller on admin targets
   expect_true(assert_not_targeting_admin("Administrator", c("Administrator")))
 })
 
-test_that("all three role-mutation paths use the admin-target guard", {
+test_that("role-mutation paths use the admin-target guard", {
   us <- paste(readLines(file.path(get_api_dir(), "services", "user-service.R"),
                         warn = FALSE), collapse = "\n")
   ue <- paste(readLines(file.path(get_api_dir(), "endpoints", "user_endpoints.R"),
                         warn = FALSE), collapse = "\n")
-  # user-service.R: helper definition + calls in user_update_role and
-  # user_bulk_assign_role => >= 3 references.
-  expect_gte(length(gregexpr("assert_not_targeting_admin", us)[[1]]), 3)
+  # user-service.R: helper definition + call in user_bulk_assign_role.
+  expect_gte(length(gregexpr("assert_not_targeting_admin", us)[[1]]), 2)
   # Every account-mutating endpoint that a Curator can reach guards admin
   # targets: change_role, /user/approval, and bulk_approve (Codex PR-2 LOW-2).
   expect_gte(length(gregexpr("assert_not_targeting_admin", ue)[[1]]), 3)

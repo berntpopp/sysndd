@@ -11,6 +11,7 @@ library(jose)
 
 # Source dependencies
 source_api_file("core/errors.R", local = FALSE)
+source_api_file("core/security.R", local = FALSE)
 source_api_file("services/auth-service.R", local = FALSE)
 
 # =============================================================================

@@ -4,7 +4,8 @@
 #### Split from helper-functions.R in v11.0 phase D2.
 ####
 #### Dependencies (loaded by start_sysndd_api.R):
-####   blastula (compose_email, md, smtp_send, creds_envvar)
+####   blastula (compose_email, md, creds_envvar)
+####   mail_send_blocking(), mail_send_background() (functions/mail-transport.R)
 ####   htmltools (HTML)
 ####   dw config object (mail settings)
 
@@ -191,9 +192,15 @@ generate_initials <- function(first_name, family_name) {
 #'   goes only to the recipient.
 #' @param html_content Logical. If TRUE, email_body is treated as complete HTML.
 #'   If FALSE (default), email_body is treated as markdown/plain text.
+#' @param background Logical. FALSE (default) waits, for a bounded time, until
+#'   the mail server has accepted the message and raises an error otherwise.
+#'   TRUE returns at once and delivers from the event loop; public routes use it
+#'   so a slow mail server cannot stall the API (see mail-transport.R).
+#' @param on_failure Function called with a reason when a background delivery
+#'   fails.
 #'
 #' @return
-#' A character string indicating that the email has been sent.
+#' A character string indicating that the email has been sent (or queued).
 #'
 #' @examples
 #' send_noreply_email(
@@ -207,10 +214,12 @@ send_noreply_email <- function(
   email_subject,
   email_recipient,
   email_blind_copy = NULL,
-  html_content = FALSE
+  html_content = FALSE,
+  background = FALSE,
+  on_failure = function(reason) logger::log_error("Email delivery failed: {reason}")
 ) {
   # Defense-in-depth: this is the single choke point every outbound account email
-  # passes through, so validate the transport headers here before smtp_send().
+  # passes through, so validate the transport headers here before the message is sent.
   # is_valid_email() is scalar-only, NA-safe, control-char-free and anchored, so
   # it rejects both SMTP header injection (CR/LF) AND SMTP recipient grammar such
   # as `<a@b.com> NOTIFY=SUCCESS` that a legacy/admin-edited row (predating the
@@ -258,19 +267,24 @@ send_noreply_email <- function(
     )
   }
 
-  suppressMessages(email %>%
-    smtp_send(
-      from = "noreply@sysndd.org",
-      subject = email_subject,
-      to = email_recipient,
-      bcc = email_blind_copy,
-      credentials = creds_envvar(
-        pass_envvar = "SMTP_PASSWORD",
-        user = dw$mail_noreply_user,
-        host = dw$mail_noreply_host,
-        port = dw$mail_noreply_port,
-        use_ssl = dw$mail_noreply_use_ssl
-      )
-    ))
+  message_args <- list(
+    email = email,
+    from = "noreply@sysndd.org",
+    to = email_recipient,
+    subject = email_subject,
+    bcc = email_blind_copy,
+    credentials = creds_envvar(
+      pass_envvar = "SMTP_PASSWORD",
+      user = dw$mail_noreply_user,
+      host = dw$mail_noreply_host,
+      port = dw$mail_noreply_port,
+      use_ssl = dw$mail_noreply_use_ssl
+    )
+  )
+  if (isTRUE(background)) {
+    do.call(mail_send_background, c(message_args, list(on_failure = on_failure)))
+  } else {
+    do.call(mail_send_blocking, message_args)
+  }
   return("Request mail send!")
 }

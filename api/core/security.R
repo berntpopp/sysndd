@@ -157,3 +157,18 @@ upgrade_password <- function(pool, user_id, password_plaintext) {
     return(FALSE)
   })
 }
+
+# Value of the `purpose` claim in password-reset links.
+JWT_PURPOSE_PASSWORD_RESET <- "password_reset"
+
+#' Is this decoded token a session token?
+#'
+#' Session and special-purpose tokens are signed with the same key, so the
+#' signature alone does not tell them apart. Session tokens carry no `purpose`
+#' claim; anything that has one is only good for that purpose.
+#'
+#' @param claims Decoded JWT claims.
+#' @return TRUE when the token may authenticate a request.
+jwt_is_session <- function(claims) {
+  is.null(claims$purpose)
+}

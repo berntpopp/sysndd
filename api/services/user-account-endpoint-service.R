@@ -35,63 +35,49 @@ svc_user_fetch_for_approval <- function(user_id_approval) {
 #' @param status_approval Logical: `TRUE` approves, `FALSE` rejects.
 #' @return List response body.
 svc_user_approval_apply <- function(req, res, user_table, user_id_approval, status_approval) {
-  # Early return: already approved
-  if (as.logical(user_table$approved[1])) {
+  already_active <- function() {
     res$status <- 409
-    return(list(error = "User account already active."))
+    list(error = "User account already active.")
+  }
+
+  if (user_table$approved[1] %in% 1) {
+    return(already_active())
   }
 
   # Handle rejection (simpler path first)
-  if (!status_approval) {
-    db_execute_statement(
-      "DELETE FROM user WHERE user_id = ?",
+  if (!isTRUE(status_approval)) {
+    # The account may have been approved since the caller looked it up, so the
+    # condition is repeated in the statement that deletes it.
+    deleted <- db_execute_statement(
+      "DELETE FROM user WHERE user_id = ? AND COALESCE(approved, 0) <> 1",
       list(user_id_approval)
     )
+    if (deleted == 0) {
+      return(already_active())
+    }
     log_info("User rejected and deleted: user_id={user_id_approval}, by={req$user_id}")
     return(list(message = "User application rejected.", user_id = user_id_approval))
   }
 
   # Handle approval
-  user_password <- random_password()
-  user_initials <- generate_initials(
-    user_table$first_name,
-    user_table$family_name
-  )
+  credential <- svc_user_new_credential()
+  approval <- db_with_transaction(function(txn_conn) {
+    user <- svc_user_lock_for_approval(user_id_approval, txn_conn)
+    if (nrow(user) == 0 || user$approved[1] %in% 1) {
+      return(NULL)
+    }
+    svc_user_grant_access(user, credential, txn_conn, reissue_password = TRUE)
+  }, pool_obj = pool)
 
-  # Hash password with Argon2id before storing
-  hashed_password <- hash_password(user_password)
-
-  # Update user approval status, password, and abbreviation
-  user_update(user_id_approval, list(approved = 1, abbreviation = user_initials))
-  user_update_password(user_id_approval, hashed_password)
+  if (is.null(approval)) {
+    return(already_active())
+  }
 
   # Sanitize the stored user_name before logging: a legacy row predating the
   # signup control-char guard could otherwise forge log lines (#535 S8).
   log_info("User approved: user_id={user_id_approval}, user_name={sanitize_log_value(user_table$user_name)}, by={req$user_id}")
 
-  # Generate and send email with error handling
-  email_result <- tryCatch({
-    email_html <- email_account_approved(
-      user_name = user_table$user_name,
-      temp_password = user_password,
-      login_url = paste0(dw$base_url, "/Login")
-    )
-
-    # The approval email carries the temporary password; deliver it to the USER
-    # ONLY. BCCing it to the shared curator mailbox would let any reader there
-    # sign in as the newly approved user (#535 S8).
-    send_noreply_email(
-      email_body = email_html,
-      email_subject = "Welcome to SysNDD - Your Account Has Been Approved!",
-      email_recipient = user_table$email,
-      html_content = TRUE
-    )
-
-    list(success = TRUE)
-  }, error = function(e) {
-    log_error("Email send failed for user_id={user_id_approval}: {e$message}")
-    list(success = FALSE, error = e$message)
-  })
+  email_result <- svc_user_send_approval_email(approval)
 
   # Return response with email status
   if (email_result$success) {
@@ -140,49 +126,54 @@ svc_user_change_role <- function(req, res, user_id_role, role_assigned) {
 
 #' Delete a user account by id.
 #'
-#' Behind `DELETE /api/user/delete` (Administrator-only; no admin-target
-#' shield needed since only Administrators can reach this route).
+#' Behind `DELETE /api/user/delete` (Administrator-only). Like bulk delete, it
+#' refuses Administrator targets, so an admin cannot remove another admin or
+#' themselves by accident; change the role first. Published About page versions
+#' stay (the foreign key clears their author); the user's own draft goes.
 #'
+#' @param req Plumber request (needs `req$user_id` for the audit log line).
 #' @param res Plumber response (mutated on every non-200 path).
 #' @param user_id Target user id (character/integer, as received from Plumber).
 #' @return List response body.
-svc_user_delete <- function(res, user_id) {
-  user_id <- as.integer(user_id)
+svc_user_delete <- function(req, res, user_id) {
+  user_id <- suppressWarnings(as.integer(user_id))
 
-  if (!is.numeric(user_id) || user_id <= 0) {
+  if (length(user_id) != 1L || is.na(user_id) || user_id <= 0) {
     res$status <- 400
     return(list(error = "Invalid user_id provided."))
   }
 
-  # Check if user exists
-  exist_result <- db_execute_query(
-    "SELECT COUNT(*) as count FROM user WHERE user_id = ?",
+  target <- db_execute_query(
+    "SELECT user_role FROM user WHERE user_id = ?",
     list(user_id)
   )
 
-  if (exist_result$count == 0) {
+  if (nrow(target) == 0) {
     res$status <- 404
     return(list(error = "User not found."))
   }
 
-  # Delete user
-  delete_result <- tryCatch(
-    {
-      db_execute_statement(
-        "DELETE FROM user WHERE user_id = ?",
-        list(user_id)
-      )
-    },
+  if ("Administrator" %in% target$user_role) {
+    res$status <- 403
+    return(list(error = "Cannot delete an Administrator account. Change the role first."))
+  }
+
+  deleted <- tryCatch(
+    db_with_transaction(function(txn_conn) {
+      svc_user_delete_rows(user_id, txn_conn)
+    }, pool_obj = pool),
     error = function(e) {
+      log_error("User delete failed for user_id={user_id}: {conditionMessage(e)}")
       NULL
     }
   )
 
-  if (is.null(delete_result)) {
+  if (is.null(deleted)) {
     res$status <- 500
     return(list(error = "Failed to delete user."))
   }
 
+  log_info("User deleted: user_id={user_id}, by={req$user_id}")
   list(message = "User successfully deleted.")
 }
 
@@ -234,59 +225,57 @@ svc_user_update_details <- function(req, res) {
   }
 
   # Build updates list for user_update
-  fields_to_update <- names(user_details)[names(user_details) != "user_id"]
-  updates <- user_details[fields_to_update]
+  updates <- user_details[!names(user_details) %in% c("user_id", "password", "user_password_hash")]
+  # Checked here as well, because the transaction would turn the 400 into a 500.
+  assert_user_update_fields(updates)
+  approving <- identical(updates$approved, 1)
 
-  result <- tryCatch(
+  # Field changes, approval and temporary password belong together: committing
+  # `approved` first would leave an active account without a password whenever a
+  # later step fails.
+  approval <- NULL
+  failure <- tryCatch(
     {
-      user_update(user_details$user_id, updates)
-      TRUE
+      approval <- db_with_transaction(function(txn_conn) {
+        user_update(user_details$user_id, updates, conn = txn_conn)
+        if (!approving) {
+          return(NULL)
+        }
+        user <- svc_user_lock_for_approval(user_details$user_id, txn_conn)
+        if (nrow(user) == 0 || svc_user_has_value(user$password)) {
+          return(NULL)
+        }
+        svc_user_grant_access(user, svc_user_new_credential(), txn_conn)
+      }, pool_obj = pool)
+      NULL
     },
-    error = function(e) {
-      list(error = e$message)
-    }
+    error = conditionMessage
   )
 
-  if (is.list(result) && !is.null(result$error)) {
-    res$status <- 500
-    return(list(error = paste("Failed to update user details:", result$error)))
-  }
-
-  if (!is.null(user_details$approved) && user_details$approved == 1) {
-    user_table <- pool %>%
-      tbl("user") %>%
-      collect() %>%
-      dplyr::filter(user_id == user_details$user_id) %>%
-      dplyr::select(first_name, family_name, email, password)
-
-    if (nrow(user_table) > 0) {
-      if (is.null(user_table$password) || user_table$password == "") {
-        user_password <- random_password()
-        user_initials <- generate_initials(user_table$first_name, user_table$family_name)
-
-        # Hash password with Argon2id before storing
-        hashed_password <- hash_password(user_password)
-        user_update_password(user_details$user_id, hashed_password)
-        user_update(user_details$user_id, list(abbreviation = user_initials))
-
-        # Generate professional HTML email using template
-        email_html <- email_account_approved(
-          user_name = paste(user_table$first_name, user_table$family_name),
-          temp_password = user_password,
-          login_url = paste0(dw$base_url, "/Login")
-        )
-
-        # Temporary-password email goes to the USER ONLY (never BCC the shared
-        # curator mailbox with a credential — see #535 S8).
-        send_noreply_email(
-          email_body = email_html,
-          email_subject = "Welcome to SysNDD - Your Account Has Been Approved!",
-          email_recipient = user_table$email,
-          html_content = TRUE
-        )
-      }
+  if (!is.null(failure)) {
+    conflict <- user_duplicate_message(failure)
+    if (!is.null(conflict)) {
+      res$status <- 400
+      return(list(error = conflict))
     }
+    res$status <- 500
+    return(list(error = paste("Failed to update user details:", failure)))
   }
 
-  list(message = "User details updated successfully.")
+  if (is.null(approval)) {
+    return(list(message = "User details updated successfully."))
+  }
+
+  email_result <- svc_user_send_approval_email(approval)
+  if (email_result$success) {
+    return(list(message = "User details updated successfully.", email_sent = TRUE))
+  }
+  list(
+    message = paste(
+      "User details updated and account approved, but the email with the temporary",
+      "password could not be delivered. Please contact the user manually."
+    ),
+    email_sent = FALSE,
+    email_error = email_result$error
+  )
 }

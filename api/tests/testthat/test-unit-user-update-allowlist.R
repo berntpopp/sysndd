@@ -26,14 +26,15 @@ test_that("user_update rejects injection + unknown field names (before touching 
 })
 
 test_that("user_update allowlist covers writable columns and excludes PK/password/created_at", {
-  skip_if_not(exists("user_update"))
-  body <- paste(deparse(body(user_update)), collapse = " ")
-  expect_true(grepl("allowed_user_cols", body))
   for (col in c("user_role", "email", "approved", "password_reset_date")) {
-    expect_true(grepl(col, body), info = paste("writable column missing:", col))
+    expect_true(assert_user_update_fields(stats::setNames(list("x"), col)), info = col)
   }
-  # password fields are stripped earlier; PK + created_at must not be writable.
-  expect_false(grepl('"user_id"', body, fixed = TRUE))
-  expect_false(grepl('"created_at"', body, fixed = TRUE))
-  expect_false(grepl('"password"', body, fixed = TRUE))
+  # password fields are stripped earlier; PK, created_at and session_epoch must
+  # not be writable.
+  for (col in c("user_id", "created_at", "password", "session_epoch")) {
+    expect_error(
+      assert_user_update_fields(stats::setNames(list("x"), col)),
+      class = "error_400", info = col
+    )
+  }
 })
