@@ -118,49 +118,17 @@ import { required, min, max } from '@vee-validate/rules';
 import useToast from '@/composables/useToast';
 import { useAuth } from '@/composables/useAuth';
 import { authenticate, signin } from '@/api/auth';
-import { isApiError } from '@/api/client';
+import { extractApiErrorMessage } from '@/utils/api-errors';
+import { loginRedirectTarget } from '@/router/signInRedirect';
 
 /**
- * Extract a human-readable string from an error thrown by the typed
- * api/auth helpers. v11.1 finish-hardening fix #2: the catch handlers
- * previously passed the raw `AxiosError` object to `makeToast`, which
- * rendered as `[object Object]` (or the bare class name) in the toast
- * body. Prefer, in order:
- *
- *   1. The API's response body string (handler returns `"User or password
- *      wrong."` for a 401).
- *   2. A `.message` field on a JSON error envelope (`{ message: '...' }`).
- *   3. The Error.message (network failures, validation throws).
- *   4. A generic "Authentication failed." fallback.
- *
- * Returns a string in every case so the caller can pass it to `makeToast`
- * without an additional unwrap step.
+ * Text for the alert beside the form. The sign-in endpoints answer some failures
+ * with a plain string ("User or password wrong.") and others with a problem body.
  */
 function describeAuthError(err, fallback = 'Authentication failed.') {
-  if (isApiError(err)) {
-    const data = err.response && err.response.data;
-    if (typeof data === 'string' && data.length > 0) {
-      return data;
-    }
-    if (
-      data &&
-      typeof data === 'object' &&
-      typeof data.message === 'string' &&
-      data.message.length > 0
-    ) {
-      return data.message;
-    }
-    if (typeof err.message === 'string' && err.message.length > 0) {
-      return err.message;
-    }
-  }
-  if (err instanceof Error && typeof err.message === 'string' && err.message.length > 0) {
-    return err.message;
-  }
-  if (typeof err === 'string' && err.length > 0) {
-    return err;
-  }
-  return fallback;
+  const body = err?.response?.data;
+  if (typeof body === 'string' && body.length > 0) return body;
+  return extractApiErrorMessage(err, fallback) || fallback;
 }
 
 // Define validation rules globally
@@ -230,9 +198,12 @@ export default {
     },
   },
   mounted() {
-    // If the Login view is reached while still authenticated, clear the
-    // session before showing the form (matches the pre-refactor behaviour).
-    if (this.auth.isAuthenticated.value) {
+    // An expired session ends here and the form stays open: this is where the
+    // route guards send the user to sign in again. Opening Login with a session
+    // that is still valid signs the user out.
+    if (this.auth.isExpired.value) {
+      this.auth.logout();
+    } else if (this.auth.isAuthenticated.value) {
       this.doUserLogOut();
     }
     this.loading = false;
@@ -282,7 +253,7 @@ export default {
           },
         });
         this.auth.login(token, userPayload);
-        this.$router.push('/');
+        this.$router.push(loginRedirectTarget(this.$route?.query?.redirect));
       } catch (e) {
         // v11.1 finish-hardening fix #2: same anti-pattern as loadJWT — pass
         // a readable string to makeToast so the user sees the API's actual
