@@ -103,7 +103,7 @@ See `documentation/09-deployment.qmd` for details.
 #### Search, filters and statistics
 
 - The filter of the list endpoints treats values as plain text, ignores upper and lower case and accents, and answers HTTP 400 with an explanation if it cannot read the filter. Until now it skipped the parts it did not understand and returned too many rows. A quoted value may contain commas, for example `any(disease_ontology_name,'Epilepsy, early onset')`. A search field that contains only spaces does not filter.
-- A filter has a maximum size: 32,768 characters, 100 clauses, about 200 values in a search over all columns and 4000 values in a named column. A larger one gives HTTP 400. Long lists of identifiers can be stored with `/api/hash/create`.
+- A filter has a maximum size: 32,768 characters, 100 clauses, about 200 values in a search over all columns and 4000 values in a named column. One value can have 5,000 characters. A larger one gives HTTP 400. Long lists of identifiers can be stored with `/api/hash/create`.
 - A date in a filter stands for the whole day. `equals(entry_date,2020-01-01)` finds every entity of that day, `lessOrEqual` includes the day and `greaterThan` starts with the next one. Times may end in `Z`.
 - An unknown `page_after`, an invalid `page_size` and an unknown filter or sort column give HTTP 400 on all list endpoints instead of a wrong page or HTTP 500.
 - Phenotype and variant counts, and the variation filter of the entity table, include annotations recorded as present, variable or rare. Terms recorded as absent or uncertain are no longer counted. Selecting a bar lists the same entities that the bar counts. For curators to confirm: the tables `/api/phenotype/entities/browse` and `/api/variant/browse` still show and find terms recorded as absent or uncertain. The modifier is part of the value there (`5-HP:0001250` means absent), while a search for the bare term finds every modifier.
@@ -157,7 +157,7 @@ See `documentation/09-deployment.qmd` for details.
 - Approving a user keeps a password they already set, on every approval route, and the e-mail then says so without containing one. Before, single approval replaced the password, and bulk approval sent nothing.
 - `PUT /api/re_review/batch/assign` answers with `user_name`, `email_sent` and, after a failure, `email_error`.
 - `PUT /api/user/approval` refuses to reject (delete) an Administrator account with HTTP 403.
-- An uncompressed `.sql` backup must end with `-- Dump completed`; a file that was cut off is refused.
+- A backup must end with `-- Dump completed`; a dump that was cut off is refused, also when it is a valid `.sql.gz` file.
 - Bulk approval returns `email_failed`, the names of approved users whose e-mail could not be sent. A failed e-mail no longer undoes the approval.
 - Sign-up and password-reset e-mails are sent in the background. A mail that runs into its time limit is tried once more. Neither the answer to a reset request nor the next request takes longer for an address that has an account.
 - A log filter that cannot be applied gives HTTP 400 instead of unfiltered rows.

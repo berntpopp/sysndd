@@ -425,4 +425,3 @@ gen_network_edges <- function(
   # Return structured result
   result
 }
-

@@ -12,12 +12,15 @@ source_api_file("functions/backup-functions.R", local = FALSE)
 
 dump_fixture <- function(name) testthat::test_path("fixtures", "dumps", name)
 
+# Filters part of a dump. The closing line is added, because the filter needs it.
 filter_lines <- function(lines, args = character()) {
-  input <- withr::local_tempfile(lines = lines)
-  suppressWarnings(system2(
+  end <- "-- Dump completed"
+  input <- withr::local_tempfile(lines = c(lines, end))
+  output <- suppressWarnings(system2(
     "awk", c(args, "-f", shQuote(.backup_restore_filter_path()), shQuote(input)),
     stdout = TRUE, stderr = FALSE
   ))
+  output[output != end]
 }
 
 test_that("dumps of both tools restore the rows and the generated columns", {
@@ -74,6 +77,14 @@ test_that("a dump that cannot be converted is refused before the client starts",
     expect_false(result$success)
     expect_match(result$error, "nothing was changed: restore filter: .*zz_restore_generated")
   }
+  # The dump tool died between two statements, and gzip closed the file correctly.
+  incomplete <- withr::local_tempfile(fileext = ".sql.gz")
+  con <- gzfile(incomplete, "w")
+  writeLines(grep("^-- Dump completed", dump, value = TRUE, invert = TRUE), con)
+  close(con)
+  result <- execute_restore(db, incomplete)
+  expect_false(result$success)
+  expect_match(result$error, "nothing was changed: restore filter: .*Dump completed")
   expect_false(file.exists(called))
 })
 

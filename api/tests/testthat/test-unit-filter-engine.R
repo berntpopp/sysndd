@@ -398,3 +398,14 @@ test_that("stored hash values cannot become code", {
     expect_bad_request("equals(hash,abc123)", "Invalid filter/sort column token")
   })
 })
+
+test_that("a value too long for R's parser is a bad request, a long one works", {
+  data <- tibble::tibble(name = c("a", strrep("\u00e9", 5000)))
+  filter_by <- function(value) {
+    apply_filter_expressions(
+      data, generate_filter_expressions(sprintf("equals(name,%s)", value))
+    )
+  }
+  expect_equal(nrow(filter_by(strrep("\u00e9", 5000))), 1L)
+  expect_error(filter_by(strrep("\u00e9", 5001)), class = "error_400")
+})

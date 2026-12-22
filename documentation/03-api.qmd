@@ -220,7 +220,7 @@ How values are read:
   `or(equals(symbol,CHD8),equals(symbol,MECP2))`. `not` keeps rows that match none of its clauses.
 - A filter that cannot be read, an unknown operation and an unknown column give HTTP 400 with an
   explanation. No part of a filter is skipped.
-- A filter can be 32,768 characters long and have 100 clauses. There is also a limit on the work:
+- A filter can be 32,768 characters long and have 100 clauses. One value can have 5,000 characters. There is also a limit on the work:
   about 200 values when you search `any` or `all` columns, 4000 when you name the column, and 10
   clauses on `vario_id` or `hash`. A larger filter gives HTTP 400. Store a long list of identifiers with
   `/api/hash/create` and use `equals(hash,...)`.

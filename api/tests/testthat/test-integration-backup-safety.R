@@ -28,10 +28,10 @@ test_that("a truncated archive is refused before the database is touched", {
   replayed <- withr::local_tempfile()
   local_command("mysql", sprintf("cat > '%s'", replayed))
   whole <- withr::local_tempfile(fileext = ".sql.gz")
-  write_gzip(whole, sprintf("INSERT INTO t VALUES (%d, '%s');", 1:5000, "x"))
+  write_gzip(whole, c(sprintf("INSERT INTO t VALUES (%d, '%s');", 1:5000, "x"), "-- Dump completed"))
 
   expect_true(execute_restore(fake_db, whole)$success)
-  expect_length(readLines(replayed), 5000)
+  expect_length(readLines(replayed), 5001)
   unlink(replayed)
 
   damaged <- withr::local_tempfile(fileext = ".sql.gz")

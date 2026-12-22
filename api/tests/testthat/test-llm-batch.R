@@ -348,6 +348,11 @@ test_that("rejecting a regenerated summary leaves the published one alone", {
   expect_equal(env$update_validation_status(ids[[2]], "rejected"), "updated")
   expect_equal(env$published(), "Generated summary")
   expect_equal(env$rows()$is_current, c(1, 0))
+
+  # The rejection can be taken back while the proposal is still the newest one.
+  expect_equal(env$update_validation_status(ids[[2]], "validated"), "updated")
+  expect_equal(env$rows()$is_current, c(0, 1))
+  expect_equal(env$update_validation_status(ids[[1]], "validated"), "superseded")
 })
 
 test_that("a key that Gemini calls invalid stops the batch after one call", {

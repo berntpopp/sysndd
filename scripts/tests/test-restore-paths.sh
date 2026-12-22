@@ -43,6 +43,8 @@ view='/*!50013 DEFINER=`app`@`10.0.%` SQL SECURITY INVOKER */'
 { cat "$FIXTURE"; echo "$view"; } | gzip >"$WORK/good.sql.gz"
 { sed 's/) STORED,$/) VIRTUAL,/' "$FIXTURE"; } | gzip >"$WORK/unsupported.sql.gz"
 head -c 400 "$WORK/good.sql.gz" >"$WORK/cut.sql.gz"
+# The dump tool died between two statements, and gzip closed the file correctly.
+grep -v '^-- Dump completed' "$FIXTURE" | gzip >"$WORK/incomplete.sql.gz"
 
 export PATH="$WORK/bin:$PATH" RESTORED_SQL="$WORK/restored.sql" DUMP_FILE
 
@@ -65,7 +67,7 @@ for path in restore_make restore_mcp_local; do
   if grep -q '`app`' "$RESTORED_SQL"; then fail "$path: kept the DEFINER of the source server"; fi
   grep -q 'SQL SECURITY INVOKER' "$RESTORED_SQL" || fail "$path: lost SQL SECURITY"
 
-  for bad in unsupported cut; do
+  for bad in unsupported cut incomplete; do
     DUMP_FILE="$WORK/$bad.sql.gz"
     rm -f "$RESTORED_SQL"
     if "$path" >"$WORK/output" 2>&1; then fail "$path: accepted the $bad dump"; fi

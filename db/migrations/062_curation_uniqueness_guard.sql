@@ -36,7 +36,8 @@
 --
 --   SELECT * FROM curation_uniqueness_repair_log ORDER BY entity_id;
 --
--- If the older row was the right one, approve it again in the curation UI.
+-- If the older row was the right one, open the entity, enter that content again and
+-- approve the new draft. The cleared row stays approved, so it cannot be approved again.
 --
 -- RE-RUNNABLE: MySQL commits DDL statement by statement, so this file may be
 -- started again from any point. The repair (log + clear) is one transaction,

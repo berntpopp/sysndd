@@ -16,7 +16,9 @@
 # -v definer='`user`@`host`' replace them (default: keep them)
 #
 # Exit code 3: the dump has a generated column that cannot be handled this way
-# (VIRTUAL, or not readable). Run the filter with the output discarded first, and
+# (VIRTUAL, or not readable), or its closing line "-- Dump completed" is missing. A
+# dump tool that dies between two statements leaves valid SQL, and in a pipe gzip
+# still closes the file correctly, so only this line shows that the dump is whole. Run the filter with the output discarded first, and
 # touch the database only if it succeeds. Plain POSIX awk: it runs in the API image
 # (mawk), in the mysql image (gawk) and on a developer's host.
 
@@ -94,6 +96,8 @@ function restore_generated_columns() {
   modify = ""
 }
 
+/^-- Dump completed/ { complete = 1 }
+
 NR <= 2 && /^\/\*M?!999999\\- / { next }
 
 in_create {
@@ -137,5 +141,6 @@ definer != "" && /^(\/\*![0-9]+ |CREATE )/ && match($0, /DEFINER=`[^`]*`@`[^`]*`
 END {
   if (refused) exit 3
   if (in_create) refuse("the dump ends inside CREATE TABLE " table)
+  if (!complete) refuse("the closing line \"-- Dump completed\" is missing, so the dump is probably cut off")
   restore_generated_columns()
 }

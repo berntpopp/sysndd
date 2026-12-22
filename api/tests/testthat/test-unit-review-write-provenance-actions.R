@@ -183,4 +183,3 @@ test_that("rows with an unusable identity are dropped rather than raising", {
   expect_equal(nrow(out), 1L)
   expect_equal(out$vario_id, "VariO:0017")
 })
-

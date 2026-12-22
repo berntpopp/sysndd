@@ -23,6 +23,9 @@ FILTER_MAX_COST <- 4000L
 FILTER_ANY_COLUMN_COST <- 20L
 FILTER_ANY_COLUMN_CLAUSE_COST <- 80L
 FILTER_LOOKUP_COST <- 400L
+# Longest single value in characters. R cannot parse a string of 10,000 characters
+# or more that contains a non-ASCII one.
+FILTER_MAX_VALUE_LENGTH <- 5000L
 
 
 #' Parse a filter string into a tree of clauses
@@ -176,6 +179,11 @@ filter_unquote <- function(text) {
   to <- c(commas - 1L, nchar(raw))
   parts <- .filter_clean_values(substring(raw, from, to), substring(masked, from, to))
   values <- parts$text[-1]
+  if (any(nchar(values) > FILTER_MAX_VALUE_LENGTH)) {
+    stop_for_bad_request(sprintf(
+      "A filter value is longer than %d characters", FILTER_MAX_VALUE_LENGTH
+    ))
+  }
   if (op != "equals") {
     filled <- nzchar(values)
     if (!any(filled) && (any(parts$quoted[-1]) || op %in% names(FILTER_RANGE_OPERATORS))) {

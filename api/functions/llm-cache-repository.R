@@ -474,8 +474,9 @@ log_generation_attempt <- function(
 #'
 #' @details
 #' Two kinds of rows can be decided on: the current row of a cluster, and a
-#' `pending` row that is newer than it (a forced regeneration the judge did not
-#' accept, kept next to the published summary). Validating either makes it the
+#' `pending` or `rejected` row that is newer than it (a forced regeneration the
+#' judge did not accept, kept next to the published summary). A rejection can
+#' therefore be taken back until a newer summary is published. Validating either makes it the
 #' only current row of its cluster, in one transaction.
 #'
 #' @examples
@@ -514,7 +515,8 @@ update_validation_status <- function(cache_id, validation_status, validated_by =
       return("not_found")
     }
     current_ids <- rows$cache_id[rows$is_current == 1]
-    is_candidate <- row$validation_status == "pending" && any(current_ids < cache_id)
+    is_candidate <- row$validation_status %in% c("pending", "rejected") &&
+      any(current_ids < cache_id)
     if (row$is_current != 1 && !is_candidate) {
       return("superseded")
     }
