@@ -66,11 +66,12 @@ test_that("an entity cannot have two primary approved reviews", {
   })
 })
 
-test_that("the guard columns stay out of SELECT *", {
+test_that("the guard adds no column that a dump would contain", {
   with_uniqueness_guard_db(function(con) {
-    expect_false("active_approved_entity_id" %in%
-      names(DBI::dbGetQuery(con, "SELECT * FROM ndd_entity_status LIMIT 0")))
-    expect_false("primary_approved_entity_id" %in%
-      names(DBI::dbGetQuery(con, "SELECT * FROM ndd_entity_review LIMIT 0")))
+    generated <- DBI::dbGetQuery(con, "
+      SELECT COLUMN_NAME FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND GENERATION_EXPRESSION <> ''
+        AND TABLE_NAME IN ('ndd_entity_status', 'ndd_entity_review')")
+    expect_equal(nrow(generated), 0L)
   })
 })

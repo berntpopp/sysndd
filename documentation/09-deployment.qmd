@@ -169,7 +169,7 @@ The `api`, `worker`, and `worker-maintenance` services bind-mount `./api/data`. 
 
 **Analysis-snapshot RELEASE coherence attestation (#573 H4):** the snapshot builder additively persists the validator's reference member sets (in the stored `cluster_member` id space — `hgnc_id` for functional, `entity_id` for phenotype) into `validation_json` so an immutable public release can *independently* re-prove full member-set coherence before freezing a snapshot. This builder code is **worker-executed**, so it only takes effect after a `worker`/`worker-maintenance` restart **and** a snapshot rebuild (a force-refresh of both clustering presets, per steps 3–4 above). Until a snapshot carries the attestation, a release build **gracefully degrades** to the channel + stability coherence check and emits a `warning()` that full member-set verification is unavailable for that snapshot — it does **not** hard-reject legacy snapshots. After the first post-#573 rebuild, releases enforce the full member-set proof and refuse (`release_source_incoherent` → 400) any snapshot whose served membership differs in member content from the validated reference.
 
-External genomic proxy caches live under `/app/cache/external/{static,stable,dynamic}` by default and can be relocated with `EXTERNAL_PROXY_CACHE_DIR`. The proxy layer caches successful and true not-found responses, but transient upstream errors (`error = TRUE`, mapped to 503) are evicted immediately so a timeout does not poison the cache for the full 7/14/30-day source TTL.
+External genomic proxy caches live under `/app/cache/external/{static,stable,dynamic}` by default and can be relocated with `EXTERNAL_PROXY_CACHE_DIR`. The proxy layer caches successful and true not-found responses, but transient upstream errors (`error = TRUE`, mapped to 503) are evicted immediately so a timeout does not poison the cache for the full 7/14/30-day source TTL. A partial answer (gnomAD answered, ClinVar conditions could not be loaded) is reused for five minutes and then fetched again.
 
 External provider request budgets default to short fail-fast values: `EXTERNAL_PROXY_TIMEOUT_SECONDS=6`, `EXTERNAL_PROXY_MAX_SECONDS=10`, `EXTERNAL_PROXY_MAX_TRIES=2`, and `EXTERNAL_PROXY_AGGREGATE_MAX_SECONDS=12`. Override per source with names such as `EXTERNAL_PROXY_MGI_TIMEOUT_SECONDS`, `EXTERNAL_PROXY_MGI_MAX_SECONDS`, and `EXTERNAL_PROXY_MGI_MAX_TRIES`. The same per-source pattern covers the two-step and batch providers: `EXTERNAL_PROXY_UNIPROT_*` (its features fetch now uses the budget instead of a 30–120s window), `EXTERNAL_PROXY_GENEREVIEWS_*` (NCBI E-utilities), and `EXTERNAL_PROXY_GNOMAD_BATCH_*` (worker-only batch path, higher defaults of 20s timeout / 30s window / 3 tries). The aggregate external gene route remains serial and returns `partial = TRUE` with `skipped_sources` when the aggregate budget is exhausted.
 
@@ -201,9 +201,28 @@ The curator GeneReviews coverage feature (`/api/genereviews`, Curator+) resolves
   (`BACKUP_IN_PROGRESS` or `RESTORE_IN_PROGRESS`).
 - A `.sql.gz` file is checked with `gzip -t` before the restore touches the database. A damaged file fails the
   job with "Backup file is damaged, nothing was restored". The pre-restore backup is still taken first.
+- The backup container writes the values of generated columns into its dumps, and MySQL rejects them (`ERROR 3105`). The
+  data is complete, but a plain `mysql < dump` stops at the first such table (`async_jobs` in most cases) and leaves a
+  partly restored database. The restore in the admin area and `make db-restore-latest` therefore send the dump through
+  `api/functions/backup-restore-filter.awk`. This works for existing backups too, so no new backup is needed. A dump that
+  the filter cannot convert, or that is cut off inside a table definition, is refused before the database is touched.
+- For a restore by hand, use the same filter and check the dump first. `definer=strip` lets the importing account own the
+  views; import with the account of the API:
+
+  ```bash
+  restorable() { gzip -dc "$1" | LC_ALL=C awk -v definer=strip -f api/functions/backup-restore-filter.awk; }
+  set -o pipefail
+  restorable backup.sql.gz > /dev/null && restorable backup.sql.gz |
+    docker exec -i sysndd_mysql sh -c 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE"'
+  ```
+
 - Dumps are streamed to disk, so the worker needs free space in `/backup` for the uncompressed dump, but no
   memory for it. A failed dump leaves no file behind.
 - The job history records who started a backup, a restore or a forced ontology update (`async_jobs.submitted_by`).
+- An uncompressed `.sql` file must end with the line `-- Dump completed`, which `mysqldump` and `mariadb-dump` write
+  last. Without it the file was cut off, and the restore is refused. Do not make dumps with `--skip-comments`.
+- A backup contains the job list of its day. After a restore, jobs that were waiting or running then are marked as
+  failed (`RESTORED_FROM_BACKUP`), so they neither block a new backup nor start. Start them again if you still need them.
 
 ### API logs
 
@@ -214,17 +233,27 @@ The API writes its log to standard output, so `docker compose logs api` shows it
 WARN [2026-10-05 08:12:44] require_role: Insufficient privileges | user_id=42, user_role=Viewer, required_role=Curator, path=/api/user/list
 ```
 
-Values of fields that hold passwords, tokens or secrets are replaced with `[REDACTED]`. Standard output is kept
-by Docker, so set log rotation for the Docker daemon if it is not set already. The request table (`logging`) holds
-the full path of each request; health probes and CORS preflights are not stored.
+Values of fields that hold passwords, tokens or secrets are replaced with `[REDACTED]`.
+
+The logs contain personal data. What is where, and for how long:
+
+| Place | Personal data | Kept |
+|---|---|---|
+| `docker compose logs api` | IP address, browser, path, user id and user name of account actions. If a database statement fails: its values, unless they are longer than 50 characters | the newest 3 files of 10 MB per container (`logging:` in `docker-compose.yml`), until the container is replaced |
+| `/app/logs` in the container | the same | 3 files of 50 MB, until the container is replaced |
+| `logging` table, shown on the **View Logs** page to Administrators | IP address, browser, path, and the request body without passwords and tokens. A body can hold names, addresses and comments | `LOG_RETENTION_DAYS`, 30 days by default |
+
+Request bodies and query strings are never written to the first two. A name or address that is already taken is
+logged without its value. If you send container logs to another system, set a retention period there. Health probes
+and CORS preflights are not stored in the table.
 
 ### Outgoing mail
 
 A mail server that does not answer can hold up a request for 10 seconds at most (5 seconds to connect). Sign-up
-and password-reset mail is sent in the background: the API answers at once, and a failed delivery appears only in
-the API log (`[password-reset] ... delivery FAILED`, `[signup] ... notification email failed`). Mail still waiting when the
-API restarts is lost. When an approval mail fails, the response tells the Curator, and the approved person can set
-a password with the reset form.
+and password-reset mail is sent in the background: the API answers at once, a mail that runs into its limit of 30 seconds
+is tried once more, and a failed delivery appears only in the API log (`[password-reset] ... delivery FAILED`, `[signup] ... notification email failed`). Mail still waiting when the
+API restarts is lost. When the mail about an approval or an assigned batch fails, the change is kept and the page
+shows a warning with the user's name. An approved person can set a password with the reset form.
 
 ### Request-log and job-history retention (`log-cleanup`)
 
@@ -246,16 +275,16 @@ The `logging` table, the terminal `async_jobs` history (which cascades to `async
 
 The `pubtatornidd-cron` Compose service keeps the PubtatorNDD analysis current automatically. It is a *dumb scheduler*: once per night it enqueues a single durable `pubtatornidd_nightly` async job (via `api/scripts/pubtatornidd_nightly_enqueue.R`) and exits the run. The `worker-maintenance` service in production (the combined `worker` in dev), which has the PubTator/PubMed egress, claims and runs the actual refresh (orchestrator in `api/functions/pubtatornidd-nightly.R`), so all retries, single-flight locking, and history live there. Like `log-cleanup` it reuses the API image and connects over the internal `backend` network only (it needs the database to enqueue, not egress).
 
-Each run, the worker-side orchestrator: single-flights via a non-blocking MySQL advisory lock (`GET_LOCK('pubtatornidd_nightly', 0)`) so overlapping runs skip cleanly; resolves the standing query (job payload → `PUBTATORNDD_NIGHTLY_QUERY` → most-recent cached query); incrementally fetches new publications (from the newest result page until it reaches known ones, ≤3 req/s); refreshes the per-gene enrichment snapshot; and refreshes the precomputed gene-summary table when present. The structured run summary is persisted in the job `result_json` for observability; a failed refresh step marks the job failed.
+Each run, the worker-side orchestrator: single-flights via a non-blocking MySQL advisory lock (`GET_LOCK('pubtatornidd_nightly', 0)`) so overlapping runs skip cleanly; resolves the standing query (job payload → `PUBTATORNDD_NIGHTLY_QUERY` → most-recent cached query); checks the first `PUBTATORNDD_NIGHTLY_MAX_PAGES` result pages for publications that are not cached yet (≤3 req/s); refreshes the per-gene enrichment snapshot; and refreshes the precomputed gene-summary table when present. The structured run summary is persisted in the job `result_json` for observability; a failed refresh step marks the job failed.
 
 Configuration (environment variables, with defaults):
 
 - `PUBTATORNDD_NIGHTLY_AT=02:30` — daily enqueue time, `HH:MM` in container (UTC) time.
 - `PUBTATORNDD_NIGHTLY_QUERY=` — optional PubTator query override for the standing corpus. When empty, the worker refreshes the most-recently-cached query in `pubtator_query_cache`.
-- `PUBTATORNDD_NIGHTLY_MAX_PAGES=` — optional page cap for the incremental fetch (defaults to 50 inside the worker).
+- `PUBTATORNDD_NIGHTLY_MAX_PAGES=` — number of result pages (10 publications each) to check and keep complete, defaults to 50 inside the worker. All of them are requested every night, because PubTator lists papers by publication date and late ones appear further down.
 - `PUBTATOR_ENRICHMENT_MIN_COVERAGE=0.95` — share of genes that need a background count before a new enrichment snapshot replaces the current one.
 
-If PubTator fails during a run, the job is marked failed and keeps what it had fetched up to the failed page; the next run continues there. The existing cache and snapshot stay available.
+If PubTator fails during a run, the job is marked failed and keeps what it had fetched up to the failed page; the next run closes the gap. The existing cache and snapshot stay available.
 
 The worker resets the per-request external-time accumulator at the start of every job, and the enrichment batch additionally resets it per external call, so the per-request external ceiling (`EXTERNAL_PROXY_REQUEST_MAX_SECONDS`) — intended for public request paths — does not short-circuit this legitimately external-heavy nightly batch.
 
@@ -269,11 +298,23 @@ If a source really shrank, set the variable named in the error message in `.env`
 - `IMPORT_MIN_ROWS_MONDO_TERMS`, `IMPORT_MIN_ROWS_MONDO_SSSOM`, `IMPORT_MIN_ROWS_MONDO_SSSOM_FULL`
 - `IMPORT_MIN_ROWS_DISEASE_ONTOLOGY_SET`
 
-The HGNC update writes the gene table and the symbol lookup in one transaction, which takes about a minute. Genes that HGNC withdrew stay in the table while an entity uses them, and a known coordinate is kept when Ensembl does not answer.
+The HGNC update prepares the new genes in temporary tables (about 15 seconds) and then swaps the gene table and the symbol lookup in one transaction. Saving an entity waits for that swap, about two seconds. Genes that HGNC withdrew stay in the table while an entity uses them, and a known coordinate is kept when Ensembl does not answer.
 
-An OMIM update keeps the version id of every existing disease row. Rows that entities still use but OMIM no longer lists stay as inactive records. The first update after this release may be blocked for review more often than usual: it also reports ids whose gene or inheritance changed in earlier updates.
+An OMIM update keeps the version id of every existing disease row. Rows that entities still use but OMIM no longer lists stay as inactive records. A gene or inheritance that OMIM leaves blank keeps its last known value.
 
-Download budgets follow the per-source pattern above: `EXTERNAL_PROXY_HGNC_*`, `EXTERNAL_PROXY_OMIM_*`, `EXTERNAL_PROXY_HPO_*`, `EXTERNAL_PROXY_MONDO_*`, `EXTERNAL_PROXY_COMPARISONS_*` and `EXTERNAL_PROXY_ZENODO_*`. Global `EXTERNAL_PROXY_*` values apply to them too and are usually too short for these files, so set the per-source ones when you use global values.
+An update is blocked when an entity's disease has no successor, or when the successor would make two entities equal. Rows that an administrator accepted with Force Apply are listed in later results as `accepted_open_entities` and do not block again.
+
+Updates before this release numbered the rows of a disease by position, so an id could change to another gene or inheritance while entities used it. The update cannot tell this from the ids alone. It therefore lists every active entity whose own gene or inheritance differs from its disease row, in the job result as `conflicting_entities` (`GET /api/jobs/<job_id>/status?result_mode=full`), with a suggested version when exactly one row of the disease has the entity's gene and inheritance. It never changes these entities. To check and correct them:
+
+```bash
+docker exec sysndd-api-1 Rscript /app/scripts/repair-entity-disease-versions.R --report=/tmp/conflicts.csv   # dry run
+docker exec sysndd-api-1 Rscript /app/scripts/repair-entity-disease-versions.R --apply --only=12,345         # after a backup
+make cache-clear
+```
+
+Read the report before using `--apply`. A curator may have chosen another inheritance than OMIM on purpose; leave such entities out with `--exclude`. A conflict in the gene is almost always an error.
+
+Download budgets follow the per-source pattern above: `EXTERNAL_PROXY_HGNC_*`, `EXTERNAL_PROXY_OMIM_*`, `EXTERNAL_PROXY_HPO_*`, `EXTERNAL_PROXY_MONDO_*`, `EXTERNAL_PROXY_COMPARISONS_*`, `EXTERNAL_PROXY_ZENODO_*` and `EXTERNAL_PROXY_GNOMAD_TSV_*` (gnomAD constraint table). Their defaults are minutes, not seconds. The global `EXTERNAL_PROXY_TIMEOUT_SECONDS`, `EXTERNAL_PROXY_MAX_SECONDS` and `EXTERNAL_PROXY_MAX_TRIES` do not change them; only the per-source variables do.
 
 ### Curation-comparison source refresh
 
@@ -334,10 +375,23 @@ Snapshot status meanings:
 - `snapshot_missing`: the preset is supported, but no public-ready snapshot is active yet; run the refresh job.
 - `snapshot_stale`: an active snapshot exists but is past `stale_after`; public REST reports stale while MCP collapses it to `snapshot_missing` until refresh.
 - `source_version_mismatch`: the stored source version no longer matches current public data; public REST reports the mismatch while MCP collapses it to `snapshot_missing`. Migration `060` changed how this version is computed, so every snapshot built before it reports a mismatch once and is rebuilt automatically after the upgrade.
+- `schema_version_mismatch`: the snapshot was built by a worker of another SysNDD release (`ANALYSIS_SNAPSHOT_SCHEMA_VERSION`). It is not served and is rebuilt like a source-version mismatch; MCP reports `snapshot_missing`.
 
-**Expect a gap after upgrading to migration `060`.** The public analysis endpoints answer **503** and the pages show "being prepared" until the worker has rebuilt each preset. The old snapshot is **not** served as a fallback: a source-version mismatch disables it. Before upgrading, check that:
+**Expect a gap after upgrading to migration `060`.** The public analysis endpoints answer **503** and the pages show "being prepared" until the worker has rebuilt each preset. The old snapshot is **not** served as a fallback: a source-version mismatch disables it.
 
-- the `worker` is running, because it performs the rebuild that the startup bootstrap enqueues;
+**Stop both workers before the upgrade**, so that no worker of the previous release runs next to the new API:
+
+```bash
+docker compose stop worker worker-maintenance
+# upgrade the images and files, then
+docker compose up -d
+```
+
+A worker that still runs the old code can take the rebuild jobs. Its results carry the old snapshot schema version, so they are never served, and the next visit to an analysis page enqueues the rebuild again. This repeats, with a full rebuild each time, until the old worker is gone. The MCP tools do not enqueue a rebuild; if only MCP clients use the site, check the status route below.
+
+Before upgrading, check that:
+
+- the new `worker` will start, because it performs the rebuild that the startup bootstrap enqueues;
 - the worker can reach STRING (`string-db.org`). The functional clustering is computed again and its term enrichment comes from the STRING API. If STRING is down, the `functional_clusters` job fails, and that page and the phenotype-functional correlation, which depends on it, stay at 503.
 
 Watch `GET /api/admin/analysis/snapshots/status` until every preset reports `available`. If a job failed, submit `POST /api/admin/analysis/snapshots/refresh` again once STRING is reachable. Plan the upgrade for a quiet hour; the functional build takes the longest.
@@ -489,7 +543,7 @@ The orchestrator: single-flights via a non-blocking MySQL advisory lock (`GET_LO
 - `DISEASE_ONTOLOGY_MONDO_SSSOM_URL` — optional SSSOM URL override.
 - `DISEASE_ONTOLOGY_MAPPING_BOOTSTRAP_ON_STARTUP=true` — set to `false` to disable auto-enqueue on API startup.
 - `DISEASE_ONTOLOGY_MAPPING_BOOTSTRAP_STAGGER_SECONDS=360` — startup-bootstrap delay in seconds (set `0` to disable). Prevents co-launch with the analysis-snapshot and PubtatorNDD bootstraps.
-- `EXTERNAL_PROXY_MONDO_TIMEOUT_SECONDS=120`, `EXTERNAL_PROXY_MONDO_MAX_SECONDS=300`, `EXTERNAL_PROXY_MONDO_MAX_TRIES=3` — budget for the large MONDO artifact downloads. If these are unset, the global `EXTERNAL_PROXY_TIMEOUT_SECONDS`, `EXTERNAL_PROXY_MAX_SECONDS` and `EXTERNAL_PROXY_MAX_TRIES` apply before the built-in 120/300/3 defaults. Setting the global fail-fast values (6/10/2) in `.env` therefore also cuts the MONDO budget; set the MONDO-specific variables when you set the global ones.
+- `EXTERNAL_PROXY_MONDO_TIMEOUT_SECONDS=120`, `EXTERNAL_PROXY_MONDO_MAX_SECONDS=300`, `EXTERNAL_PROXY_MONDO_MAX_TRIES=3` — budget for the large MONDO artifact downloads. The global `EXTERNAL_PROXY_*` values do not affect these downloads.
 
 **Worker egress requirement:** both `worker` and `worker-maintenance` must be attached to both the internal `backend` network (DB access) and the egress-capable `proxy` network. Attaching it only to `backend` breaks MONDO downloads because `backend` is `internal: true`.
 
@@ -594,7 +648,7 @@ Both of those are **public and unauthenticated**, DB-only, and add one query per
 
 ### Gemini model configuration
 
-The effective Gemini model resolves in this order: the model an Administrator selected on the LLM administration page (stored in the database, so it applies to the API and all workers and survives restarts), `GEMINI_MODEL`, `api/config.yml` key `gemini_model`, then the SysNDD default `gemini-3.5-flash`. The admin LLM configuration endpoint reports the source, default model, validity, and any warning so operators can see which of them is active. Time and retry limits of Gemini calls follow `EXTERNAL_PROXY_GEMINI_TIMEOUT_SECONDS`, `EXTERNAL_PROXY_GEMINI_MAX_SECONDS` and `EXTERNAL_PROXY_GEMINI_MAX_TRIES` (default 120 s, 300 s, 3). A refused key or a Gemini outage fails the `llm_generation` job; published summaries stay.
+The effective Gemini model resolves in this order: the model an Administrator selected on the LLM administration page (stored in the database, so it applies to the API and all workers and survives restarts), `GEMINI_MODEL`, `api/config.yml` key `gemini_model`, then the SysNDD default `gemini-3.5-flash`. "Reset to server default" on that page removes the selection. A selected model that is no longer available is skipped: the next source in the list applies, and the page and the worker log show a warning. The admin LLM configuration endpoint reports the source, default model, validity, and any warning so operators can see which of them is active. Time and retry limits of Gemini calls follow `EXTERNAL_PROXY_GEMINI_TIMEOUT_SECONDS`, `EXTERNAL_PROXY_GEMINI_MAX_SECONDS` and `EXTERNAL_PROXY_GEMINI_MAX_TRIES` (default 120 s, 300 s, 3). A refused or invalid key or a Gemini outage fails the `llm_generation` job; published summaries stay.
 
 Invalid or shut-down models are rejected before Gemini is called. If Google releases a model before the built-in catalog is updated, set `GEMINI_ALLOWED_MODELS_EXTRA` to a comma-separated allowlist of the new IDs; unknown allowlisted models are accepted but surfaced with an operator warning. The allowlist does not re-enable cataloged shut-down models.
 
@@ -688,7 +742,7 @@ Access logs are enabled only for the three MCP protocol routers; the public app 
 - Migrations run at API startup and should fail hard if broken. Migration `025_create_core_views.sql` codifies the core read views (`ndd_entity_view`, `users_view`, `search_non_alt_loci_view`, `search_disease_ontology_set`) so a brand-new MySQL volume boots without manually running `db/C_Rcommands_set-table-connections.R`. The views use `SQL SECURITY INVOKER`; on an existing DB where they were created by the legacy script, `CREATE OR REPLACE` swaps them in place (the app DB user already has the required `SELECT` grants).
 - Every migration can be started again. If the API container is killed during a migration, restart it: the runner starts the same file from the top. If the same statement fails again, fix the cause that the error names. See `db/migrations/README.md` §5.
 - **After the deployment of migration `062_curation_uniqueness_guard.sql`:** MySQL now allows one active approved status and one primary approved review per entity. Where older duplicates existed, the migration kept the row with the highest primary key, cleared only the live flag of the others, and recorded them. A curator should check the list once: `SELECT * FROM curation_uniqueness_repair_log;`. No row means that nothing was changed.
-- `worker` and `worker-maintenance` stop accepting jobs when Docker stops them, and get `ASYNC_JOB_STOP_GRACE_PERIOD` (default `60s`) to finish the current job. Raise it if longer jobs should survive a redeploy. Docker kills the process afterwards, and the job runs again after its lease expires.
+- `worker` and `worker-maintenance` stop accepting jobs when Docker stops them, and get `ASYNC_JOB_STOP_GRACE_PERIOD` (default `60s`) to finish the current job. Raise it if longer jobs should survive a redeploy. Docker kills the process afterwards. When the lease of a killed job expires, only three job types start again: `analysis_snapshot_refresh` (3 attempts in total), `disease_ontology_mapping_refresh` (3) and `publication_date_backfill` (2). Every other job, and these after their last attempt, ends as failed with `LEASE_EXPIRED`, and you must submit it again yourself.
 - Public clustering submission has a queue-depth cap. `ASYNC_PUBLIC_JOB_CAP` (default `8`) bounds simultaneously queued/running jobs on the `default` queue; over the cap the public submit routes return `503` + `Retry-After: 60` (`CAPACITY_EXCEEDED`). Raise it in the deployed `.env` if the worker fleet can sustain more concurrent STRING-db clustering jobs.
 - Public clustering submission also has a **per-caller admission throttle** (#535 S6) layered on the global cap: a sliding-window submit rate limit keyed on the client IP. `CLUSTERING_SUBMIT_PER_CALLER_MAX` (default `5`) submissions per `CLUSTERING_SUBMIT_WINDOW_SECONDS` (default `60`); over the limit the public submit routes (`POST /api/jobs/clustering/submit`, `POST /api/jobs/phenotype_clustering/submit`) return `429` + `Retry-After` (`RATE_LIMITED`). The throttle runs **first**, before any DB/cache work. There is deliberately **no env kill-switch**: a stray or invalid `CLUSTERING_SUBMIT_PER_CALLER_MAX` (including `0`, negative, or non-numeric) falls back to the safe default `5` rather than silently disabling the control, and all limits are clamped to sane ceilings (`MAX ≤ 1000`, `WINDOW 5..86400s`, `MAX_TRACKED ≤ 200000`) so a typo cannot make per-caller state unbounded. A non-IP value in the selected hop is discarded (falls back to `REMOTE_ADDR`), and IPv6 is grouped to its `/64` so an allocation is one caller. Under a rotation flood, memory stays bounded at `CLUSTERING_SUBMIT_MAX_TRACKED` (default `20000`) fingerprints — brand-new callers collapse into one shared overflow bucket instead of evicting an active caller. On any internal throttle error (including a misconfigured limit) the guard **fails closed** (`503 THROTTLE_UNAVAILABLE` + `Retry-After`).
   - **Client-IP resolution (trusted-proxy walk):** the throttle walks `X-Forwarded-For` **right-to-left** and takes the first address that is NOT a configured trusted proxy (`CLUSTERING_SUBMIT_TRUSTED_PROXY_CIDRS`, comma-separated IPv4 CIDRs / exact IPs; defaults to `TRAEFIK_TRUSTED_PROXY_CIDRS`). Our nearest proxy appends the peer it actually saw at the right, so the first untrusted address from the right is the real client and is **not spoofable** — an attacker can forge leftmost entries (even valid trusted-CIDR IPs) but never the rightmost hop the proxy observed. By default the list is **empty**: nothing upstream is trusted, and the rightmost (Traefik-appended) hop is used. That is the real client only when clients connect to Traefik directly. Behind a TLS-terminating proxy it is the proxy, so set the list as described below. Plumber folds the underscore aliases `X_Forwarded_For` / `X-Forwarded_For` / `X_Forwarded-For` into the *same* CGI field as the canonical header, so the `api` router carries an `api-strip-xff-alias` Traefik headers middleware (in `docker-compose.yml`) that **deletes those aliases** before forwarding, leaving only Traefik's canonical chain.
@@ -709,7 +763,7 @@ Access logs are enabled only for the three MCP protocol routers; the public app 
 - Run the `worker` and `worker-maintenance` services alongside the API; durable jobs are executed by the worker entrypoint (`start_async_worker.R`), not the web process.
 - The worker service healthcheck should verify the worker process is alive, not probe an HTTP endpoint from the worker container.
 - The worker service needs both internal database access and outbound provider access. In Compose it should stay on `backend` for MySQL/API internals and on the egress-capable `proxy` network for Gemini, PubMed, PubTator, and other external calls. Do not attach it only to the internal `backend` network.
-- A running job keeps its claim through a small child process, visible as a second R process and one extra database connection per busy worker. Cancelling a running job (`POST /api/jobs/<job_id>/cancel`, Administrator) or losing its claim ends the worker process on purpose; the container's restart policy starts a new one. Keep `restart: unless-stopped` on both worker services. A job of a crashed worker is retried after `ASYNC_JOB_RUN_LEASE_SECONDS` (default 900).
+- A running job keeps its claim through a small child process, visible as a second R process and one extra database connection per busy worker. Cancelling a running job (`POST /api/jobs/<job_id>/cancel`, Administrator) or losing its claim ends the worker process on purpose; the container's restart policy starts a new one. Keep `restart: unless-stopped` on both worker services. After `ASYNC_JOB_RUN_LEASE_SECONDS` (default 900) the job of a crashed worker is tried again or marked as failed, as described above for a killed job.
 - Durable jobs run on two lanes so heavy maintenance jobs never head-of-line block interactive work (#486). Production Compose runs two worker containers: `worker` (`ASYNC_JOB_QUEUES=default`) drains latency-sensitive interactive jobs (clustering, phenotype clustering, `llm_generation`, `analysis_snapshot_refresh`, `network_layout_prewarm`), and `worker-maintenance` (`ASYNC_JOB_QUEUES=maintenance`) drains heavy/bulk/external jobs (`publication_date_backfill`, `publication_refresh`, `omim_update`, `hgnc_update`, `comparisons_update`, `ontology_update`, `force_apply_ontology`, `disease_ontology_mapping_refresh`, `nddscore_import`, PubTator refreshes, backups). `worker-maintenance` is a deliberate mirror of `worker` — same image, volumes, env, restart policy, and **both** the `backend` and `proxy` networks (it makes the external PubMed/OMIM/Zenodo/MONDO calls). Routing and priority come from `async_job_queue_for_type()` / `async_job_priority_for_type()` in `api/functions/async-job-service.R` (interactive priority 10 < maintenance 50 < default 100; the claim query orders `priority ASC`). Both containers must be deployed for maintenance jobs to run; scale either lane independently. Local dev runs a single combined `worker` (`ASYNC_JOB_QUEUES=default,maintenance` via `docker-compose.override.yml`, which also profile-gates `worker-maintenance` out of the dev stack), so no second container is needed for development. Override `ASYNC_JOB_MAINTENANCE_QUEUES` to widen the maintenance worker's lanes.
 - Keep the public credential-free MCP edge bounded and observable: preserve the shared rate/body/concurrency limits, `mcp_edge` network isolation, invalid-Origin rejection, privacy-minimized access logs, and approved-public SELECT-only database principal. MCP tools and prompts are read-only and must not call Gemini/LLM generation, live external providers, raw SQL/R execution, write routes, admin/user/log/job routes, draft reviews, or re-review data. Analysis tools may read only validated stored summary projections and remain bounded by compact defaults plus `max_response_chars`.
 - Refresh public analysis snapshots after curated data changes or analysis algorithm changes. Submit `analysis_snapshot_refresh` jobs for each supported preset, watch `/api/jobs/<job_id>/status`, and run `make test-mcp-smoke` against the MCP sidecar after activation.

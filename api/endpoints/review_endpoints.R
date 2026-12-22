@@ -430,6 +430,7 @@ function(req, res, review_id_requested) {
 #* TRUE makes the review the entity's live review and dismisses its other pending
 #* reviews. FALSE dismisses it. `all` approves the newest pending review of every
 #* entity; the older ones it dismissed are listed in `skipped`.
+#* 409, and nothing changes, when it was already approved or dismissed.
 #*
 #* # `Return`
 #* Status of the operation.

@@ -71,6 +71,8 @@ svc_llm_admin_get_config <- function() {
     current_model = resolved$model,
     source = resolved$source,
     default_model = resolved$default_model,
+    # The stored selection; NULL when the environment or config decides.
+    selected_model = if (is.na(resolved$admin_model %||% NA)) NULL else resolved$admin_model,
     valid = resolved$valid,
     operator_allowed = resolved$operator_allowed,
     warning = resolved$warning,
@@ -109,6 +111,23 @@ svc_llm_admin_update_config <- function(model, user_id = NULL) {
     success = TRUE,
     message = paste("Model changed to", model),
     model = model
+  )
+}
+
+#' Remove the stored model, so GEMINI_MODEL, the config file or the built-in
+#' default decides again.
+#'
+#' @return The model that applies now, in the shape of the PUT response.
+#' @export
+svc_llm_admin_reset_config <- function() {
+  llm_setting_delete("gemini_model")
+  resolved <- llm_model_config_resolve(config = svc_llm_admin_runtime_config())
+  logger::log_info("LLM model selection removed, now using: {resolved$model}")
+  list(
+    success = TRUE,
+    message = paste0("Model reset to ", resolved$model, " (", resolved$source, ")"),
+    model = resolved$model,
+    source = resolved$source
   )
 }
 
@@ -370,9 +389,13 @@ svc_llm_admin_generation_logs <- function(cluster_type = NULL, status = NULL,
 
 #' Validate or reject a cached summary (manual admin override).
 #'
+#' Validating a proposed replacement publishes it and retires the summary that
+#' was published before.
+#'
 #' @param user_id Requesting admin's user id (attribution; may be NULL).
-#' @return 400 on an invalid action, 404 for an unknown cache entry, 200 with the
-#'   new validation_status otherwise.
+#' @return 400 on an invalid action, 404 for an unknown cache entry, 409 for one
+#'   that was replaced by a newer entry, 200 with the new validation_status
+#'   otherwise.
 #' @export
 svc_llm_admin_validate_cache <- function(cache_id, action, user_id = NULL) {
   valid_actions <- c("validate", "reject")
@@ -385,13 +408,22 @@ svc_llm_admin_validate_cache <- function(cache_id, action, user_id = NULL) {
   }
 
   new_status <- if (action == "validate") "validated" else "rejected"
-  updated <- update_validation_status(
+  outcome <- update_validation_status(
     cache_id = suppressWarnings(as.integer(cache_id)),
     validation_status = new_status,
     validated_by = user_id
   )
 
-  if (!updated) {
+  if (outcome == "superseded") {
+    return(.svc_llm_admin_result(
+      409,
+      error = "CACHE_ENTRY_SUPERSEDED",
+      message = paste0(
+        "Cache entry '", cache_id, "' was replaced by a newer summary and can no longer be changed"
+      )
+    ))
+  }
+  if (outcome != "updated") {
     return(.svc_llm_admin_result(
       404,
       error = "CACHE_ENTRY_NOT_FOUND",

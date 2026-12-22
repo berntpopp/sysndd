@@ -105,7 +105,7 @@ entered by a curator. In **Variation ontology**, such terms are grouped by state
   **Dismiss** to reject it.
 
 Saving the review leaves an unconfirmed term in place. Only **Confirm** records your
-agreement. The same terms appear across all entities in
+agreement, and it does so when you save, before the review is approved. The same terms appear across all entities in
 [Variation suggestions](curator-genereviews-variation.qmd#review-variation-suggestions).
 
 ## Edit only the review or only the status
@@ -144,7 +144,12 @@ Links that use the old identifier now lead to a page-not-found message. Tell any
 cites the entity, such as a co-author or a diagnostic lab, the new identifier.
 :::
 
-SysNDD refuses the rename if an active entity with the same gene, inheritance, NDD
+A rename copies only the live review and status. If the entity has a pending review or status,
+SysNDD refuses the rename; approve or dismiss the pending change first, see
+[Approve reviews and statuses](curator-approve.qmd). Open re-reviews stay with the old entity;
+assign the new entity again if it still needs one.
+
+SysNDD also refuses the rename if an active entity with the same gene, inheritance, NDD
 phenotype and new disease already exists. In that case, deactivate this entity and name the
 existing one as its replacement.
 

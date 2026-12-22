@@ -207,8 +207,8 @@ svc_user_profile_update <- function(req, res) {
 #'
 #' Behind `POST /api/user/password/reset/request`. Answers every well-formed
 #' request at once with the same body and does the account lookup and the mail
-#' afterwards, so neither the answer nor its timing shows whether the address
-#' has an account. The work itself is in `process_password_reset_request()`
+#' afterwards. The next request waits for that work, so it is the same amount for
+#' an address without an account: see `process_password_reset_request()`
 #' (functions/user-endpoint-helpers.R).
 #'
 #' @param req Plumber request (needs `req$postBody`).

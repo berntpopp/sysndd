@@ -308,6 +308,7 @@ function(req, res, re_review = FALSE, direct_approval = FALSE, re_review_entity_
 #* TRUE makes the status the entity's live status and dismisses its other pending
 #* statuses. FALSE dismisses it. `all` approves the newest pending status of every
 #* entity; the older ones it dismissed are listed in `skipped`.
+#* 409, and nothing changes, when it was already approved or dismissed.
 #*
 #* @tag status
 #* @serializer json list(na="string")

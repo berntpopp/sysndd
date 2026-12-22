@@ -43,6 +43,20 @@ function(req, res, model) {
   outcome$body
 }
 
+#* Remove the stored model selection
+#*
+#* The model from GEMINI_MODEL, the configuration file or the built-in default
+#* applies again. Restricted to Administrator role.
+#*
+#* @tag llm-admin
+#* @serializer unboxedJSON
+#* @delete /config/model
+function(req, res) {
+  require_role(req, res, "Administrator")
+
+  svc_llm_admin_reset_config()
+}
+
 ## -------------------------------------------------------------------##
 ## LLM Cache Endpoints
 ## -------------------------------------------------------------------##
@@ -76,7 +90,9 @@ function(req, res) {
 #* Get cached summaries (paginated)
 #*
 #* Returns paginated list of cached summaries for admin browser.
-#* Supports filtering by cluster type and validation status.
+#* Supports filtering by cluster type and validation status. Besides the current
+#* entry of each cluster the list holds proposed replacements: newer entries that
+#* wait for review and have `is_current` 0.
 #*
 #* # `Query Parameters`
 #* @param cluster_type:character Filter by "functional" or "phenotype"
@@ -248,7 +264,10 @@ function(req, res, cluster_type = NULL, status = NULL, from_date = NULL, to_date
 
 #* Manual validation of cache entry
 #*
-#* Allows admin to manually validate or reject a cached summary.
+#* Allows admin to manually validate or reject a cached summary. Validating a
+#* proposed replacement (`is_current` 0) publishes it and retires the summary
+#* that was published before. An entry that was replaced by a newer one can no
+#* longer be changed (409, `CACHE_ENTRY_SUPERSEDED`).
 #*
 #* # `Path Parameters`
 #* @param cache_id:int ID of the cache entry to validate

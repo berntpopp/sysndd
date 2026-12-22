@@ -13,13 +13,15 @@
 --
 -- HOW IT WORKS
 -- ------------
--- Each table gets a generated column that holds entity_id while the row is in
--- the served state and NULL otherwise, plus a UNIQUE key on that column. MySQL
--- allows any number of NULLs in a unique key, so drafts, history and pending
--- rows are unrestricted. A pending review may also still be flagged
--- is_primary = 1; only the approved one counts.
--- The columns are INVISIBLE: SELECT * and dplyr::tbl() do not see them, so no
--- API response or insert changes shape.
+-- Each table gets a UNIQUE key on an expression that is entity_id while the row is
+-- in the served state and NULL otherwise. MySQL allows any number of NULLs in a
+-- unique key, so drafts, history and pending rows are unrestricted. A pending
+-- review may also still be flagged is_primary = 1; only the approved one counts.
+--
+-- The key is a functional index and not a generated column plus an index. The
+-- backup container dumps with mariadb-dump, which writes the values of generated
+-- columns, and MySQL rejects such rows (ERROR 3105). A functional index has no
+-- visible column, so dumps, SELECT * and inserts keep their shape.
 --
 -- Writers must clear the old row before they set the new one. status_approve()
 -- and review_approve() already work in that order.
@@ -38,7 +40,7 @@
 --
 -- RE-RUNNABLE: MySQL commits DDL statement by statement, so this file may be
 -- started again from any point. The repair (log + clear) is one transaction,
--- and each ALTER runs only when its column or key is still missing.
+-- and each ALTER runs only when its key is still missing.
 
 CREATE TABLE IF NOT EXISTS `curation_uniqueness_repair_log` (
   `repair_id` int NOT NULL AUTO_INCREMENT,
@@ -104,26 +106,6 @@ WHERE r.`is_primary` = 1 AND r.`review_approved` = 1 AND r.`review_id` <> k.`kep
 
 COMMIT;
 
-SET @has_status_slot := (
-  SELECT COUNT(*) FROM information_schema.COLUMNS
-  WHERE TABLE_SCHEMA = DATABASE()
-    AND TABLE_NAME = 'ndd_entity_status'
-    AND COLUMN_NAME = 'active_approved_entity_id'
-);
-
-SET @ddl := IF(@has_status_slot = 0,
-  'ALTER TABLE `ndd_entity_status`
-     ADD COLUMN `active_approved_entity_id` int
-       GENERATED ALWAYS AS
-         (CASE WHEN `is_active` = 1 AND `status_approved` = 1 THEN `entity_id` ELSE NULL END)
-       STORED INVISIBLE',
-  'SELECT 1');
-
-PREPARE stmt FROM @ddl;
-EXECUTE stmt;
-DEALLOCATE PREPARE stmt;
-
--- `> 0`, not `= 1`: STATISTICS has one row per indexed column.
 SET @has_status_key := (
   SELECT COUNT(*) FROM information_schema.STATISTICS
   WHERE TABLE_SCHEMA = DATABASE()
@@ -134,26 +116,8 @@ SET @has_status_key := (
 SET @ddl := IF(@has_status_key > 0,
   'SELECT 1',
   'ALTER TABLE `ndd_entity_status`
-     ADD UNIQUE KEY `uq_entity_status_active_approved` (`active_approved_entity_id`)');
-
-PREPARE stmt FROM @ddl;
-EXECUTE stmt;
-DEALLOCATE PREPARE stmt;
-
-SET @has_review_slot := (
-  SELECT COUNT(*) FROM information_schema.COLUMNS
-  WHERE TABLE_SCHEMA = DATABASE()
-    AND TABLE_NAME = 'ndd_entity_review'
-    AND COLUMN_NAME = 'primary_approved_entity_id'
-);
-
-SET @ddl := IF(@has_review_slot = 0,
-  'ALTER TABLE `ndd_entity_review`
-     ADD COLUMN `primary_approved_entity_id` int
-       GENERATED ALWAYS AS
-         (CASE WHEN `is_primary` = 1 AND `review_approved` = 1 THEN `entity_id` ELSE NULL END)
-       STORED INVISIBLE',
-  'SELECT 1');
+     ADD UNIQUE KEY `uq_entity_status_active_approved` (
+       (CASE WHEN `is_active` = 1 AND `status_approved` = 1 THEN `entity_id` ELSE NULL END))');
 
 PREPARE stmt FROM @ddl;
 EXECUTE stmt;
@@ -169,7 +133,8 @@ SET @has_review_key := (
 SET @ddl := IF(@has_review_key > 0,
   'SELECT 1',
   'ALTER TABLE `ndd_entity_review`
-     ADD UNIQUE KEY `uq_entity_review_primary_approved` (`primary_approved_entity_id`)');
+     ADD UNIQUE KEY `uq_entity_review_primary_approved` (
+       (CASE WHEN `is_primary` = 1 AND `review_approved` = 1 THEN `entity_id` ELSE NULL END))');
 
 PREPARE stmt FROM @ddl;
 EXECUTE stmt;

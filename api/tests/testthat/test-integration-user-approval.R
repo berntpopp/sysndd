@@ -21,8 +21,8 @@ test_that("bulk approval gives new users a working password and mails it after t
 
   expect_equal(res$status, 200L)
   expect_equal(body$processed, 3L)
-  expect_length(env$sent, 2)
-  expect_equal(env$approved_when_sent, c(1L, 1L))
+  expect_length(env$sent, 3)
+  expect_equal(env$approved_when_sent, c(1L, 1L, 1L))
   for (i in 1:2) {
     row <- account_stack_row(env, signups[i])
     expect_equal(row$approved, 1L)
@@ -34,6 +34,53 @@ test_that("bulk approval gives new users a working password and mails it after t
     expect_true(env$verify_password(row$password, mailed[1]))
   }
   expect_true(env$verify_password(account_stack_row(env, returning)$password, "Keep-Me-123!"))
+})
+
+test_that("every approval route keeps a password the user already set and says so", {
+  env <- local_account_stack()
+  approve <- list(
+    single = function(id, res) handler(env, "^#\\* @put approval")(admin_req(), res, id, "TRUE"),
+    bulk = function(id, res) handler(env, "^#\\* @post bulk_approve")(admin_req(user_ids = id), res),
+    dialog = function(id, res) {
+      handler(env, "^#\\* @put update")(
+        admin_req(user_details = list(user_id = id, approved = 1, abbreviation = "AL")), res
+      )
+    }
+  )
+  for (route in names(approve)) {
+    env$sent <- list()
+    id <- account_stack_user(env, paste0("own_", route), password = env$hash_password("Keep-Me-123!"))
+    res <- make_mock_res()
+    approve[[route]](id, res)
+
+    expect_equal(res$status, 200L, info = route)
+    row <- account_stack_row(env, id)
+    expect_equal(row$approved, 1L, info = route)
+    expect_true(env$verify_password(row$password, "Keep-Me-123!"), info = route)
+    expect_length(env$sent, 1)
+    expect_equal(env$sent[[1]]$to, row$email, info = route)
+    expect_match(env$sent[[1]]$body, "password you have already set", info = route)
+    expect_no_match(env$sent[[1]]$body, "[Tt]emporary", info = route)
+    leaked <- vapply(env$issued_passwords, grepl, logical(1), x = env$sent[[1]]$body, fixed = TRUE)
+    expect_false(any(leaked), info = route)
+  }
+})
+
+test_that("rejecting never deletes a deactivated Administrator", {
+  env <- local_account_stack()
+  admin <- account_stack_user(env, "deactivated", role = "Administrator")
+  res <- make_mock_res()
+  body <- handler(env, "^#\\* @put approval")(admin_req(), res, admin, "FALSE")
+  expect_equal(res$status, 403L)
+  expect_match(body$error, "Administrator")
+  expect_equal(nrow(account_stack_row(env, admin)), 1L)
+
+  # The caller looked the user up before the promotion.
+  stale <- data.frame(user_name = "x", email = "x@acct.example", approved = 0L, user_role = "Viewer")
+  res <- make_mock_res()
+  env$svc_user_approval_apply(admin_req(), res, stale, admin, FALSE)
+  expect_equal(res$status, 409L)
+  expect_equal(nrow(account_stack_row(env, admin)), 1L)
 })
 
 test_that("bulk approval changes nobody when one user cannot be approved", {

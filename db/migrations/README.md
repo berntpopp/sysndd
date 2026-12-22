@@ -121,8 +121,8 @@ canonical-JSON copies of the active coherent public snapshots with per-file SHA-
 checksums and dependency lineage for issue #573.
 
 `062_curation_uniqueness_guard.sql` lets MySQL enforce one active approved status
-and one primary approved review per entity (unique keys on the invisible generated
-columns `active_approved_entity_id` and `primary_approved_entity_id`). Where
+and one primary approved review per entity (functional unique keys
+`uq_entity_status_active_approved` and `uq_entity_review_primary_approved`). Where
 duplicates exist it keeps the row with the highest primary key, clears only the
 flag of the older ones, and records them in `curation_uniqueness_repair_log`.
 Writers must clear the old row before they set the new one.
@@ -130,6 +130,9 @@ Writers must clear the old row before they set the new one.
 `mcp_public_entity`, removes the duplicate entity join from the review views, and is correct only while the review key of 062 exists.
 `064_connect_index_and_key_type_cleanup.sql` drops five redundant indexes, indexes
 the review connect tables by `entity_id`, and turns two `DOUBLE` keys into `INT`.
+`066_mcp_public_analysis_manifest_schema_1_3.sql` moves the snapshot schema version
+that `mcp_public_analysis_manifest` accepts to 1.3, together with
+`ANALYSIS_SNAPSHOT_SCHEMA_VERSION`.
 
 ## 4. Adding a new migration
 

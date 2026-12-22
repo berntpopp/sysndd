@@ -62,7 +62,8 @@ local_account_stack <- function(frame = parent.frame()) {
   env$mail_error <- NULL
   # What a second connection saw at the moment of sending, i.e. committed state.
   env$approved_when_sent <- integer(0)
-  env$send_noreply_email <- function(email_body, email_subject, email_recipient, ...) {
+  env$send_noreply_email <- function(email_body, email_subject, email_recipient, ..., dry_run = FALSE) {
+    if (isTRUE(dry_run)) return("Request mail send!")
     committed <- DBI::dbGetQuery(
       test_pool, "SELECT approved FROM user WHERE email = ?",
       params = list(email_recipient)

@@ -19,8 +19,8 @@
 #'
 #' Endpoints call this to translate a non-200 service result into the
 #' appropriate `stop_for_*` classed error so the mounted error handler emits
-#' problem+json. Only `error_400/401/403/404/500` classes exist, so the 409
-#' "already refused" case maps to a 400 with a clear message. No-op on 200.
+#' problem+json. The 409 "already refused" case stays the 400 that clients of
+#' these routes know. No-op on 200.
 #'
 #' @param result List returned by the refusal service (`status`, `message`).
 #' @keywords internal

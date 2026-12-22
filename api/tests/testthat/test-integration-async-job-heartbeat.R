@@ -120,3 +120,50 @@ test_that("a running job that may be interrupted can be cancelled", {
   expect_true(is.na(fixture$job(job_id)$claim_token))
   expect_equal(fixture$events(job_id, "cancelled"), 1L)
 })
+
+test_that("a heartbeat ends on request and is never killed", {
+  skip_unless_workers_can_run()
+  env <- new.env(parent = globalenv())
+  for (file in c("functions/async-job-db-config.R", "functions/async-job-heartbeat.R")) {
+    source_api_file(file, local = FALSE, envir = env)
+  }
+  db <- get_test_config()[c("dbname", "host", "user", "password", "port")]
+  heartbeat <- env$async_job_heartbeat_start("no-such-job", "token", 60L,
+    stop_on_claim_loss = FALSE, db_config = db
+  )
+
+  # A kill could hit the child after it suspended this process and before it
+  # ended it. Exit status 0 means that the child stopped by itself.
+  started <- Sys.time()
+  expect_identical(heartbeat$stop(), 0L)
+  expect_lt(as.numeric(difftime(Sys.time(), started, units = "secs")), 9)
+  expect_false(heartbeat_process_alive(heartbeat$pid))
+})
+
+test_that("a heartbeat that was asked to stop does not touch the worker any more", {
+  skip_unless_workers_can_run()
+  env <- new.env(parent = globalenv())
+  source_api_file("functions/async-job-heartbeat.R", local = FALSE, envir = env)
+  stop_file <- withr::local_tempfile()
+  file.create(stop_file)
+  # Nobody holds this claim, so without the stop file the child would end its
+  # parent, here a disposable process.
+  outcome_file <- withr::local_tempfile()
+  parent <- callr::r_bg(
+    function(child, config, outcome_file) {
+      config$worker_pid <- Sys.getpid()
+      config$worker_tempdir <- tempdir()
+      process <- callr::r_bg(child, args = list(config = config))
+      while (process$is_alive()) Sys.sleep(0.05)
+      writeLines(as.character(process$get_exit_status()), outcome_file)
+    },
+    args = list(child = env$.async_job_heartbeat_child, outcome_file = outcome_file, config = list(
+      db = get_test_config()[c("dbname", "host", "user", "password", "port")],
+      job_id = "no-such-job", claim_token = "token", lease_seconds = 6L, interval_seconds = 1,
+      stop_on_cancel = TRUE, stop_on_claim_loss = TRUE, stop_file = stop_file
+    ))
+  )
+  withr::defer(parent$kill_tree())
+  expect_true(heartbeat_await(function() !parent$is_alive()))
+  expect_equal(readLines(outcome_file), "0")
+})

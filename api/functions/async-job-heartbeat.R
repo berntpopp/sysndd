@@ -13,7 +13,10 @@
 #     the worker process, so the handler stops writing;
 #   - it does the same when a person cancels a job that may be interrupted, and
 #     then records the cancellation;
-#   - it exits by itself as soon as the worker process is gone.
+#   - it exits by itself when the worker asks it to (stop file) or is gone.
+#
+# The worker never kills it: a kill that lands between suspending the worker and
+# killing it would leave the worker suspended for good.
 #
 # Ending the process, not interrupting R: a worker started in the background of
 # a shell script ignores SIGINT, and compiled code may not check for it. MySQL
@@ -38,6 +41,8 @@
     }
     DBI::dbExecute(con, paste(...), params = params)
   }
+
+  stop_requested <- function() file.exists(config$stop_file)
 
   worker_alive <- function() {
     identical(as.integer(ps::ps_ppid(ps::ps_handle())), as.integer(config$worker_pid))
@@ -119,13 +124,18 @@
 
   last_renewal <- Sys.time()
   next_renewal <- last_renewal
-  while (worker_alive()) {
+  while (worker_alive() && !stop_requested()) {
     if (Sys.time() >= next_renewal) {
       outcome <- tryCatch(renew(), error = function(e) {
         message("[async-job] heartbeat failed job_id=", config$job_id, " error=", conditionMessage(e))
         disconnect()
         "failed"
       })
+      # The handler finished while the database answered: the worker is storing
+      # the result or already runs its next job.
+      if (stop_requested()) {
+        break
+      }
       now <- Sys.time()
       if (outcome == "renewed") {
         last_renewal <- now
@@ -143,7 +153,7 @@
       }
       next_renewal <- now + if (outcome == "renewed") config$interval_seconds else min(2, config$interval_seconds)
     }
-    Sys.sleep(min(1, config$interval_seconds))
+    Sys.sleep(0.1)
   }
   invisible(NULL)
 }
@@ -157,8 +167,8 @@
 #' @param db_config Connection settings; defaults to the worker's runtime config.
 #' @param interval_seconds Time between renewals.
 #'
-#' @return List with the child's `pid` and a `stop()` function, or NULL when the
-#'   process could not be started. The job then runs with the renewals of its
+#' @return List with the child's `pid` and a `stop()` function, which returns the
+#'   child's exit status (0), or NULL when the process could not be started. The job then runs with the renewals of its
 #'   progress reports only.
 #' @export
 async_job_heartbeat_start <- function(
@@ -173,6 +183,7 @@ async_job_heartbeat_start <- function(
   tryCatch(
     {
       db <- async_job_worker_db_config(runtime_config = db_config)
+      stop_file <- tempfile("async-job-heartbeat-stop-")
       # callr hands the arguments over in a file inside this session's private
       # temporary directory, so the password never shows up in a process list.
       process <- callr::r_bg(
@@ -186,7 +197,8 @@ async_job_heartbeat_start <- function(
           stop_on_cancel = isTRUE(stop_on_cancel),
           stop_on_claim_loss = isTRUE(stop_on_claim_loss),
           worker_pid = Sys.getpid(),
-          worker_tempdir = tempdir()
+          worker_tempdir = tempdir(),
+          stop_file = stop_file
         )),
         libpath = .libPaths(),
         stdout = NULL,
@@ -194,15 +206,27 @@ async_job_heartbeat_start <- function(
         user_profile = FALSE,
         system_profile = FALSE,
         poll_connection = FALSE,
-        cleanup = TRUE
+        cleanup = FALSE
       )
       list(
         pid = process$get_pid(),
-        # Returns after the child is gone, so once a handler has finished nothing
-        # can end the worker while it stores the result or runs the next job.
+        # Waits for the child, so once a handler has finished nothing can end the
+        # worker while it stores the result or runs the next job. A child that
+        # hangs in a database call is left behind: it sees the stop file before it
+        # does anything else.
         stop = function() {
-          process$kill()
-          invisible(NULL)
+          if (!file.create(stop_file)) {
+            process$kill() # disk full: the child cannot be asked
+          }
+          give_up <- Sys.time() + 10
+          while (process$is_alive()) {
+            if (Sys.time() >= give_up) {
+              return(invisible(NA_integer_))
+            }
+            Sys.sleep(0.05)
+          }
+          unlink(stop_file)
+          invisible(process$get_exit_status())
         }
       )
     },

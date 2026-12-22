@@ -8,7 +8,7 @@
 # this orchestrator, which:
 #   1. single-flights via a MySQL advisory lock (GET_LOCK, non-blocking),
 #   2. incrementally fetches new publications for the standing NDD query
-#      (reusing pubtator_db_update_async; soft page-watermark, <=3 req/s),
+#      (reusing pubtator_db_update_async; whole page window, <=3 req/s),
 #   3. refreshes the per-gene enrichment snapshot,
 #   4. refreshes the precomputed gene-summary table when that layer exists
 #      (Sprint D extension point; guarded so this file works without it),

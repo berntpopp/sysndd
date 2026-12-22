@@ -371,6 +371,29 @@ ontology_assign_versions <- function(rows, existing = NULL) {
   versions
 }
 
+#' Keep the last known gene and inheritance of an id that OMIM left blank
+#'
+#' A blank value is compatible with any value. If the blank were stored, the next
+#' release could put another gene under the same id (A, then blank, then B)
+#' without anyone noticing.
+#'
+#' @param rows Tibble with disease_ontology_id_version, hgnc_id and
+#'   hpo_mode_of_inheritance_term.
+#' @param existing Current disease_ontology_set rows, or NULL.
+#' @return `rows` with blanks filled from the existing row of the same id.
+ontology_keep_known_meaning <- function(rows, existing = NULL) {
+  if (is.null(existing)) {
+    return(rows)
+  }
+  position <- match(rows$disease_ontology_id_version, existing$disease_ontology_id_version)
+  for (column in c("hgnc_id", "hpo_mode_of_inheritance_term")) {
+    rows[[column]] <- dplyr::coalesce(
+      as.character(rows[[column]]), as.character(existing[[column]])[position]
+    )
+  }
+  rows
+}
+
 #' Build OMIM ontology set from genemap2 data
 #'
 #' Creates disease_ontology_set entries from parsed genemap2 data with inheritance
@@ -517,6 +540,7 @@ build_omim_from_genemap2 <- function(genemap2_parsed, hgnc_list, moi_list, exist
     arrange(disease_ontology_id, hgnc_id, disease_ontology_name,
             hpo_mode_of_inheritance_term)
   result$disease_ontology_id_version <- ontology_assign_versions(result, existing_versions)
+  result <- ontology_keep_known_meaning(result, existing_versions)
 
   # Add metadata columns and select final schema
   result <- result %>%

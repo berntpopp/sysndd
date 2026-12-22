@@ -9,14 +9,22 @@
 #   - mail_send_background(): for the public signup and password-reset routes.
 #     The SMTP conversation runs on libcurl's non-blocking interface, driven by
 #     the same `later` event loop that serves requests, so other requests are
-#     served in between. Nothing is written to disk or to a job payload, and the
-#     response cannot reveal by its timing whether a mail was sent.
+#     served in between. Nothing is written to disk or to a job payload.
+#
+# Only the conversation runs in between requests. Composing the message takes
+# around 100 ms of R time, which the next request waits for. A caller that must
+# not show whether it sends (password reset) therefore composes in either case
+# and passes `dry_run = TRUE` when nobody is to get the mail.
 #
 # Background mail is best effort: a restart loses mail that is still in flight,
 # and a failure is only logged. Both public flows can be repeated by the user.
 
 MAIL_CONNECT_TIMEOUT_SECONDS <- 5L
 MAIL_TOTAL_TIMEOUT_SECONDS <- 10L
+# libcurl's clock also runs while a long request keeps the process busy, and
+# nobody waits for these mails, so they get more time.
+MAIL_BACKGROUND_CONNECT_TIMEOUT_SECONDS <- 20L
+MAIL_BACKGROUND_TOTAL_TIMEOUT_SECONDS <- 30L
 MAIL_BACKGROUND_POLL_SECONDS <- 0.05
 # Upper bound for queued background mail, so a dead mail server cannot make the
 # queue grow without limit.
@@ -48,34 +56,53 @@ mail_send_blocking <- function(email, from, to, subject, bcc, credentials) {
 
 #' Hand one composed mail to the event loop and return at once.
 #'
+#' A mail that timed out is tried once more: the usual reason is a request that
+#' blocked the process, not the mail server. In the worst case the server had
+#' already taken the first copy and the user gets the mail twice.
+#'
 #' @inheritParams mail_send_blocking
 #' @param on_failure Function called with a reason when delivery fails.
+#' @param dry_run Logical; do all the work except sending.
 #' @return Invisibly TRUE; raises when the mail could not be queued.
 mail_send_background <- function(email, from, to, subject, bcc, credentials,
-                                 on_failure = function(reason) NULL) {
+                                 on_failure = function(reason) NULL, dry_run = FALSE) {
   if (.mail_background$pending >= MAIL_BACKGROUND_MAX_PENDING) {
     stop("mail queue is full", call. = FALSE)
   }
 
-  handle <- .mail_smtp_handle(email, from, to, subject, bcc, credentials)
-  finish <- function(reason = NULL) {
-    .mail_background$pending <- .mail_background$pending - 1L
-    if (!is.null(reason)) on_failure(reason)
+  body <- .mail_body(email, from, to, subject)
+  new_handle <- function() .mail_smtp_handle(body, from, c(to, bcc), credentials)
+  handle <- new_handle()
+  if (isTRUE(dry_run)) {
+    return(invisible(TRUE))
   }
 
   if (is.null(.mail_background$pool)) {
     .mail_background$pool <- curl::new_pool(total_con = 5, host_con = 2)
   }
-  curl::multi_add(
-    handle,
-    done = function(response) {
-      finish(if (response$status_code != 250L) {
-        sprintf("mail server answered %s", response$status_code)
-      })
-    },
-    fail = function(message) finish(message),
-    pool = .mail_background$pool
-  )
+  finish <- function(reason = NULL) {
+    .mail_background$pending <- .mail_background$pending - 1L
+    if (!is.null(reason)) on_failure(reason)
+  }
+  start <- function(handle, may_retry) {
+    curl::multi_add(
+      handle,
+      done = function(response) {
+        finish(if (response$status_code != 250L) {
+          sprintf("mail server answered %s", response$status_code)
+        })
+      },
+      fail = function(message) {
+        if (may_retry && grepl("time[d]?[ -]?out", message, ignore.case = TRUE)) {
+          logger::log_warn("[mail] background send timed out, trying once more")
+          return(start(new_handle(), may_retry = FALSE))
+        }
+        finish(message)
+      },
+      pool = .mail_background$pool
+    )
+  }
+  start(handle, may_retry = TRUE)
   .mail_background$pending <- .mail_background$pending + 1L
   .mail_background_schedule()
   invisible(TRUE)
@@ -122,15 +149,19 @@ run_after_response <- function(work, label) {
   }
 }
 
-# Same request as curl::send_mail(), which can only be performed synchronously.
 # The message comes from blastula's own MIME writer; it is not exported, but it
 # is what blastula::smtp_send() uses, and renv.lock pins the version.
-.mail_smtp_handle <- function(email, from, to, subject, bcc, credentials) {
+.mail_body <- function(email, from, to, subject) {
   mime <- utils::getFromNamespace("generate_rfc2822", "blastula")(
     email,
     subject = subject, from = from, to = to
   )
-  body <- charToRaw(paste(mime, collapse = "\r\n"))
+  charToRaw(paste(mime, collapse = "\r\n"))
+}
+
+# Same request as curl::send_mail(), which can only be performed synchronously.
+# A handle can be used for one attempt only: it remembers how much was read.
+.mail_smtp_handle <- function(body, from, recipients, credentials) {
   offset <- 0L
   read_body <- function(nbytes, ...) {
     end <- min(offset + nbytes, length(body))
@@ -149,11 +180,11 @@ run_after_response <- function(work, label) {
     upload = TRUE,
     readfunction = read_body,
     mail_from = from,
-    mail_rcpt = c(to, bcc),
+    mail_rcpt = recipients,
     use_ssl = as.integer(use_ssl),
     username = credentials$user,
-    connecttimeout = MAIL_CONNECT_TIMEOUT_SECONDS,
-    timeout = MAIL_TOTAL_TIMEOUT_SECONDS,
+    connecttimeout = MAIL_BACKGROUND_CONNECT_TIMEOUT_SECONDS,
+    timeout = MAIL_BACKGROUND_TOTAL_TIMEOUT_SECONDS,
     .list = credentials["password"]
   )
 }

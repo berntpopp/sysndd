@@ -5,6 +5,7 @@
 # approved review and one live, approved status -- after every statement.
 
 source_curation_write_stack()
+genereviews_from_pmid <- function(...) FALSE
 db_execute_statement <- curation_checked_statement(db_execute_statement)
 
 # The submit service uses the global pool; send that to the test transaction.
@@ -93,19 +94,46 @@ test_that("dismissing a draft leaves the live row and other drafts alone", {
   })
 })
 
-test_that("approving again, or approving a superseded row, keeps exactly one live row", {
+test_that("a decision on a row that is no longer pending is refused and changes nothing", {
   skip_if_missing_curation_schema()
-  with_test_db_transaction({
-    conn <- getOption(".test_db_con")
-    f <- curation_seed(conn)
-    draft <- pending_review(conn, f)
-    svc_approval_review_approve(draft, f$curator, TRUE, conn)
-    svc_approval_review_approve(draft, f$curator, TRUE, conn)
-    expect_equal(curation_review(conn, draft)$is_primary, 1L)
-    svc_approval_review_approve(f$live_review, f$curator, TRUE, conn)
-    expect_equal(curation_review(conn, f$live_review)$is_primary, 1L)
-    expect_equal(curation_review(conn, draft)$is_primary, 0L)
-  })
+  kinds <- list(
+    review = list(decide = svc_approval_review_approve, new = pending_review),
+    status = list(decide = svc_approval_status_approve, new = pending_status)
+  )
+  for (kind in names(kinds)) {
+    with_test_db_transaction({
+      conn <- getOption(".test_db_con")
+      f <- curation_seed(conn)
+      decide <- kinds[[kind]]$decide
+      table <- paste0("ndd_entity_", kind)
+      rows <- function() {
+        DBI::dbGetQuery(
+          conn, sprintf("SELECT * FROM %s WHERE entity_id = ? ORDER BY %s_id", table, kind),
+          params = list(f$entity_id)
+        )
+      }
+      older <- kinds[[kind]]$new(conn, f)
+      newer <- kinds[[kind]]$new(conn, f)
+      decide(newer, f$curator, TRUE, conn)
+      waiting <- kinds[[kind]]$new(conn, f)
+      before <- rows()
+      superseded <- f[[paste0("live_", kind)]]
+
+      # What a page loaded before the first decision still offers.
+      for (approve in c(TRUE, FALSE)) {
+        expect_error(decide(newer, f$curator, approve, conn), "already approved", class = "error_409")
+        expect_error(decide(older, f$curator, approve, conn), "already dismissed", class = "error_409")
+        expect_error(
+          decide(superseded, f$curator, approve, conn), "already approved", class = "error_409"
+        )
+      }
+      # One stale row refuses the whole request.
+      expect_error(decide(c(waiting, newer), f$curator, FALSE, conn), class = "error_409")
+      expect_identical(rows(), before)
+
+      expect_equal(decide(waiting, f$curator, FALSE, conn)$status, 200)
+    })
+  }
 })
 
 test_that("unknown ids and two rows of one entity are refused", {
@@ -218,6 +246,69 @@ test_that("a part the Reviewer left unchanged never brings a superseded row back
   })
 })
 
+test_that("a dismissed draft is not published through its re-review", {
+  skip_if_missing_curation_schema()
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    f <- curation_seed(conn)
+    ids <- submitted_re_review(conn, f)
+    # Taken back to the Reviewer, so the decision below leaves the row open.
+    set_submitted <- function(value) {
+      DBI::dbExecute(
+        conn, "UPDATE re_review_entity_connect SET re_review_submitted = ?
+               WHERE re_review_entity_id = ?", params = list(value, f$re_review)
+      )
+    }
+    set_submitted(0L)
+    newer <- pending_review(conn, f, "Newer.")
+    svc_approval_review_approve(newer, f$curator, TRUE, conn)
+    expect_equal(curation_link(conn, f$re_review)$re_review_approved, 0L)
+    set_submitted(1L)
+
+    expect_error(
+      svc_re_review_approve(f$re_review, TRUE, TRUE, f$curator, mock_res(), conn),
+      "review .* was already dismissed", class = "error_409"
+    )
+    expect_equal(curation_review(conn, newer)$is_primary, 1L)
+    expect_equal(curation_review(conn, ids$review)$review_approved, 0L)
+    # The status part was fine, but nothing of a refused request is stored.
+    expect_equal(curation_status(conn, ids$status)$status_approved, 0L)
+    expect_equal(curation_link(conn, f$re_review)$re_review_approved, 0L)
+
+    # Way out: save the draft again, which puts it back up for a decision.
+    curation_save_review(
+      conn, f, "Merged.", review_id = ids$review, user_id = f$curator, user_role = "Curator"
+    )
+    res <- mock_res()
+    svc_re_review_approve(f$re_review, TRUE, TRUE, f$curator, res, conn)
+    expect_equal(res$status, 200L)
+    expect_equal(curation_review(conn, ids$review)$is_primary, 1L)
+  })
+})
+
+test_that("approving another draft closes the submitted re-review of the one it dismisses", {
+  skip_if_missing_curation_schema()
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    f <- curation_seed(conn)
+    ids <- submitted_re_review(conn, f)
+    working <- curation_seed_re_review(conn, f, 990001L, user_id = f$other_reviewer)
+    unfinished <- pending_review(conn, f, "Not submitted.")
+    DBI::dbExecute(
+      conn, "UPDATE re_review_entity_connect SET review_id = ? WHERE re_review_entity_id = ?",
+      params = list(unfinished, working)
+    )
+    newer <- pending_review(conn, f, "Newer.")
+    svc_approval_review_approve(newer, f$curator, TRUE, conn)
+
+    expect_equal(curation_review(conn, ids$review)$approving_user_id, f$curator)
+    expect_equal(curation_link(conn, f$re_review)$re_review_approved, 1L)
+    expect_equal(curation_link(conn, f$re_review)$approving_user_id, f$curator)
+    # Somebody still works on this one, and saving it again reopens the draft.
+    expect_equal(curation_link(conn, working)$re_review_approved, 0L)
+  })
+})
+
 test_that("a re-review approval of both parts is all or nothing", {
   skip_if_missing_curation_schema()
   with_test_db_transaction({
@@ -250,9 +341,7 @@ test_that("a re-review approval of both parts is all or nothing", {
     expect_equal(curation_status(conn, ids$status)$is_active, 1L)
 
     # Replaying a finished re-review could undo newer curation.
-    res <- mock_res()
-    approve(TRUE, TRUE, res)
-    expect_equal(res$status, 409L)
+    expect_error(approve(TRUE, TRUE), "already been approved", class = "error_409")
     res <- mock_res()
     approve(TRUE, TRUE, res, id = 2147483647L)
     expect_equal(res$status, 404L)

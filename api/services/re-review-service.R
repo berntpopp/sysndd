@@ -23,6 +23,7 @@
 #' @details
 #' The batch, its entities, its name and the assignment are written in one
 #' transaction. When no entity matches, nothing is written and the status is 400.
+#' It is 409 when other batches were created at the same moment.
 #'
 #' Entity overlap prevention: Excludes entities already in active batches
 #' (where re_review_approved = 0 and batch has an assignment).
@@ -57,19 +58,23 @@ batch_create <- function(criteria, assigned_user_id = NULL, batch_name = NULL, p
   # Get batch_size from criteria or use default
   batch_size <- if (!is.null(criteria$batch_size)) criteria$batch_size else 20
 
-  result <- db_with_transaction(function(txn_conn) {
+  result <- re_review_batch_transaction(function(txn_conn) {
     # Gene-atomic selection (fixes issue #29)
     selection <- select_matching_entities(criteria, batch_size = batch_size, conn = txn_conn)
     if (nrow(selection$entities) == 0) {
-      return(NULL)
+      return(list(status = 400, message = "No entities match the specified criteria"))
     }
     batch_id <- re_review_batch_insert(selection$entities, batch_name, assigned_user_id, txn_conn)
-    list(batch_id = batch_id, entity_count = nrow(selection$entities))
-  }, pool_obj = pool)
+    list(status = 200, entry = list(
+      batch_id = batch_id, entity_count = nrow(selection$entities)
+    ))
+  }, pool = pool)
 
-  if (is.null(result)) {
-    return(list(status = 400, message = "No entities match the specified criteria"))
+  if (result$status != 200) {
+    logger::log_warn("Batch creation refused: {result$message}")
+    return(result)
   }
+  result <- result$entry
 
   logger::log_info("Batch created",
     batch_id = result$batch_id,
@@ -238,7 +243,7 @@ entity_assign <- function(entity_ids, user_id, batch_name = NULL, pool) {
     return(list(status = 400, message = "entity_ids must be integers"))
   }
 
-  result <- db_with_transaction(function(txn_conn) {
+  result <- re_review_batch_transaction(function(txn_conn) {
     # Two Curators assigning the same entity: the second waits here and then
     # sees the first one's batch in the check below.
     curation_lock_entities(entity_ids, txn_conn)
@@ -282,7 +287,7 @@ entity_assign <- function(entity_ids, user_id, batch_name = NULL, pool) {
 
     batch_id <- re_review_batch_insert(entities, batch_name, user_id, txn_conn)
     list(status = 200, entry = list(batch_id = batch_id, entity_count = nrow(entities)))
-  }, pool_obj = pool)
+  }, pool = pool)
 
   if (result$status != 200) {
     logger::log_warn("Entity assignment refused: {result$message}")

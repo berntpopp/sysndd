@@ -82,7 +82,11 @@ test_that("contract derives normalized trusted definitions from migration 044", 
 
 test_that("trusted normalization matches MySQL canonical VIEW_DEFINITION", {
   source(contract_path, local = FALSE)
-  trusted <- mcp_readonly_trusted_view_definitions(migration_path)
+  source(file.path(get_api_dir(), "functions", "analysis-snapshot-presets.R"), local = FALSE)
+  trusted <- mcp_readonly_trusted_view_definitions(
+    mcp_readonly_projection_migration_paths(migration_path)
+  )
+  # The view cannot read the R constant, so both carry the version.
   stored <- paste0(
     "select `m`.`snapshot_id` AS `snapshot_id`,`m`.`analysis_type` AS `analysis_type`,",
     "`m`.`parameter_hash` AS `parameter_hash`,`m`.`schema_version` AS `schema_version`,",
@@ -96,12 +100,17 @@ test_that("trusted normalization matches MySQL canonical VIEW_DEFINITION", {
     "`verify_a`.`sv`.`source_data_version`))) where ((`m`.`public_ready` = 1) and ",
     "(`m`.`status` = 'public_ready') and (`m`.`stale_after` is not null) and ",
     "(`m`.`stale_after` > utc_timestamp()) and (`m`.`source_data_version` = ",
-    "`verify_a`.`sv`.`source_data_version`) and (`m`.`schema_version` = '1.2'))"
+    "`verify_a`.`sv`.`source_data_version`) and (`m`.`schema_version` = '",
+    ANALYSIS_SNAPSHOT_SCHEMA_VERSION, "'))"
   )
 
   expect_identical(
     mcp_readonly_normalize_view_sql(stored, schema = "verify_a"),
     trusted[["mcp_public_analysis_manifest"]]
+  )
+  expect_identical(
+    as.character(unclass(mcp_readonly_canonical_view_hash(stored, schema = "verify_a"))),
+    mcp_readonly_canonical_view_hashes()[["mcp_public_analysis_manifest"]]
   )
 
   malicious <- sub("'public_ready'", "'pending'", stored, fixed = TRUE)
@@ -305,6 +314,6 @@ test_that("source version formula and derived-content allowlists are frozen", {
 })
 
 test_that("manifest advances contiguously to the latest migration", {
-  expect_identical(EXPECTED_LATEST_MIGRATION, "065_add_llm_settings.sql")
-  expect_identical(EXPECTED_MIGRATION_COUNT, 62L)
+  expect_identical(EXPECTED_LATEST_MIGRATION, "066_mcp_public_analysis_manifest_schema_1_3.sql")
+  expect_identical(EXPECTED_MIGRATION_COUNT, 63L)
 })

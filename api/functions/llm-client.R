@@ -42,6 +42,19 @@ llm_error_http_status <- function(error) {
   !is.na(status) && status >= 400L && status < 500L && !status %in% c(408L, 429L)
 }
 
+# Gemini answers an invalid or expired key with 400, not 401.
+.llm_error_is_key_refused <- function(error) {
+  text <- character()
+  while (inherits(error, "condition")) {
+    body <- if (inherits(error$resp, "httr2_response")) {
+      tryCatch(httr2::resp_body_string(error$resp), error = function(e) NULL)
+    }
+    text <- c(text, conditionMessage(error), body)
+    error <- error$parent
+  }
+  any(grepl("API_KEY_INVALID|API key (not valid|expired)", text, ignore.case = TRUE))
+}
+
 # One chat call. The SDK would retry by itself with a five minute timeout per
 # try; llm_chat_structured() is the only place that retries.
 .llm_chat_once <- function(prompt, type, model, timeout_seconds) {
@@ -111,7 +124,8 @@ llm_chat_structured <- function(prompt, type, model,
         attempts = attempt,
         http_status = status,
         # The key, the project or the model is refused, whatever the prompt.
-        permanent = status %in% c(401L, 403L, 404L)
+        permanent = status %in% c(401L, 403L, 404L) ||
+          (status %in% 400L && .llm_error_is_key_refused(answer))
       )
     }
     sleep_fn(GEMINI_RATE_LIMIT$backoff_base^attempt + runif(1, 0, 1))

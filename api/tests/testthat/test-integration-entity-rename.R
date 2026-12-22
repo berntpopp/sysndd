@@ -1070,6 +1070,38 @@ test_that("POST /api/entity/create returns endpoint 400 for unresolvable PMID an
   })
 })
 
+test_that("an entity with a pending draft is not renamed", {
+  # The copy covers only the live rows, so the draft would be left on the
+  # deactivated entity.
+  with_entity_rename_fixture({
+    seed <- seed_approved_entity_bundle(conn, SOURCE_ONTOLOGY, with_joins = FALSE)
+    rename <- function() {
+      svc_entity_rename_full(rename_payload(seed$entity_id, DEST_ONTOLOGY), user_id = 1L, pool = pool)
+    }
+    db_execute_params(
+      conn, "INSERT INTO ndd_entity_review (entity_id, synopsis, review_user_id, is_primary,
+             review_approved) VALUES (?, 'Draft.', 1, 0, 0)", list(seed$entity_id)
+    )
+    db_execute_params(
+      conn, "INSERT INTO ndd_entity_status (entity_id, category_id, status_user_id, is_active,
+             status_approved) VALUES (?, 1, 1, 0, 0)", list(seed$entity_id)
+    )
+    refused <- rename()
+    expect_equal(refused$status, 409)
+    expect_match(refused$message, "a pending review and a pending status")
+    expect_equal(as.integer(fetch_entity_row(conn, seed$entity_id)$is_active[[1L]]), 1L)
+
+    # Dismissed drafts are history and do not hold the rename up.
+    for (table in c("ndd_entity_review", "ndd_entity_status")) {
+      db_execute_params(
+        conn, paste("UPDATE", table, "SET approving_user_id = 1 WHERE entity_id = ?",
+                    "AND approving_user_id IS NULL"), list(seed$entity_id)
+      )
+    }
+    expect_equal(rename()$status, 200)
+  })
+})
+
 test_that("svc_entity_rename_full returns 404 when source entity is missing", {
   with_entity_rename_fixture({
     missing_id <- as.integer(db_fetch_params(

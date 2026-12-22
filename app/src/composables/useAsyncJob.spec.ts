@@ -259,7 +259,7 @@ describe('useAsyncJob', () => {
       expect(job.step.value).toBe('Critical ontology changes detected — force-apply required');
 
       // CURRENT BEHAVIOR PIN: "blocked" is NOT in the terminal-state branch
-      // (see useAsyncJob.ts — only 'completed'/'failed' call stopPolling()).
+      // (see useAsyncJob.ts — only 'completed'/'failed'/'cancelled' call stopPolling()).
       // Polling therefore stays active and isLoading stays false (isLoading
       // only covers 'accepted' | 'running'). Phase E4 will likely tighten
       // this; this assertion exists to flag that change when it happens.
@@ -275,6 +275,38 @@ describe('useAsyncJob', () => {
 
       app.unmount();
     });
+  });
+
+  // -------------------------------------------------------------------------
+  // Cancelled by an administrator through the API
+  // -------------------------------------------------------------------------
+
+  it('stops polling a cancelled job and shows why it ended', async () => {
+    let polls = 0;
+    server.use(
+      http.get('/api/jobs/:job_id/status', () => {
+        polls += 1;
+        return HttpResponse.json({
+          status: ['cancelled'],
+          error: { code: 'CANCELLED', message: ['Job was cancelled'] },
+        });
+      })
+    );
+    const [job, app] = withSetup(() =>
+      useAsyncJob(statusEndpoint, { pollingInterval: TEST_POLL_MS, timerInterval: TEST_TIMER_MS })
+    );
+
+    job.startJob('cancelled-job');
+    await advanceOnePoll();
+    await advanceOnePoll();
+
+    expect(polls).toBe(1);
+    expect(job.status.value).toBe('cancelled');
+    expect(job.error.value).toBe('Job was cancelled');
+    expect(job.isPolling.value).toBe(false);
+    expect(job.isLoading.value).toBe(false);
+    expect(job.statusBadgeClass.value).toBe('bg-secondary');
+    app.unmount();
   });
 
   // -------------------------------------------------------------------------

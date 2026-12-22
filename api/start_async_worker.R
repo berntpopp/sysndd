@@ -39,10 +39,9 @@ log_formatter(log_formatter_fields)
 pool <- bootstrap_create_pool(dw)
 on.exit(pool::poolClose(pool), add = TRUE)
 
+# A drain file that exists now is a stop signal that arrived during startup, so it
+# must stay. The container command removes an old one before it starts R.
 worker_config <- async_job_worker_config_from_env()
-if (!is.null(worker_config$drain_file) && nzchar(worker_config$drain_file)) {
-  unlink(worker_config$drain_file, force = TRUE)
-}
 
 # Remove any mode-0600 MySQL option files a previously-crashed worker left
 # behind (#535 P1-1 L1). Best-effort.

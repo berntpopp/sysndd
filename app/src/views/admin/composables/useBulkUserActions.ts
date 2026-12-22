@@ -2,6 +2,7 @@
 import { ref } from 'vue';
 import { bulkApproveUsers, bulkAssignRole as apiBulkAssignRole, bulkDeleteUsers } from '@/api/user';
 import { extractApiErrorMessage } from '@/utils/api-errors';
+import { approvalMailWarning, mailFailedNames } from '@/utils/mailNotice';
 
 export interface UseBulkUserActionsOptions {
   onToast?: (...args: unknown[]) => void;
@@ -34,6 +35,10 @@ export function useBulkUserActions(options: UseBulkUserActionsOptions = {}) {
         true,
         5000
       );
+      const notMailed = mailFailedNames(result.email_failed);
+      if (notMailed.length > 0) {
+        onToast?.(approvalMailWarning(notMailed), 'Approved, but email not sent', 'warning', false);
+      }
       onSuccess?.();
     } catch (e) {
       const errorMsg = extractApiErrorMessage(e, 'Failed to approve users');

@@ -157,15 +157,20 @@ test_that("a raised error counts as a failure and releases the nesting guard", {
   expect_true(external_proxy_cb_run("src", function() "never")$circuit_breaker_open)
 })
 
-test_that("partial results are returned but not cached", {
+test_that("partial results stay out of the long-lived cache", {
   external_proxy_cb_reset()
   external_proxy_request_reset()
   calls <- 0L
+  long_lived <- cachem::cache_mem()
   fetch <- memoise_external_success_only(function(key) {
     calls <<- calls + 1L
-    list(source = "part", partial = calls == 1L, calls = calls)
-  }, cachem::cache_mem(), source = "part")
-  expect_equal(fetch("a")$calls, 1L)
-  expect_equal(fetch("a")$calls, 2L)
-  expect_equal(fetch("a")$calls, 2L)
+    list(source = "part", partial = key == "a")
+  }, long_lived, source = "part")
+  # Reused for a few minutes, see test-unit-external-gnomad-results.R.
+  expect_true(fetch("a")$partial)
+  expect_true(fetch("a")$partial)
+  expect_equal(calls, 1L)
+  expect_length(long_lived$keys(), 0)
+  fetch("b")
+  expect_length(long_lived$keys(), 1)
 })

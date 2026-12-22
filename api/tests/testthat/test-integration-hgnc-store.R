@@ -40,7 +40,7 @@ lookup <- function(conn, symbol) {
 test_that("a new release rebuilds the symbol lookup with it", {
   withr::local_envvar(IMPORT_MIN_ROWS_HGNC = "1")
   conn <- local_hgnc_tables(gene(1, "OLDNAME"))
-  hgnc_rebuild_symbol_lookup(conn)
+  db_bulk_insert(conn, "hgnc_symbol_lookup", hgnc_symbol_lookup_rows(DBI::dbReadTable(conn, "non_alt_loci_set")))
 
   result <- hgnc_replace_gene_table(conn, rbind(
     gene(1, "NEWNAME", prev = "OLDNAME|Older name", alias = "ali1| ali2"),
@@ -72,11 +72,40 @@ test_that("a withdrawn gene stays while an entity refers to it", {
   result <- hgnc_replace_gene_table(conn, gene(1, "A"))
   expect_equal(result$genes_retained, 1L)
   expect_equal(DBI::dbGetQuery(conn, "SELECT symbol FROM non_alt_loci_set ORDER BY symbol")$symbol, c("A", "B"))
+  expect_equal(lookup(conn, "B")$hgnc_id, "HGNC:2")
+  expect_equal(nrow(lookup(conn, "C")), 0)
+})
+
+test_that("rows are sent before the transaction that locks out curators", {
+  withr::local_envvar(IMPORT_MIN_ROWS_HGNC = "1")
+  conn <- local_hgnc_tables(rbind(gene(1, "A"), gene(2, "B")), entity_genes = "HGNC:2")
+  in_transaction <- FALSE
+  with_transaction <- DBI::dbWithTransaction
+  execute <- DBI::dbExecute
+  sent <- c(before = 0, locked = 0)
+  local_mocked_bindings(
+    dbWithTransaction = function(conn, code) {
+      in_transaction <<- TRUE
+      on.exit(in_transaction <<- FALSE)
+      with_transaction(conn, code)
+    },
+    dbExecute = function(conn, statement, params = NULL, ...) {
+      if (startsWith(statement, "INSERT") && !is.null(params)) {
+        where <- if (in_transaction) "locked" else "before"
+        sent[[where]] <<- sent[[where]] + length(params[[1]])
+      }
+      execute(conn, statement, params = params, ...)
+    },
+    .package = "DBI"
+  )
+  hgnc_replace_gene_table(conn, gene(11:60, paste0("G", 11:60)))
+  # 50 genes and their symbols; only the retained gene is sent under the lock.
+  expect_equal(sent, c(before = 100, locked = 2))
 })
 
 test_that("a short release or a write error changes nothing", {
   conn <- local_hgnc_tables(rbind(gene(1, "A"), gene(2, "B")))
-  hgnc_rebuild_symbol_lookup(conn)
+  db_bulk_insert(conn, "hgnc_symbol_lookup", hgnc_symbol_lookup_rows(DBI::dbReadTable(conn, "non_alt_loci_set")))
   genes <- function() DBI::dbGetQuery(conn, "SELECT symbol FROM non_alt_loci_set ORDER BY symbol")$symbol
 
   expect_error(hgnc_replace_gene_table(conn, gene(1, "A")[0, ]), "Nothing was replaced")
