@@ -61,7 +61,7 @@
       </BCol>
 
       <BCol class="my-1" sm="4">
-        <small class="text-muted">
+        <small v-if="!loadFailed" class="text-muted">
           Showing {{ filteredItemCount }} items ({{ filteredPublicationCount.toLocaleString() }}
           pubs)
         </small>
@@ -76,7 +76,13 @@
       aria-label="Publication statistics chart"
     >
       <BSpinner v-if="loadingCount" label="Loading..." class="spinner" />
-      <div v-show="!loadingCount" id="stats_dataviz" class="svg-container" />
+      <VisualizationState
+        v-if="loadFailed"
+        failed
+        message="The publication statistics could not be loaded."
+        @retry="fetchStats"
+      />
+      <div v-show="!loadingCount && !loadFailed" id="stats_dataviz" class="svg-container" />
     </div>
   </AnalysisPanel>
 </template>
@@ -87,6 +93,7 @@ import { addAxisTitle, countAxis, styleAxisText } from './chartAxes';
 import useToast from '@/composables/useToast';
 import InlineHelpBadge from '@/components/small/InlineHelpBadge.vue';
 import AnalysisPanel from '@/components/analyses/AnalysisPanel.vue';
+import VisualizationState from '@/components/gene/VisualizationState.vue';
 import { formatLongDate } from '@/utils/dateUtils';
 
 // Typed API clients (W5)
@@ -97,7 +104,7 @@ import { listPublications } from '@/api/publication';
 
 export default {
   name: 'PublicationsNDDStats',
-  components: { AnalysisPanel, InlineHelpBadge },
+  components: { AnalysisPanel, InlineHelpBadge, VisualizationState },
   setup() {
     const { makeToast } = useToast();
     return { makeToast, requestOwner: createTableRequestOwner() };
@@ -123,6 +130,9 @@ export default {
 
       // chart loading state
       loadingCount: true,
+
+      // The newest request failed; the bars still in the DOM belong to an older filter
+      loadFailed: false,
     };
   },
   computed: {
@@ -236,6 +246,7 @@ export default {
     async fetchStats() {
       const intent = this.requestOwner.beginIntent();
       this.loadingCount = true;
+      this.loadFailed = false;
 
       try {
         // use minCount for ALL category filters (API-side filtering only)
@@ -252,6 +263,7 @@ export default {
         this.generateBarPlot();
       } catch (error) {
         if (this.requestOwner.isCurrent(intent)) {
+          this.loadFailed = true;
           this.makeToast(error, 'Error fetching publication stats', 'danger');
         }
       } finally {
