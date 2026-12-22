@@ -366,6 +366,7 @@ defineExpose({
   statusLoadedData,
   hasReviewChanges,
   hasStatusChanges,
+  pendingDiscardTarget,
   loadReviewTableData,
   loadReviewInfo,
   loadStatusInfo,

@@ -8,8 +8,10 @@
     ok-title="Delete"
     cancel-title="Cancel"
     :ok-disabled="confirmText !== 'DELETE'"
+    :busy="busy"
     @ok.prevent="$emit('confirm')"
     @cancel="$emit('cancel')"
+    @hide="holdOpenWhile(busy, $event)"
   >
     <p class="text-danger fw-bold">This action cannot be undone.</p>
     <p>You are about to delete {{ usernames.length }} user(s):</p>
@@ -32,11 +34,14 @@
 
 <script lang="ts">
 import { computed, defineComponent, type PropType } from 'vue';
+import { holdOpenWhile } from '@/utils/modalEvents';
 
 export default defineComponent({
   name: 'UserBulkDeleteModal',
   props: {
     visible: { type: Boolean, default: false },
+    /** True while the request runs: the dialog cannot be answered or closed. */
+    busy: { type: Boolean, default: false },
     usernames: { type: Array as PropType<string[]>, default: () => [] },
     confirmText: { type: String, default: '' },
   },
@@ -50,7 +55,7 @@ export default defineComponent({
       const t = event.target as HTMLInputElement;
       emit('update:confirm-text', t.value);
     }
-    return { proxyVisible, emitConfirmInput };
+    return { holdOpenWhile, proxyVisible, emitConfirmInput };
   },
 });
 </script>

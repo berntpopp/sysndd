@@ -327,6 +327,13 @@ describe('ManageUser view — functional (Phase C.C6)', () => {
   );
 });
 
+/** Ticks the rows and opens a bulk dialog, as the toolbar button does. */
+function openBulk(wrapper: VueWrapper, dialog: string, userIds: number[]): void {
+  const vm = wrapper.vm as unknown as Record<string, (id?: number) => void>;
+  userIds.forEach((id) => vm.handleRowSelect(id));
+  vm[dialog]();
+}
+
 // v11.0 closeout F2b — apiClient Bearer header contract (9 tests). Each
 // pins one authed call site with `primeAuth() + expectBearerHeader()` so a
 // regression in this view or the F1 plumbing (useAuth/apiClient interceptor)
@@ -366,18 +373,7 @@ describe('ManageUser view — v11.0 closeout F2b apiClient Bearer contract', () 
     );
 
     const wrapper = await mountWithToken('bulk-approve-token');
-    // Feed the selection the view reads via `getSelectedArray()`.
-    (
-      wrapper.vm as unknown as {
-        getSelectedArray?: () => number[];
-        selected?: Record<number, boolean>;
-      }
-    ).selected = { 1: true, 2: true };
-    (
-      wrapper.vm as unknown as {
-        getSelectedArray: () => number[];
-      }
-    ).getSelectedArray = () => [1, 2];
+    openBulk(wrapper, 'openBulkApproveDialog', [1, 2]);
 
     await (
       wrapper.vm as unknown as { confirmBulkApprove: () => Promise<void> }
@@ -397,12 +393,7 @@ describe('ManageUser view — v11.0 closeout F2b apiClient Bearer contract', () 
     );
 
     const wrapper = await mountWithToken('bulk-role-token');
-    (
-      wrapper.vm as unknown as {
-        getSelectedArray: () => number[];
-        bulkRoleSelection: string;
-      }
-    ).getSelectedArray = () => [2];
+    openBulk(wrapper, 'openBulkRoleDialog', [2]);
     (wrapper.vm as unknown as { bulkRoleSelection: string }).bulkRoleSelection = 'Curator';
 
     await (
@@ -423,7 +414,7 @@ describe('ManageUser view — v11.0 closeout F2b apiClient Bearer contract', () 
     );
 
     const wrapper = await mountWithToken('bulk-delete-token');
-    (wrapper.vm as unknown as { getSelectedArray: () => number[] }).getSelectedArray = () => [2];
+    openBulk(wrapper, 'openBulkDeleteDialog', [2]);
 
     await (wrapper.vm as unknown as { confirmBulkDelete: () => Promise<void> }).confirmBulkDelete();
     await flushPromises();
@@ -609,6 +600,77 @@ describe('ManageUser view — page composition (#346 Wave 2 Task 6)', () => {
     expect(
       makeToastSpy.mock.calls.some((c) => c[0] === 'Selection limited to 20 users. 20 users added.')
     ).toBe(true);
+  });
+
+  it('names every selected user in a bulk dialog, also those from another page', async () => {
+    let body: unknown;
+    server.use(
+      http.post('/api/user/bulk_approve', async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ processed: 2 });
+      })
+    );
+    const wrapper = await mountComponent();
+    const vm = wrapper.vm as unknown as Record<string, unknown> & {
+      users: UserTableRow[];
+      bulkApproveUsernames: string[];
+      confirmBulkApprove: () => Promise<void>;
+    };
+    const [template] = userTableOk.data as UserTableRow[];
+    const user = (id: number, name: string, role = 'Viewer') => ({
+      ...template,
+      user_id: id,
+      user_name: name,
+      user_role: role,
+    });
+    vm.users = [user(101, 'first_page')];
+    await flushPromises();
+    (vm.handleRowSelect as (id: number) => void)(101);
+    vm.users = [user(202, 'second_page')];
+    await flushPromises();
+    openBulk(wrapper, 'openBulkApproveDialog', [202]);
+    expect(vm.bulkApproveUsernames).toEqual(['first_page', 'second_page']);
+
+    await vm.confirmBulkApprove();
+    expect(body).toEqual({ user_ids: [101, 202] });
+  });
+
+  it('blocks bulk delete of an Administrator selected on another page', async () => {
+    const wrapper = await mountComponent();
+    const vm = wrapper.vm as unknown as {
+      users: UserTableRow[];
+      isBulkDeleteOpen: boolean;
+      handleRowSelect: (id: number) => void;
+    };
+    vm.handleRowSelect(1); // alice_admin
+    vm.users = [];
+    await flushPromises();
+    openBulk(wrapper, 'openBulkDeleteDialog', []);
+
+    expect(vm.isBulkDeleteOpen).toBe(false);
+    expect(makeToastSpy.mock.calls.some((c) => c[1] === 'Delete Blocked')).toBe(true);
+  });
+
+  it('starts the edit dialog of the next user with empty password fields', async () => {
+    const wrapper = await mountComponent();
+    const vm = wrapper.vm as unknown as {
+      passwordChange: { newPassword: string; confirmPassword: string; showPassword: boolean };
+      isUpdateOpen: boolean;
+      editUser: (user: UserTableRow) => void;
+      generatePassword: () => string;
+    };
+    const [first, second] = userTableOk.data as UserTableRow[];
+    vm.editUser(first);
+    vm.generatePassword();
+    expect(vm.passwordChange.newPassword).toHaveLength(16);
+    vm.isUpdateOpen = false;
+    vm.editUser(second);
+
+    expect(vm.passwordChange).toEqual({
+      newPassword: '',
+      confirmPassword: '',
+      showPassword: false,
+    });
   });
 
   it('blocks bulk delete when the selection contains the last Administrator', async () => {

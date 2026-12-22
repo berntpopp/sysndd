@@ -8,8 +8,10 @@
     ok-title="Assign Role"
     cancel-title="Cancel"
     :ok-disabled="!selectedRole"
+    :busy="busy"
     @ok.prevent="$emit('confirm')"
     @cancel="$emit('cancel')"
+    @hide="holdOpenWhile(busy, $event)"
   >
     <p>Assign role to {{ usernames.length }} user(s):</p>
     <div class="border rounded p-2 mb-3 bg-light" style="max-height: 150px; overflow-y: auto">
@@ -35,11 +37,14 @@
 
 <script lang="ts">
 import { computed, defineComponent, type PropType } from 'vue';
+import { holdOpenWhile } from '@/utils/modalEvents';
 
 export default defineComponent({
   name: 'UserBulkRoleModal',
   props: {
     visible: { type: Boolean, default: false },
+    /** True while the request runs: the dialog cannot be answered or closed. */
+    busy: { type: Boolean, default: false },
     usernames: { type: Array as PropType<string[]>, default: () => [] },
     selectedRole: { type: String, default: '' },
   },
@@ -53,7 +58,7 @@ export default defineComponent({
       const t = event.target as HTMLSelectElement;
       emit('update:selected-role', t.value);
     }
-    return { proxyVisible, emitRoleChange };
+    return { holdOpenWhile, proxyVisible, emitRoleChange };
   },
 });
 </script>

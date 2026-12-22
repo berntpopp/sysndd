@@ -12,7 +12,9 @@
     ok-variant="primary"
     cancel-title="Cancel"
     cancel-variant="outline-secondary"
+    :busy="busy"
     @ok.prevent="onSubmit"
+    @hide="holdOpenWhile(busy, $event)"
   >
     <template #title>
       <i class="bi bi-person-gear me-2" />
@@ -236,6 +238,7 @@
 
 <script lang="ts">
 import { computed, defineComponent, ref, watch, type PropType } from 'vue';
+import { holdOpenWhile } from '@/utils/modalEvents';
 import { useField, useForm, defineRule } from 'vee-validate';
 import { required, min, max, email } from '@vee-validate/rules';
 import UserPasswordChangeForm from './UserPasswordChangeForm.vue';
@@ -279,6 +282,8 @@ export default defineComponent({
   components: { UserPasswordChangeForm },
   props: {
     visible: { type: Boolean, default: false },
+    /** True while the request runs: the dialog cannot be answered or closed. */
+    busy: { type: Boolean, default: false },
     user: { type: Object as PropType<Partial<UserSummary> | null>, default: null },
     passwordChange: {
       type: Object as PropType<PasswordChangeModel>,
@@ -396,6 +401,7 @@ export default defineComponent({
 
     return {
       modalId,
+      holdOpenWhile,
       proxyVisible,
       passwordChangeProxy,
       local,

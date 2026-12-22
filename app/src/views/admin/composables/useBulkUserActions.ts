@@ -22,6 +22,7 @@ export function useBulkUserActions(options: UseBulkUserActionsOptions = {}) {
 
   async function bulkApprove(userIds: number[]): Promise<void> {
     ensureNonEmpty(userIds, 'Bulk Approve');
+    if (bulkActing.value) return;
     bulkActing.value = true;
     try {
       const result = await bulkApproveUsers({ user_ids: userIds });
@@ -50,6 +51,7 @@ export function useBulkUserActions(options: UseBulkUserActionsOptions = {}) {
       onToast?.(err.message, 'Invalid Role', 'warning');
       throw err;
     }
+    if (bulkActing.value) return;
     bulkActing.value = true;
     try {
       const result = await apiBulkAssignRole({ user_ids: userIds, role });
@@ -73,6 +75,7 @@ export function useBulkUserActions(options: UseBulkUserActionsOptions = {}) {
 
   async function bulkDelete(userIds: number[]): Promise<void> {
     ensureNonEmpty(userIds, 'Bulk Delete');
+    if (bulkActing.value) return;
     bulkActing.value = true;
     try {
       const result = await bulkDeleteUsers({ user_ids: userIds });
