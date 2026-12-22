@@ -21,6 +21,7 @@ import {
   getLogStatusVariant,
 } from './logTableFormatters';
 import { extractApiErrorMessage } from '@/utils/api-errors';
+import { MAX_EXPORT_ROWS } from '@/utils/exportLimit';
 import {
   listLogs,
   listLogsXlsx,
@@ -96,8 +97,6 @@ export function useLogTable(props: UseLogTableProps) {
   const showDeleteModal = ref(false);
   const deleteMode = ref('all'); // 'all', '3', '7', '14', '30' (days)
   const isDeleting = ref(false);
-  // The API writes at most this many rows; the user confirms a shortened export.
-  const MAX_EXPORT_ROWS = 10000;
   const showExportModal = ref(false);
 
   const table = useCursorTable<LogFilter, LogListResponse>({
@@ -124,11 +123,7 @@ export function useLogTable(props: UseLogTableProps) {
         listLogsXlsx({ page_after: 0, page_size: 'all', filter: filterString, sort: sortString }),
       filename: () => `sysndd_audit_logs_${new Date().toISOString().split('T')[0]}.xlsx`,
       onSuccess: () =>
-        makeToast(
-          `Exported ${Math.min(totalRows.value, MAX_EXPORT_ROWS).toLocaleString()} log entries`,
-          'Export Complete',
-          'success'
-        ),
+        makeToast(`Exported ${totalRows.value} log entries`, 'Export Complete', 'success'),
       errorTitle: 'Export failed',
     },
   });

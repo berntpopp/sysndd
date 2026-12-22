@@ -12,6 +12,7 @@
 // request handling on top.
 
 import { nextTick, ref, watch, type Ref } from 'vue';
+import { isApiError } from '@/api/client';
 import type { SortBy, ToastVariant } from '@/types/components';
 import useTableData from './useTableData';
 import useUrlParsing from './useUrlParsing';
@@ -140,9 +141,8 @@ export function useCursorTableState<F extends CursorTableFilter>(
       perPage.value = next.pageSizeInput;
     }
     const filterInput = next.filterInput === 'null' ? '' : next.filterInput;
-    if (filterInput) {
-      filter.value = filterStrToObj(filterInput, filter.value) as F;
-    }
+    const emptyFilter = options.createFilter();
+    filter.value = filterInput ? (filterStrToObj(filterInput, emptyFilter) as F) : emptyFilter;
     appliedFilter = serializeFilter();
     filter_string.value = filterInput || appliedFilter;
   }
@@ -237,6 +237,19 @@ export function useCursorTableState<F extends CursorTableFilter>(
     executionTime.value = Number(meta.executionTime) || 0;
   }
 
+  /**
+   * The row a cursor names can vanish between two visits (data changed, old link);
+   * the API then answers 400. Goes back to the first page and returns true, so the
+   * table can load once more. Without a cursor the same error is final, so this
+   * cannot repeat.
+   */
+  function dropRejectedCursor(error: unknown): boolean {
+    if (currentItemID.value === 0) return false;
+    if (!isApiError(error) || error.response?.status !== 400) return false;
+    currentItemID.value = 0;
+    return true;
+  }
+
   function urlState() {
     return {
       sort: sort.value,
@@ -260,6 +273,26 @@ export function useCursorTableState<F extends CursorTableFilter>(
   }
 
   hydrate(inputs);
+
+  // A link or the Back button can change the query of the page that is already
+  // open. The table's own URL updates bypass the router, so they never get here.
+  watch(
+    [
+      () => inputs.sortInput,
+      () => inputs.filterInput,
+      () => inputs.pageAfterInput,
+      () => inputs.pageSizeInput,
+    ],
+    () => {
+      hydrate({
+        sortInput: inputs.sortInput || sortToString(options.defaultSort),
+        filterInput: inputs.filterInput,
+        pageAfterInput: inputs.pageAfterInput ?? '0',
+        pageSizeInput: inputs.pageSizeInput,
+      });
+      options.load();
+    }
+  );
 
   // Form controls change the filter object directly. A handler that already
   // called filtered() for the same change leaves nothing to do here.
@@ -300,6 +333,7 @@ export function useCursorTableState<F extends CursorTableFilter>(
     handleSortByUpdate,
     handleSortUpdate,
     applyMeta,
+    dropRejectedCursor,
     updateBrowserUrl,
     copyLinkToClipboard,
   };

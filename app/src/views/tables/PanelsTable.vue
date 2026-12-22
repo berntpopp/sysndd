@@ -189,6 +189,7 @@ import { useUiStore } from '@/stores/ui';
 import { getPanelOptions, browsePanels, browsePanelsXlsx } from '@/api/panels';
 import { cursorForPage } from '@/composables/useCursorTableState';
 import { downloadBlob } from '@/utils/downloadBlob';
+import { warnAboutCutExport } from '@/utils/exportLimit';
 
 // Short columns get a fixed width so the coordinate columns keep the rest.
 const PANEL_COLUMN_WIDTHS = { category: '8.5rem', inheritance: '9.5rem', symbol: '8rem' };
@@ -394,6 +395,7 @@ export default {
     },
     async requestExcel() {
       this.downloading = true;
+      const matchingRows = this.totalRows;
 
       // Extract sort column and order from array-based sortBy (Bootstrap-Vue-Next format)
       const sortColumn = this.sortBy.length > 0 ? this.sortBy[0].key : 'symbol';
@@ -409,6 +411,7 @@ export default {
         });
 
         downloadBlob(blob, 'sysndd_panels.xlsx');
+        warnAboutCutExport(matchingRows, this.makeToast);
       } catch (e) {
         this.makeToast(e, 'Error', 'danger');
       }

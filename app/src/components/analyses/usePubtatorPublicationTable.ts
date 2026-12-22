@@ -123,8 +123,6 @@ export function usePubtatorPublicationTable(props: UsePubtatorPublicationTablePr
     defaultSort: { key: 'search_id', order: 'asc' },
     makeToast,
     debounceMs: 0,
-    // This table never wrote its state to the address bar; it only offers links.
-    syncUrl: () => false,
     fetchPage: ({ sort, filter, pageAfter, pageSize }) =>
       listPubtatorTable({
         sort,

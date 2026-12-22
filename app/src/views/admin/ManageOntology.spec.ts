@@ -576,6 +576,21 @@ describe('ManageOntology — #346 Wave 2 useOntologyAdminTable controller', () =
   // Excel export (every matching row, not only the loaded page)
   // -------------------------------------------------------------------------
 
+  it('says when an export does not hold every term', async () => {
+    server.use(
+      http.get('/api/ontology/variant/table', () =>
+        HttpResponse.json(ontologyListPayload({ totalItems: 10_500 }))
+      )
+    );
+    const wrapper = await mountView();
+    await (wrapper.vm as unknown as OntologyVm).handleExport();
+    expect(makeToastSpy).toHaveBeenCalledWith(
+      expect.stringContaining('10,000 of 10,500'),
+      'Export incomplete',
+      'warning'
+    );
+  });
+
   it('handleExport() exports every matching row, not only the loaded page', async () => {
     const secondRow: VariantOntologyRow = { ...DEFAULT_ROW, vario_id: 'VariO:0002' };
     let exportQuery: Record<string, string> = {};

@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineComponent, h, nextTick } from 'vue';
+import { defineComponent, h, nextTick, reactive } from 'vue';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { useCursorTable, type CursorTableOptions, type CursorTableQuery } from './useCursorTable';
-import { cursorForPage, type CursorTableFilter, type CursorTableInputs } from './useCursorTableState';
+import {
+  cursorForPage,
+  type CursorTableFilter,
+  type CursorTableInputs,
+} from './useCursorTableState';
 
 const makeToast = vi.fn();
 const fetchPage = vi.fn<(query: CursorTableQuery) => Promise<unknown>>();
@@ -41,7 +45,11 @@ function mountTable(
     defineComponent({
       setup() {
         table = useCursorTable({
-          inputs: { sortInput: '+symbol', pageSizeInput: 10, ...inputs },
+          inputs: Object.assign(inputs, {
+            sortInput: '+symbol',
+            pageSizeInput: 10,
+            ...inputs,
+          }),
           createFilter,
           defaultSort: { key: 'symbol', order: 'asc' },
           makeToast,
@@ -166,7 +174,11 @@ describe('useCursorTable: filter changes', () => {
       },
       'contains(any,kinase)',
     ],
-    ['setFilterField', (t: ReturnType<typeof mountTable>) => t.setFilterField('symbol', 'A'), 'contains(symbol,A)'],
+    [
+      'setFilterField',
+      (t: ReturnType<typeof mountTable>) => t.setFilterField('symbol', 'A'),
+      'contains(symbol,A)',
+    ],
   ])('starts at the first page after %s', async (_name, change, filter) => {
     const table = mountTable({ pageAfterInput: 'ABCA5' });
     await flushPromises();
@@ -386,7 +398,71 @@ describe('useCursorTable: address bar and links', () => {
   });
 });
 
+describe('useCursorTable: another query for the open page', () => {
+  it('replaces the whole state with one request', async () => {
+    const inputs = reactive<CursorTableInputs>({
+      filterInput: 'contains(symbol,A)',
+      pageAfterInput: 'ABCA5',
+    });
+    const table = mountTable(inputs);
+    await flushPromises();
+    fetchPage.mockClear();
+
+    Object.assign(inputs, {
+      sortInput: '-symbol',
+      filterInput: 'contains(any,x)',
+      pageAfterInput: undefined,
+      pageSizeInput: 25,
+    });
+    await flushPromises();
+
+    expect(fetchPage).toHaveBeenCalledOnce();
+    expect(lastQuery()).toMatchObject({
+      sort: '-symbol',
+      filter: 'contains(any,x)',
+      pageAfter: 0,
+      pageSize: 25,
+    });
+    expect(table.filter.value.symbol.content).toBeNull();
+  });
+
+  it('goes back to the defaults when the query is empty', async () => {
+    const inputs = reactive<CursorTableInputs>({ filterInput: 'contains(symbol,A)' });
+    mountTable(inputs);
+    await flushPromises();
+
+    Object.assign(inputs, { sortInput: undefined, filterInput: undefined });
+    await flushPromises();
+
+    expect(lastQuery()).toMatchObject({ sort: '+symbol', filter: '', pageAfter: 0 });
+  });
+});
+
 describe('useCursorTable: Excel export', () => {
+  it.each([
+    [10_000, false],
+    [10_001, true],
+  ])('of %i matching rows warns about missing rows: %s', async (totalItems, warns) => {
+    fetchPage.mockResolvedValue({ data: [], meta: [{ ...pageTwo.meta[0], totalItems }] });
+    fetchExport.mockResolvedValue(new Blob(['x']));
+    vi.spyOn(window.URL, 'createObjectURL').mockReturnValue('blob:rows');
+    vi.spyOn(window.URL, 'revokeObjectURL').mockReturnValue(undefined);
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockReturnValue(undefined);
+    const table = mountTable();
+    await flushPromises();
+
+    await table.requestExcel();
+
+    expect(makeToast).toHaveBeenCalledTimes(warns ? 1 : 0);
+    if (warns) {
+      expect(makeToast).toHaveBeenCalledWith(
+        expect.stringContaining('first 10,000 of 10,001'),
+        'Export incomplete',
+        'warning'
+      );
+    }
+  });
+
   it('exports with the current sort and filter and releases the file', async () => {
     const blob = new Blob(['x']);
     fetchExport.mockResolvedValue(blob);
