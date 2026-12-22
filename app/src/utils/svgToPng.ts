@@ -47,6 +47,23 @@ export function getSvgSize(svg: SVGSVGElement): SvgSize {
 }
 
 /**
+ * Markup of an on-page SVG that looks the same outside the page: the font is
+ * inherited from the page there, so the exported file has to carry it.
+ */
+export function standaloneSvgMarkup(svg: SVGSVGElement, size?: SvgSize): string {
+  const clone = svg.cloneNode(true) as SVGSVGElement;
+  clone.style.fontFamily = getComputedStyle(svg).fontFamily;
+  if (size) {
+    clone.setAttribute('width', String(size.width));
+    clone.setAttribute('height', String(size.height));
+    // Responsive SVGs carry inline CSS sizes, which would override the attributes.
+    clone.style.width = `${size.width}px`;
+    clone.style.height = `${size.height}px`;
+  }
+  return new XMLSerializer().serializeToString(clone);
+}
+
+/**
  * Draw `svg` on a white canvas. Rejects when the browser cannot load the image
  * or provide a 2D context, so callers can tell the user instead of doing nothing.
  */
@@ -54,15 +71,7 @@ export async function svgToCanvas(
   svg: SVGSVGElement,
   { size = getSvgSize(svg), scale = 2 }: SvgToCanvasOptions = {}
 ): Promise<HTMLCanvasElement> {
-  const clone = svg.cloneNode(true) as SVGSVGElement;
-  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-  clone.setAttribute('width', String(size.width));
-  clone.setAttribute('height', String(size.height));
-  // Responsive SVGs carry inline CSS sizes, which would override the attributes.
-  clone.style.width = `${size.width}px`;
-  clone.style.height = `${size.height}px`;
-
-  const markup = new XMLSerializer().serializeToString(clone);
+  const markup = standaloneSvgMarkup(svg, size);
   const image = new Image();
   await new Promise<void>((resolve, reject) => {
     image.onload = () => resolve();

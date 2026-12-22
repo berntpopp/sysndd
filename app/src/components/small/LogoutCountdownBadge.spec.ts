@@ -18,6 +18,7 @@ vi.mock('@/composables/useAuth', () => ({
     hasRole: () => true,
     user: ref({ exp: [NOW + 301] }),
     logout,
+    syncFromStorage: vi.fn(),
   }),
 }));
 

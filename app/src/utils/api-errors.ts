@@ -45,6 +45,12 @@ export function isOutdatedRecordError(err: unknown): boolean {
   return status === 409 || status === 404;
 }
 
+/** Some handlers answer with plain text. An HTML page of a proxy is not a message. */
+function plainTextBody(data: unknown): string | undefined {
+  const text = unwrapMessageValue(data)?.trim();
+  return text && text.length <= 300 && !text.startsWith('<') ? text : undefined;
+}
+
 export function extractApiErrorMessage(err: unknown, fallback: string): string {
   if (!isObject(err)) {
     return fallback;
@@ -57,6 +63,7 @@ export function extractApiErrorMessage(err: unknown, fallback: string): string {
     unwrapMessageValue(apiError.response?.data?.error) ??
     unwrapMessageValue(apiError.response?.data?.detail) ??
     unwrapMessageValue(apiError.response?.data?.title) ??
+    plainTextBody(apiError.response?.data) ??
     unwrapMessageValue(apiError.message) ??
     fallback
   );

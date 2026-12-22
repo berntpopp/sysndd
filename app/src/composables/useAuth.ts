@@ -75,6 +75,7 @@ import { refresh as apiAuthRefresh } from '@/api/auth';
 // spec router-free.
 import router from '@/router';
 import { flushUnsavedWork } from '@/composables/useUnsavedWork';
+import { requiresSignIn } from '@/router/signInRedirect';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -119,7 +120,8 @@ export interface UseAuthReturn {
   login: (token: string, user: UserPayload) => void;
   logout: () => void;
   refresh: () => Promise<string>;
-  handle401: () => void;
+  /** Returns false when the page stays open, so the caller must show the error. */
+  handle401: () => boolean;
   syncFromStorage: () => void;
   hasRole: (role: string) => boolean;
   /**
@@ -253,6 +255,17 @@ function syncFromStorage(): void {
 // `useAuth().token.value` on every outbound call.
 syncFromStorage();
 
+// Another tab renewed, ended or replaced the session. This only reads: the other tab
+// writes the two keys one after the other, and the clean-up in `syncFromStorage()`
+// could delete the first one before the second is there.
+window.addEventListener('storage', ({ key }) => {
+  if (key !== null && key !== TOKEN_KEY && key !== USER_KEY) return;
+  const token = localStorage.getItem(TOKEN_KEY);
+  const user = safeParseUser(localStorage.getItem(USER_KEY));
+  tokenRef.value = user ? token : null;
+  userRef.value = token ? user : null;
+});
+
 // ---------------------------------------------------------------------------
 // Computed derivations
 // ---------------------------------------------------------------------------
@@ -378,6 +391,9 @@ async function refresh(): Promise<string> {
   return nextToken;
 }
 
+/** True until the navigation to `/Login` has ended. */
+let openingLogin = false;
+
 /**
  * Single owner of 401 cleanup (v11.1 W2 finish-hardening).
  *
@@ -412,13 +428,18 @@ async function refresh(): Promise<string> {
  *
  * Idempotency
  * -----------
- * Calling `handle401()` more than once is safe: the second call observes
- * `wasLoggedIn === false` and skips both the redundant clears and the
- * navigation. The interceptor in `@/plugins/axios` keeps its own
- * `isLoggingOut` guard for concurrent-401 coalescing; this idempotency
- * makes that guard belt-and-braces, not load-bearing.
+ * Calling `handle401()` more than once is safe: while the login page opens, and
+ * on it, further calls do nothing.
+ *
+ * Session ended in another tab
+ * ----------------------------
+ * There is nothing left to clear then. A page that needs a session still goes to
+ * `/Login`; any other page stays open and the caller has to show the error.
+ *
+ * @returns Whether the user is on the way to `/Login`, or already there.
  */
-function handle401(): void {
+function handle401(): boolean {
+  const currentRoute = router?.currentRoute?.value;
   const wasLoggedIn =
     tokenRef.value !== null ||
     userRef.value !== null ||
@@ -426,9 +447,8 @@ function handle401(): void {
     localStorage.getItem(USER_KEY) !== null;
 
   if (!wasLoggedIn) {
-    // Already cleared — second call from a coalesced 401 storm or a
-    // defensive caller. No-op so we don't spam the navigation dispatch.
-    return;
+    if (openingLogin || currentRoute?.path === '/Login') return true;
+    if (!currentRoute?.matched || !requiresSignIn(currentRoute)) return false;
   }
 
   flushUnsavedWork();
@@ -456,7 +476,7 @@ function handle401(): void {
     // binding is live. The try/catch keeps the unit spec working when
     // the router has no mounted history (Vitest environment).
     if (router && typeof router.push === 'function') {
-      const currentPath = router.currentRoute?.value?.path;
+      const currentPath = currentRoute?.path;
       // Preserve the user's location so a future LoginView change can
       // bounce them back after re-auth. The pre-W2 axios interceptor
       // built this from `currentRoute.value.fullPath`; dropping it was
@@ -464,14 +484,20 @@ function handle401(): void {
       // We only attach `redirect` when the router actually has a route,
       // to avoid sending `redirect=undefined` when handle401() fires
       // before the first navigation (cold boot / pre-mount).
-      const currentFullPath = router.currentRoute?.value?.fullPath;
+      const currentFullPath = currentRoute?.fullPath;
       if (currentPath !== '/Login') {
-        router.push({
+        const navigation = router.push({
           path: '/Login',
           query: currentFullPath
             ? { reason: 'session-expired', redirect: currentFullPath }
             : { reason: 'session-expired' },
         });
+        openingLogin = true;
+        void Promise.resolve(navigation)
+          .catch(() => undefined)
+          .finally(() => {
+            openingLogin = false;
+          });
       }
     }
   } catch {
@@ -479,6 +505,7 @@ function handle401(): void {
     // hook above is the only signal. SPA guards / E2E specs assert the
     // redirect through the actual page transition.
   }
+  return true;
 }
 
 // ---------------------------------------------------------------------------

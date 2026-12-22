@@ -54,7 +54,13 @@
       aria-label="Entities over time chart"
     >
       <BSpinner v-if="loadingData" label="Loading..." class="spinner" />
-      <div v-show="!loadingData" id="my_dataviz" class="svg-container" />
+      <VisualizationState
+        v-if="loadFailed"
+        failed
+        message="The curated counts could not be loaded."
+        @retry="loadData"
+      />
+      <div v-show="!loadingData && !loadFailed" id="my_dataviz" class="svg-container" />
     </div>
   </AnalysisPanel>
 </template>
@@ -64,6 +70,7 @@ import { useToast, useText } from '@/composables';
 import DownloadImageButtons from '@/components/small/DownloadImageButtons.vue';
 import InlineHelpBadge from '@/components/small/InlineHelpBadge.vue';
 import AnalysisPanel from '@/components/analyses/AnalysisPanel.vue';
+import VisualizationState from '@/components/gene/VisualizationState.vue';
 import * as d3 from 'd3';
 import { addAxisTitle, countAxis, styleAxisText } from './chartAxes';
 
@@ -77,6 +84,7 @@ export default {
     AnalysisPanel,
     DownloadImageButtons,
     InlineHelpBadge,
+    VisualizationState,
   },
   setup() {
     const { makeToast } = useToast();
@@ -108,6 +116,7 @@ export default {
       items: [],
       itemsMeta: [],
       loadingData: true, // Added loading state
+      loadFailed: false,
     };
   },
   computed: {
@@ -141,6 +150,7 @@ export default {
       // Only the latest selection may draw: the links combine its grouping with the data.
       const intent = this.requestOwner.beginIntent();
       this.loadingData = true;
+      this.loadFailed = false;
 
       try {
         const data = await getEntitiesOverTime({
@@ -155,7 +165,11 @@ export default {
 
         this.generateGraph();
       } catch (e) {
-        if (this.requestOwner.isCurrent(intent)) this.makeToast(e, 'Error', 'danger');
+        if (!this.requestOwner.isCurrent(intent)) return;
+        // The previous plot belongs to another selection: neither show nor export it.
+        this.loadFailed = true;
+        d3.select('#my_dataviz').selectAll('*').remove();
+        this.makeToast(e, 'Error', 'danger');
       } finally {
         if (this.requestOwner.isCurrent(intent)) this.loadingData = false;
       }

@@ -87,4 +87,23 @@ describe('PublicationsNDDStats', () => {
     expect(tooltip.find('b').exists()).toBe(false);
     wrapper.unmount();
   });
+
+  it('hides the bars and count of the previous filter when the new one fails', async () => {
+    const wrapper = await mountStats();
+    const chart = () => wrapper.get<HTMLElement>('#stats_dataviz').element.style.display;
+    expect(chart()).toBe('');
+    const { getPublicationStats } = await import('@/api/statistics');
+    vi.mocked(getPublicationStats).mockRejectedValueOnce(new Error('503'));
+    await wrapper.vm.fetchStats();
+    await flushPromises();
+    expect(chart()).toBe('none');
+    expect(wrapper.text()).not.toContain('Showing 1 items');
+    expect(wrapper.text()).toContain('4,690'); // the totals do not depend on the filter
+
+    await wrapper.get('[role="alert"] button').trigger('click');
+    await flushPromises();
+    expect(chart()).toBe('');
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
 });

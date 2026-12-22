@@ -114,12 +114,17 @@
           <BCol cols="12" lg="6" xxl="4" class="mb-2" data-testid="gene-external-card-col">
             <SectionCard
               frameless
-              :loading="clinvarCounts.loading.value"
+              :loading="externalsPending || clinvarCounts.loading.value"
               :empty="false"
-              :error="null"
+              :error="symbolUnknown ? 'ClinVar counts could not be loaded.' : null"
               title="ClinVar Variants"
               min-height="var(--gene-external-reserve)"
             >
+              <template #actions>
+                <BButton variant="outline-primary" size="sm" @click="geneRecord.refresh()">
+                  Retry
+                </BButton>
+              </template>
               <GeneClinVarCard
                 :gene-symbol="geneSymbol"
                 :loading="false"
@@ -139,12 +144,17 @@
           <BCol cols="12" lg="6" xxl="4" class="mb-2" data-testid="gene-external-card-col">
             <SectionCard
               frameless
-              :loading="mgi.loading.value && rgd.loading.value"
+              :loading="externalsPending || (mgi.loading.value && rgd.loading.value)"
               :empty="false"
-              :error="null"
+              :error="symbolUnknown ? 'Model organism phenotypes could not be loaded.' : null"
               title="Model Organisms"
               min-height="var(--gene-external-reserve)"
             >
+              <template #actions>
+                <BButton variant="outline-primary" size="sm" @click="geneRecord.refresh()">
+                  Retry
+                </BButton>
+              </template>
               <ModelOrganismsCard
                 :gene-symbol="geneSymbol"
                 :mgi-loading="mgi.loading.value"
@@ -169,10 +179,10 @@
               v-if="geneSymbol"
               :gene-symbol="geneSymbol"
               :clinvar-variants="clinvar.data.value"
-              :clinvar-loading="clinvar.loading.value"
+              :clinvar-loading="externalsPending || clinvar.loading.value"
               :clinvar-error="clinvar.error.value ? clinvar.error.value.message : null"
               :uniprot-data="uniprot.data.value"
-              :uniprot-loading="uniprot.loading.value"
+              :uniprot-loading="externalsPending || uniprot.loading.value"
               :uniprot-error="uniprot.error.value ? uniprot.error.value.message : null"
               :chromosome-location="chromosomeLocation"
               :alphafold-pdb-url="alphafold.data.value?.pdb_url ?? null"
@@ -182,6 +192,20 @@
               @request-3d="needAlphaFold = true"
               @retry="retryFailedSources"
             />
+            <SectionCard
+              v-else
+              :loading="externalsPending"
+              :empty="false"
+              :error="symbolUnknown ? 'The genomic visualizations could not be loaded.' : null"
+              title="Genomic Visualizations"
+              min-height="16rem"
+            >
+              <template #actions>
+                <BButton variant="outline-primary" size="sm" @click="geneRecord.refresh()">
+                  Retry
+                </BButton>
+              </template>
+            </SectionCard>
           </BCol>
         </BRow>
       </BContainer>
@@ -273,6 +297,10 @@ onMounted(() => {
 const symbolForExternal = computed<string | null>(() =>
   externalsReady.value && geneSymbol.value ? geneSymbol.value : null
 );
+// On an HGNC URL the symbol comes from the gene record. Until it is known no external
+// source was asked, so their empty state must not read as "no data".
+const symbolUnknown = computed(() => !geneSymbol.value && geneRecordFailed.value);
+const externalsPending = computed(() => !symbolForExternal.value && !symbolUnknown.value);
 // ClinVar counts power the small above-the-fold card (~250 B response).
 // The full variant list (~520 KB) is fetched separately for the genomic
 // visualization tabs below the entities table — see useGeneClinVar usage.

@@ -1,6 +1,7 @@
 // A cursor points into the result list it came from. Whatever table the user is
 // in, a new filter must therefore ask for the first page: with the old cursor the
-// API skips the matching rows before it, and the table looks empty.
+// API skips the matching rows before it, and the table looks empty. The address bar
+// follows, so that the Back button returns to the same rows.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, type Ref } from 'vue';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
@@ -8,7 +9,10 @@ import { createPinia, setActivePinia } from 'pinia';
 
 const list = vi.hoisted(() => vi.fn());
 
-vi.mock('@/api/entity', async (original) => ({ ...(await original<object>()), listEntities: list }));
+vi.mock('@/api/entity', async (original) => ({
+  ...(await original<object>()),
+  listEntities: list,
+}));
 vi.mock('@/api/genes', async (original) => ({ ...(await original<object>()), listGenes: list }));
 vi.mock('@/api/phenotype', async (original) => ({
   ...(await original<object>()),
@@ -139,5 +143,8 @@ describe('cursor tables', () => {
     table.filter.value.any.content = 'kinase';
     await untilQuery({ filter: expect.stringContaining('contains(any,kinase)') });
     expect(String(lastQuery().page_after)).toBe('0');
+    await vi.waitFor(() =>
+      expect(new URLSearchParams(window.location.search).get('filter')).toContain('kinase')
+    );
   });
 });

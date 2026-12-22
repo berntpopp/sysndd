@@ -10,7 +10,7 @@
       </span>
     </div>
     <div class="reload-prompt__actions">
-      <button class="btn btn-sm btn-primary" @click="reloadAfterChunkFailure">Reload</button>
+      <button class="btn btn-sm btn-primary" @click="reload">Reload</button>
       <button class="btn btn-sm btn-link reload-prompt__dismiss" @click="dismissChunkFailure">
         Later
       </button>
@@ -45,7 +45,18 @@ import {
 const route = useRoute();
 const updateChecks = usePwaUpdateChecks();
 
+// Stays true when the user put the update offer off with "Later".
+let updateWaiting = false;
+
 const { needRefresh, updateServiceWorker } = useRegisterSW({
+  onNeedRefresh() {
+    updateWaiting = true;
+  },
+  // The new service worker is in control.
+  onNeedReload() {
+    if (chunkLoadFailure.value) reloadAfterChunkFailure();
+    else window.location.reload();
+  },
   onRegisteredSW(swUrl: string, registration: ServiceWorkerRegistration | undefined) {
     updateChecks.registerServiceWorker(swUrl, registration);
   },
@@ -64,6 +75,13 @@ watch(
 onUnmounted(() => {
   updateChecks.stop();
 });
+
+// As long as the previous service worker is in control, every plain visit gets its
+// old shell, which asks for the removed code again. So the update comes first.
+function reload() {
+  if (updateWaiting) void updateServiceWorker(true);
+  else reloadAfterChunkFailure();
+}
 
 function close() {
   needRefresh.value = false;

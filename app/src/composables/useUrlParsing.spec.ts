@@ -412,6 +412,41 @@ describe('useUrlParsing', () => {
     });
   });
 
+  describe('quotes next to a comma or bracket', () => {
+    it.each(["a'),b", "a'),equals(b,c", "a',b", "'a'", "it''s", "a')", "'", "''"])(
+      'keeps the text %j',
+      (text) => {
+        const { filterObjToStr, filterStrToObj } = useUrlParsing();
+        const filter = {
+          any: { content: text, operator: 'contains', join_char: null },
+          symbol: { content: 'ARID1B', operator: 'contains', join_char: null },
+        };
+        const empty = {
+          any: { content: null, operator: 'contains', join_char: null },
+          symbol: { content: null, operator: 'contains', join_char: null },
+        };
+        expect(filterStrToObj(filterObjToStr(filter), empty)).toEqual(filter);
+      }
+    );
+
+    it("writes a'),b and the list value patients', and with doubled quotes", () => {
+      const { filterObjToStr, filterStrToObj } = useUrlParsing();
+      const text = { x: { content: "a'),b", operator: 'contains', join_char: null } };
+      expect(filterObjToStr(text)).toBe("contains(x,'a''),b')");
+
+      const list = { x: { content: ["patients', and", "a',b"], operator: 'any', join_char: ',' } };
+      expect(filterObjToStr(list)).toBe("any(x,'patients'', and','a'',b')");
+      expect(filterStrToObj(filterObjToStr(list), {})).toEqual(list);
+    });
+
+    it('reads a long text without a closing quote in linear time', () => {
+      const { filterStrToObj } = useUrlParsing();
+      const start = performance.now();
+      filterStrToObj(`contains(x,'${"''a".repeat(5000)}`, {});
+      expect(performance.now() - start).toBeLessThan(1000);
+    });
+  });
+
   describe('links written by hand or by older versions', () => {
     it('reads unquoted list labels that contain a comma and a space', () => {
       const { filterStrToObj } = useUrlParsing();

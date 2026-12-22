@@ -224,6 +224,8 @@ export function use3DStructure(containerRef: Ref<HTMLElement | null>): Use3DStru
       const component = await stage.loadFile(url);
       if (currentLoad !== loadId || !stage) return;
       structureComponent = component;
+      // NGL reads any text as a PDB file: an error page becomes a structure without atoms.
+      if (!structureComponent?.structure?.atomCount) throw new Error('No atoms in the file');
 
       // AlphaFold stores pLDDT in the b-factor column; every representation uses
       // the same absolute bands as the legend (STRUCT3D-01, STRUCT3D-02).

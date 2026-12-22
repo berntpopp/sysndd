@@ -31,6 +31,7 @@ Build every table on a cursor-paginated endpoint with `useCursorTable` (`app/src
 
 - `useAsyncJob` ends in `completed`, `failed`, `cancelled` or `unknown`. **`unknown` is not a failure**: the page lost sight of the job, which may still be running. Use `unsuccessfulJobNotice()` for the message.
 - Only a 401 for the current token ends a session. A network or server error must not sign anybody out. Components take sign-in helpers from `app/src/router/signInRedirect.ts`; importing `guards.ts` closes an import cycle.
+- Tabs share the session through `localStorage`. Read it again (`syncFromStorage()`) before you end a session because its time is up; another tab may have renewed it. `handle401()` returns false when the page stays open; only then does the error reach the user, so the interceptor leaves it untagged.
 - A deployment removes old page code. `app/src/pwa/chunkRecovery.ts` reloads once on public pages, and asks first on signed-in pages, where a form may hold unsaved input. Do not add another reload on import errors.
 
 ## BootstrapVueNext Table & Tooltip Traps

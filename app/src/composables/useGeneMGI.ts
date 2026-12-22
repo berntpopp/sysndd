@@ -5,5 +5,10 @@ import { useGeneExternalSource, type GeneSymbolInput } from './useGeneExternalSo
 import type { ResourceState } from './useResource';
 
 export function useGeneMGI(symbol: GeneSymbolInput): ResourceState<MGIPhenotypeData | null> {
-  return useGeneExternalSource('mgi', symbol, (gene, signal) => getMgiPhenotypes(gene, { signal }));
+  return useGeneExternalSource(
+    'mgi',
+    symbol,
+    (gene, signal) => getMgiPhenotypes(gene, { signal }),
+    (payload) => (Array.isArray(payload.phenotypes) ? payload : undefined)
+  );
 }

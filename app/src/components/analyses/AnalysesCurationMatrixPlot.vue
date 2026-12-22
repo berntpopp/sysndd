@@ -52,6 +52,7 @@ import { formatSourceName } from './curationUpsetDisplay';
 
 // Typed API client (W5)
 import { getSimilarity } from '@/api/comparisons';
+import { escapeHtml } from '@/utils/escapeHtml';
 
 export default {
   name: 'AnalysesCurationMatrixPlot',
@@ -190,7 +191,9 @@ export default {
        */
       const mousemove = function mousemove(event, d) {
         tooltip
-          .html(`S(c): ${d.value}<br>(${formatSourceName(d.x)} &<br>${formatSourceName(d.y)})`)
+          .html(
+            `S(c): ${d.value}<br>(${escapeHtml(formatSourceName(d.x))} &amp;<br>${escapeHtml(formatSourceName(d.y))})`
+          )
           .style('left', `${event.layerX + 20}px`)
           .style('top', `${event.layerY + 20}px`);
       };

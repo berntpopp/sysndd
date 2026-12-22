@@ -7,8 +7,8 @@
 
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useUiStore } from '@/stores/ui';
-import { isApiError } from '@/api/client';
 import { downloadBlob } from '@/utils/downloadBlob';
+import { warnAboutCutExport } from '@/utils/exportLimit';
 import {
   createDirectTableTransport,
   createTableRequestOwner,
@@ -57,14 +57,11 @@ export interface CursorTableOptions<
   exportRows?: {
     fetch: (query: Pick<CursorTableQuery, 'sort' | 'filter'>) => Promise<Blob>;
     filename: () => string;
+    /** Runs when the file holds every matching row. */
     onSuccess?: () => void;
     errorTitle?: string;
   };
 }
-
-/** The API answers 400 when `page_after` names a row that is not in the list. */
-const isBadRequest = (error: unknown): boolean =>
-  isApiError(error) && error.response?.status === 400;
 
 export function useCursorTable<F extends CursorTableFilter, R extends CursorTableResponse>(
   options: CursorTableOptions<F, R>
@@ -155,11 +152,7 @@ export function useCursorTable<F extends CursorTableFilter, R extends CursorTabl
   }
 
   function handleLoadError(error: unknown): void {
-    // The row a cursor names can vanish between two visits (data changed, old
-    // link). Start over once from the first page; without a cursor the same
-    // error is final, so this cannot repeat.
-    if (isBadRequest(error) && currentItemID.value !== 0) {
-      currentItemID.value = 0;
+    if (state.dropRejectedCursor(error)) {
       loadDataImmediate();
       return;
     }
@@ -181,10 +174,11 @@ export function useCursorTable<F extends CursorTableFilter, R extends CursorTabl
     const { exportRows } = options;
     if (!exportRows || downloading.value) return;
     downloading.value = true;
+    const matchingRows = totalRows.value;
     try {
       const blob = await exportRows.fetch({ sort: sort.value, filter: filter_string.value });
       downloadBlob(blob, exportRows.filename());
-      exportRows.onSuccess?.();
+      if (!warnAboutCutExport(matchingRows, options.makeToast)) exportRows.onSuccess?.();
     } catch (error) {
       options.makeToast(error, exportRows.errorTitle ?? 'Error', 'danger');
     } finally {

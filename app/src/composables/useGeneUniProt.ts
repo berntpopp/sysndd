@@ -4,8 +4,10 @@ import { useGeneExternalSource, type GeneSymbolInput } from './useGeneExternalSo
 import type { ResourceState } from './useResource';
 
 export function useGeneUniProt(symbol: GeneSymbolInput): ResourceState<UniProtData | null> {
-  return useGeneExternalSource('uniprot', symbol, async (gene, signal) => {
-    const data = await getUniprotDomains(gene, { signal });
-    return data?.domains ? data : null;
-  });
+  return useGeneExternalSource(
+    'uniprot',
+    symbol,
+    (gene, signal) => getUniprotDomains(gene, { signal }),
+    (payload) => (Array.isArray(payload.domains) ? payload : undefined)
+  );
 }
