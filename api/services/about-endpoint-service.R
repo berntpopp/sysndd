@@ -28,14 +28,38 @@ svc_about_base_version <- function(value) {
 #' Highest published version number, 0 when nothing is published.
 #'
 #' @param conn Connection, or NULL for the pool.
-#' @param lock Hold a lock until the end of the transaction, so that two
-#'   concurrent publishes are handled one after the other.
-svc_about_published_version <- function(conn = NULL, lock = FALSE) {
-  sql <- "SELECT COALESCE(MAX(version), 0) AS version FROM about_content WHERE status = 'published'"
+svc_about_published_version <- function(conn = NULL) {
   as.integer(db_execute_query(
-    if (lock) paste(sql, "FOR UPDATE") else sql,
+    "SELECT COALESCE(MAX(version), 0) AS version FROM about_content WHERE status = 'published'",
     conn = conn
   )$version[1])
+}
+
+#' Run one change of the About page in a transaction, one at a time.
+#'
+#' Row locks cannot do this. "The highest version" and "the user's draft" may not
+#' exist yet, and then both writers lock the same gap, which InnoDB allows, and
+#' each waits for the other's INSERT: a deadlock. The named lock is taken before
+#' the transaction starts, so that it sees the previous writer's commit, and
+#' released after its own commit. The name is unique per database, not only per
+#' server.
+#'
+#' @param change Function taking the connection.
+#' @param wait_seconds How long to wait for another writer.
+#' @return Whatever `change` returns.
+svc_about_change <- function(change, wait_seconds = 10L) {
+  conn <- pool::poolCheckout(pool)
+  on.exit(pool::poolReturn(conn))
+  lock <- "CONCAT('about_page:', MD5(DATABASE()))"
+  locked <- db_execute_query(
+    sprintf("SELECT GET_LOCK(%s, ?) AS acquired", lock), list(wait_seconds),
+    conn = conn
+  )$acquired
+  if (!isTRUE(as.integer(locked) == 1L)) {
+    stop("somebody else is saving the About page, please try again")
+  }
+  on.exit(db_execute_query(sprintf("SELECT RELEASE_LOCK(%s)", lock), conn = conn), add = TRUE, after = FALSE)
+  db_with_transaction(change, pool_obj = conn)
 }
 
 #' Latest published sections; sets the version header.
@@ -91,7 +115,7 @@ svc_about_save_draft <- function(req, res) {
 
   tryCatch(
     {
-      db_with_transaction(function(txn_conn) {
+      svc_about_change(function(txn_conn) {
         if (is.null(base_version)) {
           previous <- db_execute_query(
             "SELECT version FROM about_content WHERE user_id = ? AND status = 'draft' LIMIT 1",
@@ -142,8 +166,8 @@ svc_about_publish <- function(req, res) {
 
   tryCatch(
     {
-      result <- db_with_transaction(function(txn_conn) {
-        current_version <- svc_about_published_version(conn = txn_conn, lock = TRUE)
+      result <- svc_about_change(function(txn_conn) {
+        current_version <- svc_about_published_version(conn = txn_conn)
         if (!is.null(base_version) && current_version > base_version) {
           return(list(conflict = TRUE, version = current_version))
         }
