@@ -139,7 +139,8 @@ function(req, res, blocked_job_id = NULL, assigned_user_id = NULL) {
 
   result <- create_job(
     operation = "force_apply_ontology",
-    params = prepared$params
+    params = prepared$params,
+    submitted_by = req$user_id
   )
 
   res$status <- 202

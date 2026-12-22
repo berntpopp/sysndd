@@ -29,16 +29,18 @@ test_that("create_job delegates to async_job_service_submit and preserves accept
   submit_call <- NULL
 
   runtime$async_job_service_submit <- function(job_type, request_payload, submitted_by = NULL, queue_name = "default", priority = 100L, max_attempts = 1L, scheduled_at = Sys.time(), job_id = uuid::UUIDgenerate(), conn = NULL) { # nolint: line_length_linter
-    submit_call <<- list(job_type = job_type, request_payload = request_payload)
+    submit_call <<- list(job_type = job_type, request_payload = request_payload, submitted_by = submitted_by)
     list(job = tibble(job_id = "job-created"), duplicate = FALSE, created = TRUE)
   }
 
   result <- runtime$create_job(
     operation = "hgnc_update",
-    params = list(refresh = TRUE)
+    params = list(refresh = TRUE),
+    submitted_by = 7L
   )
 
   expect_equal(submit_call$job_type, "hgnc_update")
+  expect_equal(submit_call$submitted_by, 7L)
   expect_equal(submit_call$request_payload, list(refresh = TRUE))
   expect_equal(result$job_id, "job-created")
   expect_equal(result$status, "accepted")
@@ -48,7 +50,7 @@ test_that("create_job delegates to async_job_service_submit and preserves accept
 test_that("create_job and production source have no dead executor or timeout API", {
   runtime <- load_job_manager_runtime()
 
-  expect_identical(as.list(formals(runtime$create_job)), alist(operation =, params =))
+  expect_identical(as.list(formals(runtime$create_job)), alist(operation =, params =, submitted_by = NULL))
 
   dead_arguments <- c("executor_fn", "timeout_ms")
   collect_dead_symbols <- function(expression) {
@@ -95,6 +97,8 @@ test_that("create_job and production source have no dead executor or timeout API
       if (is.call(node)) {
         node_parts <- as.list(node)
         call_name <- as.character(node[[1]])[[1L]]
+        # The only optional argument is the submitter; anything else is dead API.
+        node_parts <- node_parts[names(node_parts) %||% character(length(node_parts)) != "submitted_by"]
         if (call_name %in% alias_names && length(node_parts) != 3L) {
           found <<- c(found, deparse1(node))
         }
