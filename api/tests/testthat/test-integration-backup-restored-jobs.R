@@ -14,6 +14,10 @@ local_restore_stack <- function(frame = parent.frame()) {
   )) {
     source_api_file(file, local = FALSE, envir = env)
   }
+  # Helpers of execute_restore() that live in files of their own.
+  for (file in Sys.glob(file.path(get_api_dir(), "functions", "backup-restore-*.R"))) {
+    sys.source(file, envir = env)
+  }
   config <- get_test_config()
   env$async_job_worker_db_config <- function(...) {
     list(
