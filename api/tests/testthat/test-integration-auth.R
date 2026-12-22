@@ -11,8 +11,7 @@
 #   database: they exercise JWT crypto primitives (create_test_jwt,
 #   jose::jwt_decode_hmac, auth_header) that read the shared secret
 #   from config but do not touch any SysNDD tables. No rollback
-#   scope is therefore applicable. The C9 orphan absorption keeps
-#   this file green under `scripts/verify-test-gate.sh --extended`.
+#   scope is therefore applicable.
 
 library(testthat)
 library(jose)

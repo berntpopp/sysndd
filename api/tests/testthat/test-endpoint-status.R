@@ -19,8 +19,7 @@
 library(testthat)
 
 # -----------------------------------------------------------------------------
-# Helpers (file-local; keeps Layer A of verify-test-gate green because we
-# don't mutate the shared test-endpoint-auth extractor).
+# Helpers (file-local copies of the extractor in test-endpoint-auth).
 # -----------------------------------------------------------------------------
 
 status_endpoint_path <- function() {
