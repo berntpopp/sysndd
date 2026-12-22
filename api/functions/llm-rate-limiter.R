@@ -11,7 +11,8 @@ require(logger)
 #------------------------------------------------------------------------------
 # Rate limit configuration for Gemini API
 # Based on Paid Tier 1: 60 RPM for gemini-2.0-flash
-# Using conservative limit to avoid rate limiting issues
+# Using conservative limit to avoid rate limiting issues.
+# Enforced per R process by llm_rate_limit_wait() before every chat call.
 #------------------------------------------------------------------------------
 GEMINI_RATE_LIMIT <- list(
   capacity = 30, # Conservative: 30 RPM (half of Paid Tier 1)
@@ -19,6 +20,37 @@ GEMINI_RATE_LIMIT <- list(
   backoff_base = 2, # Exponential backoff base (seconds)
   max_retries = 3 # Maximum retry attempts
 )
+
+
+# Start times (epoch seconds) of the chat calls inside the current window.
+.llm_rate_limit_state <- new.env(parent = emptyenv())
+.llm_rate_limit_state$calls <- numeric()
+
+#' Wait until another Gemini chat call is allowed, then count it
+#'
+#' Sliding window over `limit$fill_time_s` seconds with at most `limit$capacity`
+#' calls. Summary generation and the judge share the window.
+#'
+#' @param limit List with `capacity` and `fill_time_s`.
+#' @param now_fn,sleep_fn Clock and sleep function (injectable for tests).
+#' @return Invisibly, the seconds waited.
+#' @export
+llm_rate_limit_wait <- function(limit = GEMINI_RATE_LIMIT,
+                                now_fn = function() as.numeric(Sys.time()),
+                                sleep_fn = Sys.sleep) {
+  now <- now_fn()
+  recent <- .llm_rate_limit_state$calls
+  recent <- recent[recent > now - limit$fill_time_s]
+  waited <- 0
+  if (length(recent) >= limit$capacity) {
+    waited <- recent[[length(recent) - limit$capacity + 1L]] + limit$fill_time_s - now
+    log_info("Gemini rate limit reached, waiting {round(waited, 1)}s")
+    sleep_fn(waited)
+    now <- now_fn()
+  }
+  .llm_rate_limit_state$calls <- c(recent, now)
+  invisible(waited)
+}
 
 
 #' Calculate derived confidence from cluster data
