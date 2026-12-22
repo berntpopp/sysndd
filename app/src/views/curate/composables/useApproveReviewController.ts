@@ -123,7 +123,12 @@ export function useApproveReviewController() {
   const approve_all_selected = ref(false);
   const status_approved = ref(false);
 
-  const toast = makeToast as unknown as (m: unknown, title?: string, variant?: string) => void;
+  const toast = makeToast as unknown as (
+    m: unknown,
+    title?: string,
+    variant?: string,
+    autoHide?: boolean
+  ) => void;
   const header = useEntityHeader(getAxios, (e) => toast(e, 'Error', 'danger'));
   const reviewEditor = useApprovalReviewEditor({
     getAxios,
@@ -416,6 +421,8 @@ export function useApproveReviewController() {
     approve_all_selected,
     status_approved,
     pendingDiscardTarget: discardGuard.pendingDiscardTarget,
+    reviewDraft: reviewEditor.reviewDraft,
+    statusDraft: statusEditor.statusDraft,
     reviewLoadedData: reviewEditor.reviewLoadedData,
     statusLoadedData: statusEditor.statusLoadedData,
     hasReviewChanges: reviewEditor.hasReviewChanges,

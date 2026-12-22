@@ -300,6 +300,7 @@
       :loading-edit="loadingEdit"
       :edit-load-failed="editLoadFailed"
       :saving-edit="savingEdit"
+      :edit-draft="editDraft"
       :confirming="confirming"
       :status-info="statusInfo"
       :entity-info="entityInfo"
@@ -335,6 +336,7 @@ import InheritanceBadge from '@/components/ui/InheritanceBadge.vue';
 import CategoryIcon from '@/components/ui/CategoryIcon.vue';
 import ReviewRowCells from '@/components/review/ReviewRowCells.vue';
 import type { ModalHideEvent } from '@/utils/modalEvents';
+import type { EditorDraft } from '@/views/curate/composables/useEditorDraft';
 import StatusApprovalModals from '@/components/review/StatusApprovalModals.vue';
 import type {
   StatusInfoShape,
@@ -377,6 +379,8 @@ const props = defineProps({
   editLoadFailed: { type: Boolean, default: false },
   /** The edited status is being saved. */
   savingEdit: { type: Boolean, default: false },
+  /** Unsaved text of an earlier session, offered in the edit-status modal. */
+  editDraft: { type: Object as PropType<EditorDraft | null>, default: null },
   /** An approve or dismiss request is running. */
   confirming: { type: Boolean, default: false },
   /** EditStatus body data. */

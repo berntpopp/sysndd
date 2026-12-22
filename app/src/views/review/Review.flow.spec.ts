@@ -25,6 +25,10 @@ vi.mock('@/composables', async () => ({
   useAriaLive: () => ({ message: '', politeness: 'polite', announce: vi.fn() }),
 }));
 
+vi.mock('@/router', () => ({
+  default: { push: vi.fn(), currentRoute: { value: { path: '/x', fullPath: '/x' } } },
+}));
+
 const row = (n: number) => ({
   re_review_entity_id: 700 + n,
   entity_id: 500 + n,
@@ -362,6 +366,56 @@ describe('re-review page flows', () => {
     expect(dialog(wrapper, 'approve-modal')).toBeUndefined();
     expect(calls()).toBe(2);
     expect(listed()).toEqual([701, 702]);
+  });
+
+  it.each([
+    ['review', 'info-review', 'Save Review'],
+    ['status', 'info-status', 'Save Status'],
+  ])('offers the typed %s back after the session expired on save', async (kind, event, save) => {
+    serveReads();
+    let expired = true;
+    const writes = recordWrites(() =>
+      expired ? { status: 401, json: { error: 'Authentication required' } } : undefined
+    );
+    wrapper = await mountPage();
+    const openEditor = async () => {
+      queue(wrapper).$emit(event, row(1));
+      await flushRequests();
+      return dialog(wrapper, `${kind}-modal`)!;
+    };
+    const first = await openEditor();
+    await first.find('textarea').setValue('An hour of editing');
+    await buttonIn(first, save).trigger('click');
+    await flushRequests();
+    expect(useAuth().isAuthenticated.value).toBe(false);
+    expect(toasts('warning')).toHaveLength(1);
+    wrapper.unmount();
+
+    expired = false;
+    primeAuth();
+    wrapper = await mountPage();
+    const editor = await openEditor();
+    expect(editor.find('textarea').element.value).not.toBe('An hour of editing');
+    await buttonIn(editor, 'Restore my changes').trigger('click');
+    expect(editor.find('textarea').element.value).toBe('An hour of editing');
+    await buttonIn(editor, save).trigger('click');
+    await flushRequests();
+    expect(JSON.stringify(writes[1].body)).toContain('An hour of editing');
+
+    expect((await openEditor()).text()).not.toContain('Restore my changes');
+  });
+
+  it('does not keep text the user cancelled before the session ended', async () => {
+    serveReads();
+    wrapper = await mountPage();
+    await openReview(1);
+    const editor = dialog(wrapper, 'review-modal')!;
+    await editor.find('textarea').setValue('Given up');
+    await buttonIn(editor, 'Cancel').trigger('click');
+    useAuth().handle401();
+
+    expect(toasts('warning')).toHaveLength(0);
+    expect(localStorage.length).toBe(0);
   });
 
   it('does not say the batch application was sent when it failed', async () => {

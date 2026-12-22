@@ -93,6 +93,13 @@ export function useCombinedStatusReview(
     return savedReview?.signature === signature && (savedReview.approved || !approve);
   }
 
+  /** False once a submit saved the review and only the status is still open. */
+  function hasUnsavedReview(): boolean {
+    return (
+      sources.hasReviewChanges.value && !isReviewSaved(signatureOf(sources.getReviewArgs()), false)
+    );
+  }
+
   function reset(): void {
     directApproval.value = false;
     savedReview = null;
@@ -157,6 +164,7 @@ export function useCombinedStatusReview(
     directApproval,
     hasAnyChange,
     canSubmit,
+    hasUnsavedReview,
     submit,
     reset,
   };

@@ -75,8 +75,10 @@
         :dirty="reviewFormHasChanges"
         :user-icon="user_icon"
         :variation-zones="reviewVariationZones"
+        :draft="reviewDraft"
         @show="onReviewModalShow"
         @ok="submitReviewChange"
+        @closed="reviewEdit.close()"
       />
 
       <StatusEditModal
@@ -89,8 +91,10 @@
         :is-saving="statusSaving"
         :dirty="statusFormHasChanges"
         :user-icon="user_icon"
+        :draft="statusDraft"
         @show="onStatusModalShow"
         @ok="submitStatusChange"
+        @closed="statusEdit.close()"
       />
 
       <SubmitConfirmModal
@@ -139,6 +143,7 @@ import useReviewFilters from './composables/useReviewFilters';
 import useReviewModals from './composables/useReviewModals';
 import useReviewActions from './composables/useReviewActions';
 import useReviewDecisions from './composables/useReviewDecisions';
+import useReviewDrafts from './composables/useReviewDrafts';
 import AriaLiveRegion from '@/components/accessibility/AriaLiveRegion.vue';
 import AuthenticatedPageShell from '@/components/layout/AuthenticatedPageShell.vue';
 
@@ -216,6 +221,8 @@ export default {
     // whether it may be saved.
     const reviewEdit = useEditSession();
     const statusEdit = useEditSession();
+    // The unsaved text of either editor when the session ends.
+    const drafts = useReviewDrafts({ reviewEdit, statusEdit, reviewForm, statusForm, makeToast });
 
     // Pagination + curator-mode local state. These are not owned by any
     // composable: pagination is BTable-specific and the curator-mode flag
@@ -282,6 +289,7 @@ export default {
       // edit sessions
       reviewEdit,
       statusEdit,
+      ...drafts,
 
       // useReviewData state
       items: data.items,

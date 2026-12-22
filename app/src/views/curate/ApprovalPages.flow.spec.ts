@@ -28,6 +28,10 @@ vi.mock('@/composables', () => ({
   useAriaLive: () => ({ message: '', politeness: 'polite', announce }),
 }));
 
+vi.mock('@/router', () => ({
+  default: { push: vi.fn(), currentRoute: { value: { path: '/x', fullPath: '/x' } } },
+}));
+
 const reviewRow = (n: number) => ({
   review_id: 100 + n,
   entity_id: 500 + n,
@@ -353,6 +357,42 @@ describe('approval page flows', () => {
       expect(toasts('success')[0][3]).toBe(false);
     });
   });
+
+  it.each([
+    ['review', ApproveReview, 'infoReview', reviewRow(1), 'Save Review'],
+    ['status', ApproveReview, 'infoStatus', reviewRow(1), 'Save Status'],
+    ['status', ApproveStatus, 'infoStatus', statusRow(1), 'Save Status'],
+  ] as const)(
+    'offers the typed %s back after the session expired on save',
+    async (kind, view, opener, row, save) => {
+      serveReads();
+      let expired = true;
+      const writes = recordWrites(() =>
+        expired ? { status: 401, json: { error: 'Authentication required' } } : undefined
+      );
+      const text = () => modal(`${kind}-modal`).find('textarea').element.value;
+      await mountPage(view);
+      await open(opener, row);
+      await modal(`${kind}-modal`).find('textarea').setValue('An hour of editing');
+      await click(`${kind}-modal`, save);
+      expect(useAuth().isAuthenticated.value).toBe(false);
+      expect(toasts('warning')).toHaveLength(1);
+      wrapper.unmount();
+
+      expired = false;
+      primeAuth();
+      await mountPage(view);
+      await open(opener, row);
+      expect(text()).not.toBe('An hour of editing');
+      await click(`${kind}-modal`, 'Restore my changes');
+      expect(text()).toBe('An hour of editing');
+      await click(`${kind}-modal`, save);
+      expect(JSON.stringify(writes[1].body)).toContain('An hour of editing');
+
+      await open(opener, row);
+      expect(modal(`${kind}-modal`).text()).not.toContain('Restore my changes');
+    }
+  );
 
   describe('decided rows', () => {
     const CONFLICT = 'The row (1) was already approved. Nothing was changed.';

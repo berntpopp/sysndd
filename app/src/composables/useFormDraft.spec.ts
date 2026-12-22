@@ -35,6 +35,19 @@ describe('useFormDraft scheduleSave', () => {
     expect(draft.checkForDraft()).toBe(false);
   });
 
+  it.each(['handle401', 'logout'] as const)(
+    'stores a change that still waits for its debounce when the session ends (%s)',
+    (end) => {
+      const draft = useFormDraft<{ a: number }>('spec-form');
+      draft.scheduleSave({ a: 7 });
+      useAuth()[end]();
+      expect(useAuth().user.value).toBeNull();
+
+      primeAuth();
+      expect(useFormDraft<{ a: number }>('spec-form').loadDraft()).toEqual({ a: 7 });
+    }
+  );
+
   it('is offered to the user who wrote it and to nobody else', () => {
     const { user } = primeAuth();
     useFormDraft<{ a: number }>('spec-form').saveDraft({ a: 1 });

@@ -25,6 +25,10 @@ vi.mock('@/composables', () => ({
   useAriaLive: () => ({ message: '', politeness: 'polite', announce: vi.fn() }),
 }));
 
+vi.mock('@/router', () => ({
+  default: { push: vi.fn(), currentRoute: { value: { path: '/x', fullPath: '/x' } } },
+}));
+
 const DISCARD = 'modify-entity-confirm-discard';
 
 /** Read routes for any entity; paths in `fail` answer 500 until removed. */
@@ -179,6 +183,36 @@ describe('modify entity page flows', () => {
     await answer('Discard changes');
     expect(selected().text()).toBe('22');
     expect(wrapper.find('textarea').exists()).toBe(false);
+  });
+
+  it('offers a review and a status back after the session expired, for that entity only', async () => {
+    serveReads();
+    recordWrites(() => ({ status: 401, json: { error: 'Authentication required' } }));
+    const texts = () => wrapper.findAll('textarea').map((area) => area.element.value);
+    await mountPage();
+    await selectEntity(11);
+    await openWorkflow('Modify status and review together');
+    const loaded = texts();
+    for (const area of wrapper.findAll('textarea'))
+      await area.setValue(`Typed: ${area.element.value}`);
+    const typed = texts();
+    await submit();
+    expect(useAuth().isAuthenticated.value).toBe(false);
+    expect(makeToast.mock.calls.filter((call) => call[2] === 'warning')).toHaveLength(1);
+    wrapper.unmount();
+
+    primeAuth();
+    await mountPage();
+    await selectEntity(22);
+    await openWorkflow('Modify review');
+    expect(wrapper.text()).not.toContain('Restore my changes');
+    await selectEntity(11);
+    await openWorkflow('Modify status and review together');
+    expect(texts()).toEqual(loaded);
+    const notices = wrapper.findAll('[data-testid="draft-restore-notice"]');
+    expect(notices).toHaveLength(2);
+    for (const notice of notices) await buttonIn(notice, 'Restore my changes').trigger('click');
+    expect(texts()).toEqual(typed);
   });
 
   it('submits a rename for the entity on screen and never offers the disease picked for another', async () => {

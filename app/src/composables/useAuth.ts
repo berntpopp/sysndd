@@ -74,6 +74,7 @@ import { refresh as apiAuthRefresh } from '@/api/auth';
 // import is wrapped in a try/catch at use site below to keep the unit
 // spec router-free.
 import router from '@/router';
+import { flushUnsavedWork } from '@/composables/useUnsavedWork';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -326,6 +327,7 @@ function login(token: string, user: UserPayload): void {
  * and testable without mounting a router.
  */
 function logout(): void {
+  flushUnsavedWork();
   tokenRef.value = null;
   userRef.value = null;
   localStorage.removeItem(TOKEN_KEY);
@@ -428,6 +430,8 @@ function handle401(): void {
     // defensive caller. No-op so we don't spam the navigation dispatch.
     return;
   }
+
+  flushUnsavedWork();
 
   // Clear persistence first, then reactive refs. Both observers (the
   // request interceptor reading `tokenRef.value`, and template bindings

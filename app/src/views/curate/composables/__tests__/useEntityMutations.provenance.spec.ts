@@ -131,6 +131,7 @@ function makeWorkflows() {
     resetReview: vi.fn(),
   };
   const statusForm = {
+    formData: { category_id: null, comment: '', problematic: false },
     hasChanges: computed(() => false),
     submitForm: vi.fn().mockResolvedValue(undefined),
     resetForm: vi.fn(),

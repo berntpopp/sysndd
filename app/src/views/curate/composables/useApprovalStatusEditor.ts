@@ -19,11 +19,13 @@ import {
   hasStatusSnapshotChanges,
   type StatusLoadedSnapshot,
 } from '../utils/reviewApprovalSnapshots';
+import { statusInfoDraftSource } from './editorDraftSources';
+import { useEditorDraft } from './useEditorDraft';
 import { useEditSession } from './useEditSession';
 
 export interface ApprovalEditorOptions {
   getAxios: () => AxiosInstance;
-  makeToast: (message: unknown, title?: string, variant?: string) => void;
+  makeToast: (message: unknown, title?: string, variant?: string, autoHide?: boolean) => void;
   announce: (message: string, politeness?: 'polite' | 'assertive') => void;
   hide: () => void;
   onSaved: () => unknown;
@@ -41,6 +43,13 @@ export function useApprovalStatusEditor(options: ApprovalEditorOptions) {
   const hasStatusChanges = computed<boolean>(() =>
     hasStatusSnapshotChanges(status_info.value, statusLoadedData.value)
   );
+
+  const statusDraft = useEditorDraft({
+    ...statusInfoDraftSource(status_info, hasStatusChanges),
+    session,
+    record: () => ({ entityId: status_info.value.entity_id, recordId: session.target.value }),
+    makeToast,
+  });
 
   function closeStatus(): void {
     if (!session.close()) return;
@@ -99,6 +108,7 @@ export function useApprovalStatusEditor(options: ApprovalEditorOptions) {
     status_info,
     statusLoadedData,
     hasStatusChanges,
+    statusDraft,
     statusSession: session,
     loadStatusInfo,
     submitStatusChange,

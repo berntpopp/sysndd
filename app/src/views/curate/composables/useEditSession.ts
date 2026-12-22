@@ -23,6 +23,7 @@ export function useEditSession<Target>() {
   const phase = ref<EditPhase>('idle');
   const saving = ref(false);
   const owner = createFormLoadOwner();
+  const savedCallbacks: Array<() => void> = [];
 
   const loading = computed(() => phase.value === 'loading');
   const failed = computed(() => phase.value === 'failed');
@@ -65,10 +66,16 @@ export function useEditSession<Target>() {
     saving.value = true;
     try {
       await write(current);
+      savedCallbacks.forEach((callback) => callback());
       return true;
     } finally {
       saving.value = false;
     }
+  }
+
+  /** Calls `callback` after every successful save, while the target is still set. */
+  function onSaved(callback: () => void): void {
+    savedCallbacks.push(callback);
   }
 
   /** Drops the target and any running load. Refused while a save is running. */
@@ -80,7 +87,7 @@ export function useEditSession<Target>() {
     return true;
   }
 
-  return { target, phase, loading, failed, saving, canSave, open, save, close };
+  return { target, phase, loading, failed, saving, canSave, open, save, onSaved, close };
 }
 
 export type EditSession<Target> = ReturnType<typeof useEditSession<Target>>;

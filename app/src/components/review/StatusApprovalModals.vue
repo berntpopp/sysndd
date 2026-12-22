@@ -105,6 +105,7 @@
       :loading="loadingEdit"
       :load-failed="editLoadFailed"
       :saving="savingEdit"
+      :draft="editDraft"
       :status-info="statusInfo"
       :entity-info="entityInfo"
       :status-options="statusOptions"
@@ -170,6 +171,7 @@
 <script setup lang="ts">
 import { getCurrentInstance, type PropType } from 'vue';
 import { holdOpenWhile, type ModalHideEvent } from '@/utils/modalEvents';
+import type { EditorDraft } from '@/views/curate/composables/useEditorDraft';
 import EditStatusModal, {
   type StatusInfoShape,
   type EntityInfoShape,
@@ -189,6 +191,8 @@ defineProps({
   editLoadFailed: { type: Boolean, default: false },
   /** The edited status is being saved. */
   savingEdit: { type: Boolean, default: false },
+  /** Unsaved text of an earlier session. */
+  editDraft: { type: Object as PropType<EditorDraft | null>, default: null },
   /** An approve or dismiss request is running. */
   confirming: { type: Boolean, default: false },
   /** EditStatus body data. */

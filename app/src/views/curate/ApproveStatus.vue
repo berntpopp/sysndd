@@ -29,6 +29,7 @@
               :loading-edit="statusSession.loading.value"
               :edit-load-failed="statusSession.failed.value"
               :saving-edit="statusSession.saving.value"
+              :edit-draft="statusDraft"
               :confirming="confirming"
               :status-info="status_info"
               :entity-info="entity_info"
@@ -126,12 +127,18 @@ const tableView = ref<{
 const showModal = (id: string) => tableView.value?.showModal(id);
 const hideModal = (id: string) => tableView.value?.hideModal(id);
 
-const toast = makeToast as unknown as (m: unknown, title?: string, variant?: string) => void;
+const toast = makeToast as unknown as (
+  m: unknown,
+  title?: string,
+  variant?: string,
+  autoHide?: boolean
+) => void;
 const { entity_info, ...header } = useEntityHeader(ax, (e) => toast(e, 'Error', 'danger'));
 const {
   status_info,
   hasStatusChanges,
   statusSession,
+  statusDraft,
   loadStatusInfo,
   submitStatusChange,
   ...editor

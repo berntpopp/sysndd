@@ -24,6 +24,8 @@ import {
 } from '../utils/reviewApprovalSnapshots';
 import type { ApprovalEditorOptions } from './useApprovalStatusEditor';
 import useApproveReviewProvenance from './useApproveReviewProvenance';
+import { reviewRefsDraftSource } from './editorDraftSources';
+import { useEditorDraft } from './useEditorDraft';
 import { useEditSession } from './useEditSession';
 
 const emptyReview = () => new Review() as unknown as ReviewInfoShape;
@@ -67,6 +69,21 @@ export function useApprovalReviewEditor(options: ApprovalEditorOptions) {
     );
   sanitizeTags(select_additional_references);
   sanitizeTags(select_gene_reviews);
+
+  const reviewDraft = useEditorDraft({
+    ...reviewRefsDraftSource({
+      info: review_info,
+      phenotypes: select_phenotype,
+      variationOntology: select_variation,
+      variationConfirmed: provenance.confirmedTags,
+      publications: select_additional_references,
+      genereviews: select_gene_reviews,
+    }),
+    isDirty: () => hasReviewChanges.value,
+    session,
+    record: () => ({ entityId: review_info.value.entity_id, recordId: session.target.value }),
+    makeToast,
+  });
 
   function closeReview(): void {
     if (!session.close()) return;
@@ -140,6 +157,7 @@ export function useApprovalReviewEditor(options: ApprovalEditorOptions) {
     select_additional_references,
     select_gene_reviews,
     reviewLoadedData,
+    reviewDraft,
     variationZones: provenance.zones, // #612
     hasReviewChanges,
     reviewSession: session,
