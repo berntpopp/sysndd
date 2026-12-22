@@ -230,6 +230,6 @@ test_that("source version formula and derived-content allowlists are frozen", {
 })
 
 test_that("manifest advances contiguously to the latest migration", {
-  expect_identical(EXPECTED_LATEST_MIGRATION, "057_about_citation_preprint.sql")
-  expect_identical(EXPECTED_MIGRATION_COUNT, 55L)
+  expect_identical(EXPECTED_LATEST_MIGRATION, "058_re_review_batch_info.sql")
+  expect_identical(EXPECTED_MIGRATION_COUNT, 56L)
 })

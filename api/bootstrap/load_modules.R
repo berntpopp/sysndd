@@ -112,6 +112,7 @@ bootstrap_load_modules <- function() {
     # an edit may write to. Used by the review and status repositories/services.
     "functions/curation-approval.R",
     "functions/curation-write-target.R",
+    "functions/re-review-batch-repository.R",
     "functions/review-repository.R",
     "functions/review-literature-parsing.R",
     "functions/review-write-payload.R",

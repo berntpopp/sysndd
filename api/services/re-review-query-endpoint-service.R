@@ -212,8 +212,8 @@ svc_re_review_assignment_entity_summary <- function(pool) {
     summarize_at(vars(re_review_review_saved:entity_count), sum)
 }
 
-#' `re_review_assignment` left-joined to `user`, collected (the assignee
-#' side of `GET assignment_table`).
+#' `re_review_assignment` left-joined to `user` and the batch name, collected
+#' (the assignee side of `GET assignment_table`).
 svc_re_review_assignment_user_table <- function(pool) {
   re_review_assignment_table <- pool %>%
     tbl("re_review_assignment")
@@ -222,8 +222,13 @@ svc_re_review_assignment_user_table <- function(pool) {
     tbl("user") %>%
     dplyr::select(user_id, user_name)
 
+  batch_name_table <- pool %>%
+    tbl("re_review_batch_info") %>%
+    dplyr::select(re_review_batch, batch_name)
+
   re_review_assignment_table %>%
     left_join(user_table, by = c("user_id")) %>%
+    left_join(batch_name_table, by = c("re_review_batch")) %>%
     collect()
 }
 
@@ -243,6 +248,7 @@ svc_re_review_assignment_table_combine <- function(assignment_user_df, entity_co
       user_id,
       user_name,
       re_review_batch,
+      batch_name,
       re_review_review_saved,
       re_review_status_saved,
       re_review_submitted,
