@@ -266,11 +266,7 @@ get_backup_metadata <- function(backup_dir = "/backup") {
     shQuote(db_config$user),
     shQuote(db_config$dbname)
   )
-  if (is_gzipped) {
-    sprintf("set -o pipefail; gunzip -c %s | %s", shQuote(restore_file), base)
-  } else {
-    sprintf("%s < %s", base, shQuote(restore_file))
-  }
+  sprintf("set -o pipefail; %s | %s", .backup_filtered_dump_command(restore_file, is_gzipped), base)
 }
 
 #' Check a gzip archive end to end (header, data, CRC and length trailer).
@@ -450,7 +446,8 @@ execute_mysqldump <- function(db_config, output_file, progress_fn = NULL,
 #' @details
 #' For .sql.gz files: the archive is tested first, then gunzip is piped to mysql
 #' in a bash pipeline with `pipefail`.
-#' For .sql files: bash with a mysql input redirect.
+#' Both kinds go through functions/backup-restore-filter.awk, which makes dumps with
+#' generated columns restorable. A dump that it cannot convert is refused first.
 #'
 #' @examples
 #' \dontrun{
@@ -501,6 +498,14 @@ execute_restore <- function(db_config, restore_file, progress_fn = NULL) {
         error = sprintf("Backup file is damaged, nothing was restored: %s", problem)
       ))
     }
+  }
+
+  problem <- .backup_dump_problem(restore_file, is_gzipped)
+  if (!is.null(problem)) {
+    return(list(
+      success = FALSE,
+      error = sprintf("Backup file cannot be restored, nothing was changed: %s", problem)
+    ))
   }
 
   # Password is passed via a mode-0600 option file, never the shell command

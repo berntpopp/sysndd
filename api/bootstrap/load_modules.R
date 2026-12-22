@@ -258,6 +258,7 @@ bootstrap_load_modules <- function() {
     "functions/job-manager.R",
     "functions/async-job-progress.R",
     "functions/job-progress.R",
+    "functions/backup-restore-filter.R",
     "functions/backup-functions.R",
     "functions/openapi-helpers.R",
     "functions/migration-manifest.R",

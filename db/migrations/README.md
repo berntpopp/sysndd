@@ -121,8 +121,8 @@ canonical-JSON copies of the active coherent public snapshots with per-file SHA-
 checksums and dependency lineage for issue #573.
 
 `062_curation_uniqueness_guard.sql` lets MySQL enforce one active approved status
-and one primary approved review per entity (unique keys on the invisible generated
-columns `active_approved_entity_id` and `primary_approved_entity_id`). Where
+and one primary approved review per entity (functional unique keys
+`uq_entity_status_active_approved` and `uq_entity_review_primary_approved`). Where
 duplicates exist it keeps the row with the highest primary key, clears only the
 flag of the older ones, and records them in `curation_uniqueness_repair_log`.
 Writers must clear the old row before they set the new one.
