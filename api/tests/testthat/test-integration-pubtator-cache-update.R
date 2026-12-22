@@ -96,6 +96,27 @@ test_that("a failed page is not recorded as complete and is fetched next time", 
   expect_equal(cached_pmids(conn, query), 4000:3951)
 })
 
+test_that("a page that fails while the cache is deepened is not counted", {
+  query <- "it pubtator failed deeper page"
+  conn <- local_pubtator_db(query)
+  fake <- local_fake_pubtator(4500:4401)
+  expect_true(pubtator_db_update_async(query, max_pages = 3)$success)
+
+  fake$fail_pages <- 6L
+  partial <- pubtator_db_update_async(query, max_pages = 10)
+  expect_false(partial$success)
+  expect_equal(partial$pages_cached, 5L)
+  expect_equal(cached_pages(conn, query), 5L)
+  expect_equal(cached_pmids(conn, query), 4500:4451)
+
+  # The next run also finds a paper that was indexed late, on a cached page.
+  fake$fail_pages <- integer()
+  fake$pmids <- c(4500:4481, 4000L, 4480:4401)
+  expect_true(pubtator_db_update_async(query, max_pages = 10)$success)
+  expect_equal(cached_pages(conn, query), 10L)
+  expect_true(all(c(4000L, 4450:4402) %in% cached_pmids(conn, query)))
+})
+
 test_that("a full update that fails leaves the cache as it was", {
   query <- "it pubtator failed replace"
   conn <- local_pubtator_db(query)

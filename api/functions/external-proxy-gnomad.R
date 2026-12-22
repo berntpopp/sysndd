@@ -321,7 +321,7 @@ fetch_gnomad_clinvar_variants <- function(gene_symbol) {
       }
 
       # Return structured result
-      # `partial` keeps a result with failed trait lookups out of the cache.
+      # `partial`: failed trait lookups are tried again after a few minutes.
       conditions_status <- attr(variants, "conditions_status") %||% "complete"
       attr(variants, "conditions_status") <- NULL
       result <- list(

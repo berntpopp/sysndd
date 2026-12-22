@@ -19,6 +19,7 @@ external_fetcher_files <- function() {
     file.path(fdir, "publication-functions.R"),
     file.path(fdir, "comparisons-functions.R"),
     file.path(fdir, "hgnc-functions.R"),
+    file.path(fdir, "hgnc-enrichment-gnomad.R"),
     file.path(fdir, "hpo-functions.R"),
     file.path(fdir, "import-guards.R"),
     file.path(fdir, "nddscore-release-source.R"),
@@ -61,4 +62,11 @@ test_that("no external fetcher hardcodes max_seconds=<number>", {
       paste(offenders, collapse = " | ")
     )
   )
+})
+
+test_that("download.file() is only used where its timeout comes from the budget", {
+  files <- list.files(file.path(get_api_dir(), "functions"), pattern = "\\.R$", full.names = TRUE)
+  uses <- vapply(files, function(f) any(grepl("^[^#]*download\\.file\\(", readLines(f, warn = FALSE))), logical(1))
+  # download_source_data() sets options(timeout) from external_proxy_budget().
+  expect_identical(basename(files[uses]), "comparisons-functions.R")
 })

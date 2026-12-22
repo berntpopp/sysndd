@@ -37,10 +37,9 @@ log_threshold(INFO)
 #' `async_job_db_connect()`. All PubTator requests happen before the write
 #' transaction starts, so a slow or failing upstream holds no row locks.
 #'
-#' * Incremental run: fetches publications newer than the cached ones and fills
-#'   the cache up to `max_pages`. If a page fails, the pages before it are kept,
-#'   the watermark stops there, and the run reports a failure; the next run
-#'   resumes at that page.
+#' * Incremental run: looks at pages 1 to `max_pages` and adds what the cache
+#'   lacks. If a page fails, the pages before it are kept, the watermark stops
+#'   there, and the run reports a failure; the next run closes the gap.
 #' * Hard refresh (`do_full_update`): replaces the cached rows only if every
 #'   page and every annotation batch was fetched. Otherwise nothing changes.
 #'
@@ -132,7 +131,7 @@ pubtator_db_update_async <- function(query, max_pages = 10,
 
     problems <- c(
       if (!is.null(fetched$failed_page)) {
-        sprintf("page %d could not be fetched (%s); the next update resumes there",
+        sprintf("page %d could not be fetched (%s); the next update tries again",
                 fetched$failed_page, fetched$error)
       },
       if (length(failed_pmids) > 0) {

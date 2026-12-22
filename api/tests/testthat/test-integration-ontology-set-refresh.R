@@ -12,6 +12,7 @@ library(testthat)
 source_api_file("functions/omim-functions.R", local = FALSE, envir = globalenv())
 source_api_file("functions/ontology-functions.R", local = FALSE, envir = globalenv())
 source_api_file("functions/metadata-refresh.R", local = FALSE, envir = globalenv())
+source_api_file("functions/ontology-entity-conflicts.R", local = FALSE, envir = globalenv())
 
 GENES <- tibble::tibble(symbol = c("GA", "GB", "GC"), hgnc_id = c("HGNC:99001", "HGNC:99005", "HGNC:99006"))
 MODES <- tibble::tibble(
@@ -88,7 +89,10 @@ entity_meaning <- function(conn) {
 current_set <- function(conn) DBI::dbGetQuery(conn, "SELECT * FROM disease_ontology_set")
 
 entity_refs <- function(conn) {
-  DBI::dbGetQuery(conn, "SELECT disease_ontology_id_version FROM ndd_entity")
+  DBI::dbGetQuery(
+    conn,
+    "SELECT disease_ontology_id_version, hgnc_id, hpo_mode_of_inheritance_term, ndd_phenotype FROM ndd_entity"
+  )
 }
 
 test_that("a gene that sorts first does not take over an id that entities use", {
@@ -308,4 +312,126 @@ test_that("the update job blocks on visible entities and Force Apply keeps their
   expect_equal(created, entity)
   expect_equal(entity_meaning(conn)$disease_gene, c("HGNC:99001", "HGNC:99005"))
   expect_equal(entity_meaning(conn)$is_active, c(0L, 0L))
+
+  # The next update finds the accepted row again. It stays on the list for the
+  # curators but does not block every future update.
+  again <- .async_job_run_omim_update(job, list(), NULL, NULL)
+  expect_equal(again$status, "success")
+  expect_equal(again$accepted_open_count, 1)
+  expect_equal(again$accepted_open_entities[[1]]$disease_ontology_id_version, "OMIM:990007")
+  expect_equal(entity_meaning(conn)$disease_gene, c("HGNC:99001", "HGNC:99005"))
+})
+
+test_that("two entities whose diseases become one block the update instead of breaking it", {
+  conn <- ontology_db()
+  row <- function(version, name) {
+    tibble::tibble(
+      disease_ontology_id_version = version, disease_ontology_id = "OMIM:990010",
+      disease_ontology_name = name, disease_ontology_source = "mim2gene",
+      hgnc_id = "HGNC:99001", hpo_mode_of_inheritance_term = "HP:0000006", is_active = TRUE
+    )
+  }
+  refresh_disease_ontology_set(conn, row(c("OMIM:990010_1", "OMIM:990010_2"), c("Name 1", "Name 2")))
+  add_entity(conn, "HGNC:99001", "HP:0000006", "OMIM:990010_1")
+  add_entity(conn, "HGNC:99001", "HP:0000006", "OMIM:990010_2")
+  merged <- row("OMIM:990010_3", "Name 3")
+
+  safeguard <- identify_critical_ontology_changes(merged, current_set(conn), entity_refs(conn))
+  expect_equal(nrow(safeguard$auto_fixes), 0)
+  expect_equal(safeguard$critical$disease_ontology_id_version, c("OMIM:990010_1", "OMIM:990010_2"))
+  expect_equal(safeguard$critical$reason, rep("duplicate_entity", 2))
+  refresh_disease_ontology_set(conn, merged, safeguard$auto_fixes)
+  expect_equal(entity_meaning(conn)$version, c("OMIM:990010_1", "OMIM:990010_2"))
+
+  # Only one of the two moves: the other version is still listed.
+  partly <- row(c("OMIM:990010_2", "OMIM:990010_3"), c("Name 2", "Name 3"))
+  refresh_disease_ontology_set(conn, row(c("OMIM:990010_1", "OMIM:990010_2"), c("Name 1", "Name 2")))
+  fixes <- tibble::tibble(old_version = "OMIM:990010_1", new_version = "OMIM:990010_3")
+  expect_equal(ontology_colliding_fixes(fixes, entity_refs(conn)), character())
+  fixes$new_version <- "OMIM:990010_2"
+  expect_equal(ontology_colliding_fixes(fixes, entity_refs(conn)), "OMIM:990010_1")
+  refresh_disease_ontology_set(conn, partly, tibble::tibble(
+    old_version = "OMIM:990010_1", new_version = "OMIM:990010_3"
+  ))
+  expect_equal(entity_meaning(conn)$version, c("OMIM:990010_3", "OMIM:990010_2"))
+})
+
+# The state that numbering by position left behind: OMIM:990011_1 was gene GB,
+# then GA was listed before it.
+shifted_references <- function(conn) {
+  refresh_disease_ontology_set(conn, build(
+    ~Approved_Symbol, ~disease_ontology_name, ~disease_ontology_id, ~hpo_mode_of_inheritance_term_name,
+    "GA", "D", "OMIM:990011", "Autosomal dominant",
+    "GB", "D", "OMIM:990011", "Autosomal dominant",
+    "GC", "D", "OMIM:990011", "Autosomal dominant",
+    "GC", "D", "OMIM:990012", "Autosomal recessive"
+  ))
+  add_entity(conn, "HGNC:99005", "HP:0000006", "OMIM:990011_1") # shifted, belongs on _2
+  add_entity(conn, "HGNC:99006", "HP:0000006", "OMIM:990011_3") # correct
+  add_entity(conn, "HGNC:99006", "HP:0000006", "OMIM:990012") # other inheritance, no such row
+  add_entity(conn, "HGNC:99006", "HP:0000006", "OMIM:990011_2") # belongs on _3, which is taken
+  add_entity(conn, "HGNC:99001", "HP:0000007", "OMIM:990011_2", active = 0) # deleted entity
+}
+
+test_that("references that shifted earlier are reported with the version they mean", {
+  conn <- ontology_db()
+  shifted_references(conn)
+  before <- entity_refs(conn)
+  report <- ontology_entity_conflicts(conn)
+  report <- report[grepl("HGNC:9900", report$hgnc_id), ]
+  expect_equal(report$disease_ontology_id_version, c("OMIM:990011_1", "OMIM:990012", "OMIM:990011_2"))
+  expect_equal(report$conflict, c("gene", "inheritance", "gene"))
+  expect_equal(report$disease_symbol, c("GA", "GC", "GB"))
+  expect_equal(report$suggested_version, c("OMIM:990011_2", NA, NA))
+  expect_equal(report$suggestion, c("found", "none", "duplicate"))
+  expect_equal(entity_refs(conn), before)
+})
+
+test_that("the update job reports the conflicts and leaves the entities alone", {
+  conn <- ontology_db()
+  withr::local_envvar(IMPORT_MIN_ROWS_DISEASE_ONTOLOGY_SET = "1")
+  shifted_references(conn)
+  before <- entity_refs(conn)
+  run_ontology_handlers(function(existing) dplyr::filter(existing, grepl("OMIM:9900", disease_ontology_id)))
+  withr::local_dir(withr::local_tempdir())
+  result <- .async_job_run_omim_update(data.frame(job_id = "job"), list(), NULL, NULL)
+  expect_equal(result$status, "success")
+  expect_equal(result$conflicting_entity_count, 3)
+  expect_equal(result$conflicting_entities[[1]]$suggested_version, "OMIM:990011_2")
+  expect_equal(entity_refs(conn), before)
+
+  # A failing report must not turn a finished update into a failed job.
+  report <- ontology_entity_conflicts
+  withr::defer(assign("ontology_entity_conflicts", report, envir = globalenv()))
+  assign("ontology_entity_conflicts", function(conn) stop("gone away"), envir = globalenv())
+  result <- .async_job_run_omim_update(data.frame(job_id = "job"), list(), NULL, NULL)
+  expect_equal(result$status, "success")
+  expect_true(is.na(result$conflicting_entity_count))
+})
+
+test_that("the operator script moves entities only with --apply", {
+  conn <- ontology_db()
+  shifted_references(conn)
+  before <- entity_refs(conn)
+  script <- new.env(parent = globalenv())
+  withr::with_dir(
+    get_api_dir(), sys.source(file.path("scripts", "repair-entity-disease-versions.R"), envir = script)
+  )
+  script$connect_database <- get_test_db_connection
+  run <- function(...) {
+    report <- NULL
+    capture.output(report <- script$main(c(...)))
+    report[grepl("HGNC:9900", report$hgnc_id), ]
+  }
+  expect_equal(run()$action, c("would_move", "kept", "kept"))
+  expect_equal(entity_refs(conn), before)
+  expect_error(run("--aply"), "Unknown argument")
+  expect_error(run("--only=", "--apply"), "Unknown argument")
+
+  id <- run()$entity_id[[1]]
+  expect_equal(run("--apply", paste0("--exclude=", id))$action, c("kept", "kept"))
+  expect_equal(entity_refs(conn), before)
+  expect_equal(run("--apply", paste0("--only=", id))$action, "moved")
+  expect_equal(entity_meaning(conn)$version[entity_meaning(conn)$entity_gene == "HGNC:99005"], "OMIM:990011_2")
+  expect_equal(run()$action, c("kept", "kept"))
 })

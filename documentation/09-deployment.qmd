@@ -169,7 +169,7 @@ The `api`, `worker`, and `worker-maintenance` services bind-mount `./api/data`. 
 
 **Analysis-snapshot RELEASE coherence attestation (#573 H4):** the snapshot builder additively persists the validator's reference member sets (in the stored `cluster_member` id space — `hgnc_id` for functional, `entity_id` for phenotype) into `validation_json` so an immutable public release can *independently* re-prove full member-set coherence before freezing a snapshot. This builder code is **worker-executed**, so it only takes effect after a `worker`/`worker-maintenance` restart **and** a snapshot rebuild (a force-refresh of both clustering presets, per steps 3–4 above). Until a snapshot carries the attestation, a release build **gracefully degrades** to the channel + stability coherence check and emits a `warning()` that full member-set verification is unavailable for that snapshot — it does **not** hard-reject legacy snapshots. After the first post-#573 rebuild, releases enforce the full member-set proof and refuse (`release_source_incoherent` → 400) any snapshot whose served membership differs in member content from the validated reference.
 
-External genomic proxy caches live under `/app/cache/external/{static,stable,dynamic}` by default and can be relocated with `EXTERNAL_PROXY_CACHE_DIR`. The proxy layer caches successful and true not-found responses, but transient upstream errors (`error = TRUE`, mapped to 503) are evicted immediately so a timeout does not poison the cache for the full 7/14/30-day source TTL.
+External genomic proxy caches live under `/app/cache/external/{static,stable,dynamic}` by default and can be relocated with `EXTERNAL_PROXY_CACHE_DIR`. The proxy layer caches successful and true not-found responses, but transient upstream errors (`error = TRUE`, mapped to 503) are evicted immediately so a timeout does not poison the cache for the full 7/14/30-day source TTL. A partial answer (gnomAD answered, ClinVar conditions could not be loaded) is reused for five minutes and then fetched again.
 
 External provider request budgets default to short fail-fast values: `EXTERNAL_PROXY_TIMEOUT_SECONDS=6`, `EXTERNAL_PROXY_MAX_SECONDS=10`, `EXTERNAL_PROXY_MAX_TRIES=2`, and `EXTERNAL_PROXY_AGGREGATE_MAX_SECONDS=12`. Override per source with names such as `EXTERNAL_PROXY_MGI_TIMEOUT_SECONDS`, `EXTERNAL_PROXY_MGI_MAX_SECONDS`, and `EXTERNAL_PROXY_MGI_MAX_TRIES`. The same per-source pattern covers the two-step and batch providers: `EXTERNAL_PROXY_UNIPROT_*` (its features fetch now uses the budget instead of a 30–120s window), `EXTERNAL_PROXY_GENEREVIEWS_*` (NCBI E-utilities), and `EXTERNAL_PROXY_GNOMAD_BATCH_*` (worker-only batch path, higher defaults of 20s timeout / 30s window / 3 tries). The aggregate external gene route remains serial and returns `partial = TRUE` with `skipped_sources` when the aggregate budget is exhausted.
 
@@ -261,16 +261,16 @@ The `logging` table, the terminal `async_jobs` history (which cascades to `async
 
 The `pubtatornidd-cron` Compose service keeps the PubtatorNDD analysis current automatically. It is a *dumb scheduler*: once per night it enqueues a single durable `pubtatornidd_nightly` async job (via `api/scripts/pubtatornidd_nightly_enqueue.R`) and exits the run. The `worker-maintenance` service in production (the combined `worker` in dev), which has the PubTator/PubMed egress, claims and runs the actual refresh (orchestrator in `api/functions/pubtatornidd-nightly.R`), so all retries, single-flight locking, and history live there. Like `log-cleanup` it reuses the API image and connects over the internal `backend` network only (it needs the database to enqueue, not egress).
 
-Each run, the worker-side orchestrator: single-flights via a non-blocking MySQL advisory lock (`GET_LOCK('pubtatornidd_nightly', 0)`) so overlapping runs skip cleanly; resolves the standing query (job payload → `PUBTATORNDD_NIGHTLY_QUERY` → most-recent cached query); incrementally fetches new publications (from the newest result page until it reaches known ones, ≤3 req/s); refreshes the per-gene enrichment snapshot; and refreshes the precomputed gene-summary table when present. The structured run summary is persisted in the job `result_json` for observability; a failed refresh step marks the job failed.
+Each run, the worker-side orchestrator: single-flights via a non-blocking MySQL advisory lock (`GET_LOCK('pubtatornidd_nightly', 0)`) so overlapping runs skip cleanly; resolves the standing query (job payload → `PUBTATORNDD_NIGHTLY_QUERY` → most-recent cached query); checks the first `PUBTATORNDD_NIGHTLY_MAX_PAGES` result pages for publications that are not cached yet (≤3 req/s); refreshes the per-gene enrichment snapshot; and refreshes the precomputed gene-summary table when present. The structured run summary is persisted in the job `result_json` for observability; a failed refresh step marks the job failed.
 
 Configuration (environment variables, with defaults):
 
 - `PUBTATORNDD_NIGHTLY_AT=02:30` — daily enqueue time, `HH:MM` in container (UTC) time.
 - `PUBTATORNDD_NIGHTLY_QUERY=` — optional PubTator query override for the standing corpus. When empty, the worker refreshes the most-recently-cached query in `pubtator_query_cache`.
-- `PUBTATORNDD_NIGHTLY_MAX_PAGES=` — optional page cap for the incremental fetch (defaults to 50 inside the worker).
+- `PUBTATORNDD_NIGHTLY_MAX_PAGES=` — number of result pages (10 publications each) to check and keep complete, defaults to 50 inside the worker. All of them are requested every night, because PubTator lists papers by publication date and late ones appear further down.
 - `PUBTATOR_ENRICHMENT_MIN_COVERAGE=0.95` — share of genes that need a background count before a new enrichment snapshot replaces the current one.
 
-If PubTator fails during a run, the job is marked failed and keeps what it had fetched up to the failed page; the next run continues there. The existing cache and snapshot stay available.
+If PubTator fails during a run, the job is marked failed and keeps what it had fetched up to the failed page; the next run closes the gap. The existing cache and snapshot stay available.
 
 The worker resets the per-request external-time accumulator at the start of every job, and the enrichment batch additionally resets it per external call, so the per-request external ceiling (`EXTERNAL_PROXY_REQUEST_MAX_SECONDS`) — intended for public request paths — does not short-circuit this legitimately external-heavy nightly batch.
 
@@ -284,11 +284,23 @@ If a source really shrank, set the variable named in the error message in `.env`
 - `IMPORT_MIN_ROWS_MONDO_TERMS`, `IMPORT_MIN_ROWS_MONDO_SSSOM`, `IMPORT_MIN_ROWS_MONDO_SSSOM_FULL`
 - `IMPORT_MIN_ROWS_DISEASE_ONTOLOGY_SET`
 
-The HGNC update writes the gene table and the symbol lookup in one transaction, which takes about a minute. Genes that HGNC withdrew stay in the table while an entity uses them, and a known coordinate is kept when Ensembl does not answer.
+The HGNC update prepares the new genes in temporary tables (about 15 seconds) and then swaps the gene table and the symbol lookup in one transaction. Saving an entity waits for that swap, about two seconds. Genes that HGNC withdrew stay in the table while an entity uses them, and a known coordinate is kept when Ensembl does not answer.
 
-An OMIM update keeps the version id of every existing disease row. Rows that entities still use but OMIM no longer lists stay as inactive records. The first update after this release may be blocked for review more often than usual: it also reports ids whose gene or inheritance changed in earlier updates.
+An OMIM update keeps the version id of every existing disease row. Rows that entities still use but OMIM no longer lists stay as inactive records. A gene or inheritance that OMIM leaves blank keeps its last known value.
 
-Download budgets follow the per-source pattern above: `EXTERNAL_PROXY_HGNC_*`, `EXTERNAL_PROXY_OMIM_*`, `EXTERNAL_PROXY_HPO_*`, `EXTERNAL_PROXY_MONDO_*`, `EXTERNAL_PROXY_COMPARISONS_*` and `EXTERNAL_PROXY_ZENODO_*`. Global `EXTERNAL_PROXY_*` values apply to them too and are usually too short for these files, so set the per-source ones when you use global values.
+An update is blocked when an entity's disease has no successor, or when the successor would make two entities equal. Rows that an administrator accepted with Force Apply are listed in later results as `accepted_open_entities` and do not block again.
+
+Updates before this release numbered the rows of a disease by position, so an id could change to another gene or inheritance while entities used it. The update cannot tell this from the ids alone. It therefore lists every active entity whose own gene or inheritance differs from its disease row, in the job result as `conflicting_entities` (`GET /api/jobs/<job_id>/status?result_mode=full`), with a suggested version when exactly one row of the disease has the entity's gene and inheritance. It never changes these entities. To check and correct them:
+
+```bash
+docker exec sysndd-api-1 Rscript /app/scripts/repair-entity-disease-versions.R --report=/tmp/conflicts.csv   # dry run
+docker exec sysndd-api-1 Rscript /app/scripts/repair-entity-disease-versions.R --apply --only=12,345         # after a backup
+make cache-clear
+```
+
+Read the report before using `--apply`. A curator may have chosen another inheritance than OMIM on purpose; leave such entities out with `--exclude`. A conflict in the gene is almost always an error.
+
+Download budgets follow the per-source pattern above: `EXTERNAL_PROXY_HGNC_*`, `EXTERNAL_PROXY_OMIM_*`, `EXTERNAL_PROXY_HPO_*`, `EXTERNAL_PROXY_MONDO_*`, `EXTERNAL_PROXY_COMPARISONS_*`, `EXTERNAL_PROXY_ZENODO_*` and `EXTERNAL_PROXY_GNOMAD_TSV_*` (gnomAD constraint table). Their defaults are minutes, not seconds. The global `EXTERNAL_PROXY_TIMEOUT_SECONDS`, `EXTERNAL_PROXY_MAX_SECONDS` and `EXTERNAL_PROXY_MAX_TRIES` do not change them; only the per-source variables do.
 
 ### Curation-comparison source refresh
 
@@ -504,7 +516,7 @@ The orchestrator: single-flights via a non-blocking MySQL advisory lock (`GET_LO
 - `DISEASE_ONTOLOGY_MONDO_SSSOM_URL` — optional SSSOM URL override.
 - `DISEASE_ONTOLOGY_MAPPING_BOOTSTRAP_ON_STARTUP=true` — set to `false` to disable auto-enqueue on API startup.
 - `DISEASE_ONTOLOGY_MAPPING_BOOTSTRAP_STAGGER_SECONDS=360` — startup-bootstrap delay in seconds (set `0` to disable). Prevents co-launch with the analysis-snapshot and PubtatorNDD bootstraps.
-- `EXTERNAL_PROXY_MONDO_TIMEOUT_SECONDS=120`, `EXTERNAL_PROXY_MONDO_MAX_SECONDS=300`, `EXTERNAL_PROXY_MONDO_MAX_TRIES=3` — budget for the large MONDO artifact downloads. If these are unset, the global `EXTERNAL_PROXY_TIMEOUT_SECONDS`, `EXTERNAL_PROXY_MAX_SECONDS` and `EXTERNAL_PROXY_MAX_TRIES` apply before the built-in 120/300/3 defaults. Setting the global fail-fast values (6/10/2) in `.env` therefore also cuts the MONDO budget; set the MONDO-specific variables when you set the global ones.
+- `EXTERNAL_PROXY_MONDO_TIMEOUT_SECONDS=120`, `EXTERNAL_PROXY_MONDO_MAX_SECONDS=300`, `EXTERNAL_PROXY_MONDO_MAX_TRIES=3` — budget for the large MONDO artifact downloads. The global `EXTERNAL_PROXY_*` values do not affect these downloads.
 
 **Worker egress requirement:** both `worker` and `worker-maintenance` must be attached to both the internal `backend` network (DB access) and the egress-capable `proxy` network. Attaching it only to `backend` breaks MONDO downloads because `backend` is `internal: true`.
 

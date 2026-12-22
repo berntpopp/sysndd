@@ -66,3 +66,24 @@ test_that("of two ids for the same row the lowest one is kept", {
   current <- rows(c("G1", "G1", "G2"), version = c("OMIM:1_10", "OMIM:1_2", "OMIM:1_1"))
   expect_equal(ontology_assign_versions(rows(c("G1", "G2", "G3")), current), c("OMIM:1_2", "OMIM:1_1", "OMIM:1_11"))
 })
+
+test_that("an id does not move to another gene by way of a release without a gene", {
+  symbols <- tibble::tibble(symbol = c("A", "B"), hgnc_id = c("G1", "G2"))
+  modes <- tibble::tibble(
+    hpo_mode_of_inheritance_term_name = "Autosomal dominant inheritance", hpo_mode_of_inheritance_term = "AD"
+  )
+  release <- function(symbol, mode, existing) {
+    parsed <- tibble::tibble(
+      Approved_Symbol = symbol, disease_ontology_name = "D", disease_ontology_id = "OMIM:1",
+      hpo_mode_of_inheritance_term_name = mode
+    )
+    build_omim_from_genemap2(parsed, symbols, modes, existing)
+  }
+  first <- release("A", "Autosomal dominant", NULL)
+  blank <- release(NA_character_, NA_character_, first)
+  expect_equal(blank$disease_ontology_id_version, "OMIM:1")
+  expect_equal(blank$hgnc_id, "G1")
+  expect_equal(blank$hpo_mode_of_inheritance_term, "AD")
+  expect_equal(release("B", "Autosomal dominant", blank)$disease_ontology_id_version, "OMIM:1_2")
+  expect_equal(release("A", "Autosomal dominant", blank)$disease_ontology_id_version, "OMIM:1")
+})

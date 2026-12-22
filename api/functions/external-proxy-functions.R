@@ -92,6 +92,9 @@ external_proxy_is_error <- function(result) {
   is.list(result) && isTRUE(result$error)
 }
 
+# Lifetime of a partial result, long enough to spare a failing secondary source.
+EXTERNAL_PROXY_PARTIAL_TTL_SECONDS <- 300
+
 # A usable answer that lacks data because a secondary lookup failed.
 external_proxy_is_partial <- function(result) {
   is.list(result) && isTRUE(result$partial)
@@ -138,13 +141,13 @@ external_proxy_log_event <- function(source,
 #' This wrapper keeps normal successful/not-found caching, but immediately
 #' clears the memoised cache after an error result so a later request can retry.
 #'
+#' A partial result (`partial = TRUE`: the main source answered, a secondary
+#' lookup failed) is kept for `EXTERNAL_PROXY_PARTIAL_TTL_SECONDS` in this process
+#' only. Otherwise every page view repeats the main query and the failing one.
+#'
 #' When a `source` label is supplied the wrapper also emits one structured
-#' timing log per call (`event=complete`) covering cache hit/miss, the wall
-#' time spent serving the request (upstream duration on a miss, cache lookup on
-#' a hit), and the mapped response status. This gives every external provider
-#' the same observability without each fetcher having to wrap itself, and keeps
-#' the hot path cheap: the cache-hit probe is a single key lookup and the timing
-#' is two `proc.time()` reads.
+#' timing log per call (`event=complete`): cache hit/miss, wall time, and the
+#' mapped response status.
 #'
 #' @param f Function to memoise.
 #' @param cache cachem backend.
@@ -154,6 +157,10 @@ external_proxy_log_event <- function(source,
 #' @export
 memoise_external_success_only <- function(f, cache, source = NULL) {
   memoised <- memoise::memoise(f, cache = cache)
+  # One per wrapper: two fetchers of a provider can have the same arguments.
+  partial_results <- cachem::cache_mem(
+    max_size = 20 * 1024^2, max_age = EXTERNAL_PROXY_PARTIAL_TTL_SECONDS
+  )
 
   function(...) {
     # Short-circuit before a cache probe / upstream call once this request has
@@ -162,6 +169,16 @@ memoise_external_success_only <- function(f, cache, source = NULL) {
     # rgd/genereviews).
     if (external_proxy_request_ceiling_exceeded()) {
       return(external_proxy_request_budget_error(source))
+    }
+
+    partial_key <- rlang::hash(list(...))
+    recent_partial <- partial_results$get(partial_key)
+    if (!cachem::is.key_missing(recent_partial)) {
+      external_proxy_log_event(
+        source = recent_partial$source %||% source %||% "unknown",
+        event = "partial_from_cache", status = 200L
+      )
+      return(recent_partial)
     }
 
     cache_status <- NULL
@@ -188,6 +205,9 @@ memoise_external_success_only <- function(f, cache, source = NULL) {
         memoise::drop_cache(memoised)(...),
         error = function(e) FALSE
       )
+    }
+    if (external_proxy_is_partial(result) && !external_proxy_is_error(result)) {
+      partial_results$set(partial_key, result)
     }
     if (external_proxy_is_error(result)) {
       if (isTRUE(result$circuit_breaker_open)) {

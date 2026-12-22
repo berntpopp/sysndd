@@ -9,7 +9,7 @@
 #   1. single-flights via a MySQL advisory lock (GET_LOCK, non-blocking),
 #   2. downloads the full SSSOM and the MONDO OBO. The run ends here when both
 #      are unchanged since the last good run (validators are stored in the meta
-#      row) and every disease already has mappings of that release,
+#      row), DISEASE_MAPPING_LOGIC_VERSION is the same and every disease already has mappings of that release,
 #   3. parses OBO + SSSOM, derives the mappings, then replaces index and mappings
 #      in ONE DB transaction (mondo_index_write -> disease_mapping_write) so a
 #      partial failure rolls back,
@@ -37,6 +37,12 @@ if (!exists("%||%", mode = "function")) {
 #' Advisory-lock name that serializes mapping-refresh runs.
 #' @keywords internal
 .DISEASE_ONTOLOGY_MAPPING_LOCK <- "disease_ontology_mapping_refresh"
+
+#' Version of the rules that turn MONDO files into mappings. Raise it with every
+#' change to parsing, merging or deriving that alters the stored rows; otherwise
+#' an unchanged MONDO release keeps the mappings of the old rules.
+#' @keywords internal
+DISEASE_MAPPING_LOGIC_VERSION <- "1"
 
 #' Try to acquire the mapping-refresh single-flight lock (non-blocking)
 #'
@@ -370,6 +376,7 @@ disease_ontology_mapping_refresh_run <- function(job, payload = list(), progress
       can_skip <- !is.null(prior) &&
         identical(prior$mondo_obo_url[[1]], obo_url) &&
         identical(validators$sssom_md5, sssom_md5) &&
+        identical(validators$logic_version, DISEASE_MAPPING_LOGIC_VERSION) &&
         .disease_ontology_mapping_tables_populated(conn) &&
         .disease_ontology_mapping_diseases_current(conn)
       obo_dl <- if (can_skip) {
@@ -381,7 +388,8 @@ disease_ontology_mapping_refresh_run <- function(job, payload = list(), progress
         download_obo_fn(obo_url = obo_url)
       }
       new_validators <- list(
-        obo_etag = obo_dl$etag, obo_last_modified = obo_dl$last_modified, sssom_md5 = sssom_md5
+        obo_etag = obo_dl$etag, obo_last_modified = obo_dl$last_modified, sssom_md5 = sssom_md5,
+        logic_version = DISEASE_MAPPING_LOGIC_VERSION
       )
 
       if (can_skip && isTRUE(obo_dl$not_modified)) {

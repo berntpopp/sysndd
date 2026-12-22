@@ -9,6 +9,7 @@ import { watch, type Ref } from 'vue';
 import type { useAsyncJob } from '@/composables/useAsyncJob';
 import useToast from '@/composables/useToast';
 import { unsuccessfulJobNotice } from '@/utils/jobStatus';
+import { conflictMessage } from './useAnnotationFormatters';
 import * as api from './useAnnotationsApi';
 import type {
   OntologyBlockedState,
@@ -93,6 +94,9 @@ export function useAnnotationJobReactions(deps: AnnotationJobReactionDeps): void
               toastDone(`Ontology updated. ${autoFixes} entity version(s) auto-fixed.`);
             } else {
               toastDone('Ontology annotations updated successfully');
+            }
+            if (result && result.kind === 'ok' && result.conflictingEntities > 0) {
+              makeToast(conflictMessage(result.conflictingEntities), 'Please check', 'warning');
             }
           }
         } catch {
