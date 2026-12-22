@@ -221,9 +221,7 @@ export function useManageUserPage() {
   };
   const onConfirmBulkApprove = () => bulk.bulkApprove(modals.bulkUserIds.value).catch(() => {});
   const onConfirmBulkRole = () =>
-    bulk
-      .bulkAssignRole(modals.bulkUserIds.value, modals.bulkRoleSelection.value)
-      .catch(() => {});
+    bulk.bulkAssignRole(modals.bulkUserIds.value, modals.bulkRoleSelection.value).catch(() => {});
   const onConfirmBulkDelete = () => bulk.bulkDelete(modals.bulkUserIds.value).catch(() => {});
   const onChangePassword = () =>
     mutations

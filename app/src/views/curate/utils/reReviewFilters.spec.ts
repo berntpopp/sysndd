@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { filterReReviewBatches, normalizeReReviewBatch, sortReReviewBatches } from './reReviewFilters';
+import {
+  filterReReviewBatches,
+  normalizeReReviewBatch,
+  sortReReviewBatches,
+} from './reReviewFilters';
 
 const rows = [
   {

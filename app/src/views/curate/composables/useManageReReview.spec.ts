@@ -390,7 +390,10 @@ describe('useManageReReview — loader normalisation', () => {
     server.use(
       http.get('*/api/re_review/entities/available', ({ request }) => {
         expect(new URL(request.url).searchParams.get('q')).toBe('ARID');
-        return HttpResponse.json({ data: [{ entity_id: 11, symbol: 'ARID1B' }], meta: { total: 1 } });
+        return HttpResponse.json({
+          data: [{ entity_id: 11, symbol: 'ARID1B' }],
+          meta: { total: 1 },
+        });
       })
     );
     const { ctrl } = makeController();
@@ -477,9 +480,7 @@ describe('useManageReReview — handleEntityAssignment', () => {
 
   it('uses fallback copy when the server omits batch summary fields', async () => {
     primeAuth('assign-empty-entry-token');
-    server.use(
-      http.put('*/api/re_review/entities/assign', () => HttpResponse.json({ entry: {} }))
-    );
+    server.use(http.put('*/api/re_review/entities/assign', () => HttpResponse.json({ entry: {} })));
     const { ctrl, onToast, announce } = makeController();
     ctrl.selectedEntityIds.value = [11];
     ctrl.entityAssignUserId.value = 3;
@@ -574,7 +575,9 @@ describe('useManageReReview — reassign & recalculate', () => {
       'Success',
       'success'
     );
-    expect(announce).toHaveBeenCalledWith('Batch recalculated, but the batch summary was unavailable');
+    expect(announce).toHaveBeenCalledWith(
+      'Batch recalculated, but the batch summary was unavailable'
+    );
     expect(ctrl.recalculateModalShow.value).toBe(false);
   });
 
