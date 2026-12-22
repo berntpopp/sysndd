@@ -13,7 +13,7 @@
  * The union was introduced as a "BUG-05" guard against a reactivity failure the
  * current bindings cannot produce (`ReviewFormFields.vue` binds `v-model` straight
  * onto this composable's reactive object; `loadReviewData()` is atomic so a partial
- * load cannot open the modal; the draft is cleared before the load). It was also the
+ * load cannot open the modal; the form is filled by the load). It was also the
  * only reason removal worked from Modify Entity but not from re-review — the sibling
  * surfaces `useEntityInfo` and `useReviewApprovalActions` never had it.
  *

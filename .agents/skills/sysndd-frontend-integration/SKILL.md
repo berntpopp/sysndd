@@ -21,6 +21,10 @@ All backend access goes through the typed clients in `app/src/api/*` (`client.ts
 - **Dotted field keys render blank.** BVN `BTable` (and the `GenericTable` wrapper) cannot display a field whose `key` contains a dot: the cell resolver renders blank, and a `#cell-a.b` slot parses as `cell-a` + `.b` modifier. Alias dotted source columns (e.g. MCA stats `p.value`, `v.test`) to flat keys (`p_value`, `v_test`) before binding them as field keys — see `normalizePhenotypeClusterRows()` in `app/src/components/analyses/phenotypeClusterTable.ts`. Keep the original dotted keys on the row if the Excel export header map still reads them.
 - **`v-b-tooltip` is reactive to its binding *value*, not a bound `:title`.** For a tooltip whose text changes (e.g. faceted "filtered/total" counts), bind through the directive value — `v-b-tooltip.hover.bottom="getTooltipText(field)"` — never `:title="getTooltipText(field)"` (that patches `data-original-title` but never re-renders the popover). Static `:title` tooltips whose text never changes are fine. Guard: `app/src/components/tables/columnHeaderTooltipReactivity.spec.ts`.
 
+## Forms That Save
+
+Every editor that writes keeps the same promises: it saves the row that was opened, saves nothing until that row has loaded, starts one request per click, and after a failure keeps the dialog and the input and shows no success message. The curation editors get this from `useEditSession()` and `useApprovalConfirm()` in `app/src/views/curate/composables/`; use them instead of a new set of flags. The modal, alert, draft and returned-id rules behind it are in `references/frontend-gotchas.md`.
+
 ## Performance
 
 Importing composables from the `@/composables` barrel drags `ngl`/`markdown`/`d3` (~600 KB) onto a route's critical path. On perf-sensitive routes, import composables by their **direct path**, not the barrel.
