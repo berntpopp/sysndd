@@ -14,7 +14,7 @@
 # this file — so any new globally-named helper reached on that code path
 # would be unresolved in that test. Everything else (entity/review/status
 # payload prep, phenotype/variation-ontology normalization, the atomic
-# svc_entity_create_full() call, and 201/cache-invalidation response
+# svc_entity_create_full() call, and 201 response
 # mapping) is reached exclusively on the path AFTER the publication check
 # that test never exercises, so it is safe to extract into
 # `svc_entity_create_finalize()` below.
@@ -115,7 +115,7 @@ svc_entity_create_finalize <- function(create_data, publications, direct_approva
   }
 
   # --- Transactional creation (all-or-nothing via service layer) ---
-  result <- svc_entity_create_full(
+  svc_entity_create_full(
     entity_data = entity_data,
     review_data = review_data,
     status_data = status_data,
@@ -126,14 +126,6 @@ svc_entity_create_finalize <- function(create_data, publications, direct_approva
     approving_user_id = if (direct_approval) user_id else NULL,
     pool = pool
   )
-
-  # Invalidate cached statistics after successful entity creation
-  if (result$status == 200) {
-    if (exists("generate_gene_news_tibble_mem")) memoise::forget(generate_gene_news_tibble_mem)
-    if (exists("generate_stat_tibble_mem")) memoise::forget(generate_stat_tibble_mem)
-  }
-
-  result
 }
 
 
@@ -211,7 +203,7 @@ svc_entity_body_entity_id <- function(data) {
 #'
 #' Fetches the current entity row, delegates the mutation-only decision to
 #' `svc_entity_deactivate_decision()`, and on approval calls
-#' `put_db_entity_deactivation()` + invalidates cached statistics.
+#' `put_db_entity_deactivation()`.
 #'
 #' @param deactivate_data Parsed `deactivate_json` request body.
 #' @param deactivate_user_id Integer, the authenticated curator's user id
@@ -262,12 +254,6 @@ svc_entity_deactivate_request <- function(deactivate_data, deactivate_user_id, p
     decision$entity_id,
     decision$replaced_by
   )
-
-  # Invalidate cached statistics after successful entity deactivation
-  if (response_new_entity$status == 200) {
-    if (exists("generate_gene_news_tibble_mem")) memoise::forget(generate_gene_news_tibble_mem)
-    if (exists("generate_stat_tibble_mem")) memoise::forget(generate_stat_tibble_mem)
-  }
 
   list(
     http_status = response_new_entity$status,
@@ -406,8 +392,6 @@ svc_entity_reactivate_request <- function(reactivate_data, reactivate_user_id, p
   }
 
   logger::log_info("Entity reactivated: entity_id={entity_id} user_id={reactivate_user_id}")
-  if (exists("generate_gene_news_tibble_mem")) memoise::forget(generate_gene_news_tibble_mem)
-  if (exists("generate_stat_tibble_mem")) memoise::forget(generate_stat_tibble_mem)
 
   list(
     http_status = 200,
