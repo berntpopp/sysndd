@@ -160,9 +160,9 @@ curation_resolve_target <- function(kind, entity_id, row_id, link, user_id, user
         any(.re_review_assigned_ids(kind, entity_id, user_id, conn) == as.integer(row_id))
     }
     if (!allowed) {
-      stop_for_forbidden(paste0(
+      stop_for_forbidden(
         "Reviewers can only edit their own drafts and entities assigned to them for re-review."
-      ))
+      )
     }
   }
 

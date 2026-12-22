@@ -8,10 +8,22 @@
 `svc_approval_review_approve()` runs `review_approve()` and a per-entity reconciliation in **one** transaction scope, so a reconciliation failure rolls the approval back. Three things about it are load-bearing:
 
 * **The served set is read AFTER `review_approve()`, and an empty set is meaningful.** Approval itself creates the primary approved review, so an entity whose approved review carries no variation terms legitimately serves none and every open assertion must be retired. There is deliberately **no** "skip when empty" guard — it would strand exactly the assertions the curation queue exists to retire.
-* **`direct_approval` does NOT route through it.** `review_write_mutate()` calls `review_approve()` itself on its own transaction after already reconciling there; `review_apply_direct_approval()` has no call site. The one live caller is `PUT /api/review/approve/<review_id_requested>`.
+* **`direct_approval` does NOT route through it.** `review_write_mutate()` calls `review_approve()` itself on its own transaction after already reconciling there; the live callers are `PUT /api/review/approve/<review_id_requested>` and `PUT /api/re_review/approve/<re_review_id>`.
+* **"all" approves the newest pending row per entity** and dismisses the older ones, which it returns as `skipped`. At most one row per entity can be live; see the write and approval model below.
 * **The `"all"` check guards on length first.** `if (as.character(review_id) == "all")` raises "the condition has length > 1" for a vector, so the function's documented multi-id support had never worked — and the per-entity loop needs it.
 
 `db_with_savepoint_or_transaction()` (`functions/db-transaction-scope.R`) is now the single place the pool-vs-caller-owned-connection decision lives: a pool gets a transaction, a caller-owned `DBIConnection` gets a SAVEPOINT because RMariaDB has no nested transaction and `with_test_db_transaction()` has already issued `dbBegin()`. `review_write_run_mutation()` delegates to it with its savepoint name unchanged. It lives in its own file, ahead of `db-helpers.R` in the loader, because `db-helpers.R` attaches RMariaDB and this logic needs only DBI — so it stays testable on a host without the MySQL client runtime.
+
+### The write and approval model: approved rows are never edited
+
+`ndd_entity_review` and `ndd_entity_status` follow one set of rules, in `functions/curation-approval.R` (which row is live) and `functions/curation-write-target.R` (which row a save may write to). Do not write either table's approval columns anywhere else.
+
+* **Copy-on-write.** A `PUT` that addresses an approved row stores the edit as a NEW pending row, with its own publication, phenotype and variation rows, and returns the new id (`entry.review_id` for a review, `entry` for a status). Everything the entity serves stays as it is until a Curator approves. A `PUT` that addresses a pending row updates it in place. In a re-review, a second save that still sends the approved id continues the draft linked to that re-review instead of making another one; outside a re-review it makes another draft.
+* **Only one re-review row is linked** to the saved draft: the open row assigned to the caller, or the one named by `re_review_entity_id`. Finished and foreign rows are never touched.
+* **Statement order.** The live predecessor is demoted before the new row is promoted, and the promotion is one `UPDATE`, because the database refuses a second live approved row per entity after every statement.
+* **Lock order.** `ndd_entity` row first (`curation_lock_entities()`, the first statement of the transaction, so its snapshot is not older than the lock), then review/status rows, then `re_review_entity_connect`, then `variation_ontology_assertion`.
+* **A re-review approval decides only what is TRUE.** `PUT /api/re_review/approve/<id>` never rejects; a missing or FALSE part keeps its draft in the approval queue. Dismissing is an explicit `/review/approve` or `/status/approve` with FALSE.
+* **Exercise it on real MySQL:** `test-integration-curation-copy-on-write.R` and `test-integration-curation-approval.R` (fixtures in `helper-curation-write.R`).
 
 ### The curation queue (#612 Phase 6)
 

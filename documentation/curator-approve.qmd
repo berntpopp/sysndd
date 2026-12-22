@@ -44,8 +44,8 @@ explains the mechanics only.
 :::
 
 ::: {.marker-legend}
-1. **Approve all**: approves every pending review; the button shows how many. See the
-   warning below.
+1. **Approve all**: approves the newest pending review of every entity; the button shows
+   how many reviews are pending. See the warning below.
 2. **Search any field**, **All Categories**, **All Users**, **From**, **To**: narrow the
    queue.
 3. **Toggle details**: shows the review identifier, ontology, full synopsis and comment.
@@ -80,6 +80,9 @@ the status queue.
 
 The message "The new review for this entity has been submitted successfully." confirms the
 save. The corrected review stays in the queue; approve it as a separate step.
+
+An approved review is never changed in place. Editing one, here or anywhere else, creates a new
+pending review, and the public page keeps showing the approved one until you approve the new one.
 
 If you close the dialog with unsaved changes, SysNDD asks you to **Keep editing** or
 **Discard changes**.
@@ -133,8 +136,10 @@ the other review holds something worth keeping, copy it into the one you approve
 :::
 
 ::: {.callout-warning title="Approve all ignores your filters"}
-**Approve all** approves every pending review in SysNDD, including rows hidden by the
-search or filters. Use it only after you have checked the whole queue.
+**Approve all** decides every pending review in SysNDD, including rows hidden by the
+search or filters. Use it only after you have checked the whole queue. If an entity has several
+pending reviews, only the newest is approved and the older ones are dismissed; compare such rows
+first.
 :::
 
 ## Approve a status
@@ -153,7 +158,7 @@ search or filters. Use it only after you have checked the whole queue.
 :::
 
 ::: {.marker-legend}
-1. **Approve all**: approves every pending status; clear the filters first.
+1. **Approve all**: approves the newest pending status of every entity; clear the filters first.
 2. **Category**: the evidence category that was submitted.
 3. **Flag**: **No problems**, or **Problematic** when removal was suggested. The icon's
    tooltip then reads "Entity status marked problematic".
@@ -175,7 +180,8 @@ The status queue works like the review queue:
   Approve it in the review queue.
 - **Approve all** [1]{.marker} opens **Approve All Statuses**, which warns "This action
   cannot be undone." Clear the search and all filters first: the number on the button and
-  in the dialog counts every pending status, including rows the filters hide. Turn the
+  in the dialog counts every pending status, including rows the filters hide. If an entity has
+  several, only the newest is approved and the older ones are dismissed. Turn the
   switch to **Yes, approve all**, then select **Approve All**.
 
 ## Decide on a suggested removal
