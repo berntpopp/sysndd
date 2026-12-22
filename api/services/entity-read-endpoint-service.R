@@ -163,13 +163,21 @@ svc_entity_list_query <- function(sort = "entity_id", filter = "", fields = "",
 
   sort_rows <- function(rows) apply_sort_expressions(rows, sort_exprs)
 
+  # A search over all columns makes MySQL compute every column of the view for
+  # every row, which takes longer than fetching the rows.
+  searches_all_columns <- grepl("everything()", filter_exprs, fixed = TRUE)
+
   if (is_compact && nzchar(filter_exprs)) {
     # Fast path: only the matching rows are fetched, so they also have to serve
     # as the source of the column specs.
-    sysndd_db_disease_table <- collect_with_filter_pushdown(
-      ndd_entity_view_lazy, filter_exprs, "entity-list"
-    ) %>%
-      sort_rows()
+    matching_entities <- if (searches_all_columns) {
+      ndd_entity_view_lazy %>%
+        collect() %>%
+        apply_filter_expressions(filter_exprs)
+    } else {
+      collect_with_filter_pushdown(ndd_entity_view_lazy, filter_exprs, "entity-list")
+    }
+    sysndd_db_disease_table <- sort_rows(matching_entities)
     ndd_entity_view <- sysndd_db_disease_table
     cursor_source <- ndd_entity_view_lazy
   } else {

@@ -472,7 +472,9 @@ parse_logging_filter <- function(filter_string) {
   }
   operation <- parts[2]
   column <- trimws(parts[3])
-  value <- gsub("^['\"]|['\"]$", "", trimws(parts[4]))
+  quoted <- trimws(parts[4])
+  value <- filter_unquote(quoted)
+  if (identical(value, quoted)) value <- gsub("^['\"]|['\"]$", "", quoted)
 
   if (operation %in% c("greaterThan", "greaterThanOrEqual", "lessThan", "lessThanOrEqual")) {
     if (column != "timestamp") {
