@@ -211,13 +211,21 @@ test_that("source version formula and derived-content allowlists are frozen", {
   sql <- paste(readLines(migration_path, warn = FALSE), collapse = "\n")
   source(file.path(get_api_dir(), "functions", "llm-summary-config.R"), local = FALSE)
 
+  # Migration 060 owns the source-version view; 044 created the first form of it.
+  m060 <- paste(readLines(file.path(
+    get_api_dir(), "..", "db", "migrations", "060_analysis_source_version_row_identity.sql"
+  ), warn = FALSE), collapse = "\n")
+  m060 <- gsub("(?m)^\\s*--.*$", "", m060, perl = TRUE)
   source_formula <- c(
-    "(SELECT COUNT(*) FROM `ndd_entity_view`)",
+    "FROM `ndd_entity_view` e",
     "r.`is_primary` = 1 AND r.`review_approved` = 1",
     "rpc.`is_active` = 1",
     "s.`is_active` = 1 AND s.`status_approved` = 1"
   )
-  for (fragment in source_formula) expect_match(sql, fragment, fixed = TRUE)
+  for (fragment in source_formula) expect_match(m060, fragment, fixed = TRUE)
+  # One order-independent digest per source; GROUP_CONCAT would be cut silently.
+  expect_length(gregexpr("BIT_XOR(UNHEX(SHA2(", m060, fixed = TRUE)[[1]], 4L)
+  expect_false(grepl("GROUP_CONCAT", m060, ignore.case = TRUE))
   expect_match(sql, paste0("c.`prompt_version` = '", LLM_SUMMARY_PROMPT_VERSION, "'"), fixed = TRUE)
 
   allowed_json_keys <- c(
@@ -230,6 +238,6 @@ test_that("source version formula and derived-content allowlists are frozen", {
 })
 
 test_that("manifest advances contiguously to the latest migration", {
-  expect_identical(EXPECTED_LATEST_MIGRATION, "057_about_citation_preprint.sql")
-  expect_identical(EXPECTED_MIGRATION_COUNT, 55L)
+  expect_identical(EXPECTED_LATEST_MIGRATION, "060_analysis_source_version_row_identity.sql")
+  expect_identical(EXPECTED_MIGRATION_COUNT, 56L)
 })

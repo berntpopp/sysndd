@@ -8,6 +8,7 @@ source_llm_service_for_db_access_tests <- function() {
   env$get_default_gemini_model <- function() "gemini-test"
   env$get_db_connection <- function() structure(list(), class = "Pool")
 
+  source_api_file("functions/analyses-functions.R", local = FALSE, envir = env)
   source_api_file("functions/llm-service.R", local = FALSE, envir = env)
   env
 }
@@ -39,7 +40,8 @@ test_that("functional cluster data fetch queries pooled connections through DBI"
     function(conn, statement, ...) {
       db_calls <<- c(db_calls, statement)
       expect_s3_class(conn, "Pool")
-      tibble::tibble(hgnc_id = c("HGNC:1", "HGNC:2"))
+      # Entity order; the call above must use the shared canonical order.
+      tibble::tibble(hgnc_id = c("HGNC:2", "HGNC:1"))
     }
   )
 

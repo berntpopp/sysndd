@@ -231,6 +231,30 @@ analysis_release_checksums_text <- function(files) {
   paste0(paste(lines, collapse = "\n"), "\n")
 }
 
+#' Compress raw bytes into a real gzip member (RFC 1952).
+#'
+#' `memCompress(type = "gzip")` writes a zlib stream (RFC 1950, first byte
+#' `0x78`) despite its name. That is fine for blobs only `memDecompress()` reads,
+#' but `tar xzf`, `gunzip` and Python's `tarfile` reject it, so anything
+#' downloaded as a `.gz` file must go through this function.
+#'
+#' @param bytes raw vector.
+#' @return raw vector starting with the gzip magic bytes `1f 8b`.
+analysis_release_gzip_bytes <- function(bytes) {
+  stopifnot("bytes must be a raw vector" = is.raw(bytes))
+  path <- tempfile("analysis-release-", fileext = ".gz")
+  on.exit(unlink(path, force = TRUE), add = TRUE)
+  con <- gzfile(path, open = "wb")
+  tryCatch(writeBin(bytes, con), finally = close(con))
+  readBin(path, "raw", n = file.size(path))
+}
+
+#' Does a raw vector start with the gzip magic bytes?
+#' @return logical(1).
+analysis_release_is_gzip <- function(bytes) {
+  is.raw(bytes) && length(bytes) >= 2L && identical(bytes[1:2], as.raw(c(0x1f, 0x8b)))
+}
+
 #' Build a gzip-compressed tar archive from named raw vectors.
 #'
 #' `named_raw_list` is a named list of `path = raw_bytes`; each name becomes
@@ -275,5 +299,5 @@ analysis_release_build_tar_gz <- function(named_raw_list) {
   # never depends on a system `tar` binary being present/compatible.
   utils::tar(tarfile = tar_file, files = paths, compression = "none", tar = "internal")
 
-  memCompress(readBin(tar_file, "raw", n = file.info(tar_file)$size), type = "gzip")
+  analysis_release_gzip_bytes(readBin(tar_file, "raw", n = file.info(tar_file)$size))
 }

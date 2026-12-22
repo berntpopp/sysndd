@@ -329,7 +329,9 @@ fetch_functional_cluster_data <- function(cluster_hash) {
 
   # Generate clusters using memoized function
   functional_clusters <- tryCatch(
-    gen_string_clust_obj_mem(genes_from_entity_table$hgnc_id, algorithm = "leiden"),
+    gen_string_clust_obj_mem(
+      canonical_clustering_genes(genes_from_entity_table$hgnc_id), algorithm = "leiden"
+    ),
     error = function(e) {
       log_error("Failed to generate functional clusters: {e$message}")
       return(NULL)

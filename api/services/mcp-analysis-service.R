@@ -329,7 +329,8 @@ mcp_analysis_separation_statistics <- function(validation) {
     return(NULL)
   }
   keys <- c(
-    "separation_z", "null_model", "dip_statistic", "dip_p", "dip_interpretation",
+    "separation_z", "null_model", "null_model_note",
+    "dip_statistic", "dip_p", "dip_interpretation",
     "modularity_z", "modularity_p_empirical", "modularity_null_mean",
     "modularity_null_sd", "modularity_combined_score", "weight_channel",
     "giant_component", "silhouette_z", "silhouette_p_empirical",

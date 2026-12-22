@@ -79,8 +79,8 @@ gen_mca_clust_obj <- function(
     NULL
   }
 ) {
-  # Caching is handled by the memoise wrapper (gen_mca_clust_obj_mem)
-  # backed by cachem::cache_disk with Inf TTL. No file-based cache needed.
+  # Caching is handled by the memoise wrapper (gen_mca_clust_obj_mem), backed by a disk
+  # cache whose entries expire after 24 hours (bootstrap/init_cache.R).
 
   # IMPORTANT: Set seed for reproducible clustering results
   # This ensures cluster hashes remain consistent across API calls,
@@ -346,7 +346,14 @@ generate_phenotype_clusters <- function() {
 
 generate_phenotype_correlations <- function(
   filter = "contains(ndd_phenotype_word,Yes),any(category,Definitive)",
-  min_abs_correlation = NULL
+  min_abs_correlation = NULL,
+  # Reads the annotations itself, so the memoise key needs the data identity. One minute
+  # is recent enough for the public endpoint; the snapshot builder skips the cache.
+  .data_version = if (exists("analysis_data_cache_version", mode = "function")) {
+    analysis_data_cache_version(max_age_seconds = 60)
+  } else {
+    NULL
+  }
 ) {
   filter <- URLdecode(if (is.null(filter)) "" else filter)
   filter_exprs <- generate_filter_expressions(filter)

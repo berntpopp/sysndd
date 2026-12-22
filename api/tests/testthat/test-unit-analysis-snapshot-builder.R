@@ -83,13 +83,15 @@ test_that("approved gene query limits functional snapshots to NDD phenotype gene
   env$db_execute_query <- function(sql, params = list(), conn = NULL) {
     captured_sql <<- sql
     expect_identical(conn, "snapshot-conn")
-    tibble::tibble(hgnc_id = "HGNC:1")
+    tibble::tibble(hgnc_id = c("HGNC:2", "HGNC:10", "HGNC:1"))
   }
+  source(file.path("functions", "analyses-functions.R"), local = env)
   source(file.path("functions", "analysis-snapshot-builder.R"), local = env)
 
   result <- env$analysis_snapshot_approved_gene_ids(conn = "snapshot-conn")
 
-  expect_equal(result, "HGNC:1")
+  # The order every clustering call shares, so the memoised result is shared too.
+  expect_equal(result, c("HGNC:1", "HGNC:10", "HGNC:2"))
   expect_match(captured_sql, "ndd_phenotype\\s*=\\s*1")
 })
 

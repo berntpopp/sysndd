@@ -88,6 +88,10 @@
             />
           </td>
         </template>
+
+        <!-- The API serves both statistics at full precision. -->
+        <template #cell-p_value="{ row }">{{ formatFdr(row.p_value) }}</template>
+        <template #cell-v_test="{ row }">{{ formatVTest(row.v_test) }}</template>
       </GenericTable>
 
       <BRow v-if="!loading" class="justify-content-end">
@@ -111,6 +115,8 @@ import TableSearchInput from '@/components/small/TableSearchInput.vue';
 import TablePaginationControls from '@/components/small/TablePaginationControls.vue';
 import TableLoadingState from '@/components/table/TableLoadingState.vue';
 
+import { formatFdr } from './geneClusterTableData';
+import { formatVTest } from './phenotypeClusterTable';
 import { usePhenotypeClusterTable } from './usePhenotypeClusterTable';
 
 export default {
@@ -139,7 +145,7 @@ export default {
     },
   },
   setup(props) {
-    return usePhenotypeClusterTable(props);
+    return { ...usePhenotypeClusterTable(props), formatFdr, formatVTest };
   },
 };
 </script>

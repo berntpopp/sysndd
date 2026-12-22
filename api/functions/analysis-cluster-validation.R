@@ -27,24 +27,28 @@ jaccard_mean_non_na <- function(v) {
   if (length(v)) mean(v) else NA_real_
 }
 
+#' Best Jaccard overlap of each reference cluster with any bootstrap cluster.
+#'
+#' Counts all overlaps of one reference cluster in a single pass over the bootstrap
+#' members. The bootstrap partition of a graph with many isolated genes has hundreds
+#' of one-gene clusters, so comparing the sets pairwise is slow.
+#'
+#' @param reference_members named list of member ids.
+#' @param bootstrap_clusters list of member ids from one resample.
+#' @param present_ids ids that were drawn into the resample.
+#' @return numeric, one value per reference cluster; NA_real_ when none of its members
+#'   were drawn (the resample then does not count for that cluster).
 cluster_max_jaccard <- function(reference_members, bootstrap_clusters, present_ids) {
-  jac <- function(a, b) {
-    a <- intersect(a, present_ids)
-    if (length(a) == 0) return(NA_real_)
-    inter <- length(intersect(a, b))
-    union <- length(union(a, b))
-    if (union == 0) 0 else inter / union
-  }
+  bootstrap_clusters <- lapply(bootstrap_clusters, unique)
+  n_boot <- length(bootstrap_clusters)
+  boot_size <- lengths(bootstrap_clusters)
+  boot_ids <- unlist(bootstrap_clusters, use.names = FALSE)
+  boot_label <- rep.int(seq_len(n_boot), boot_size)
   vapply(reference_members, function(ref) {
-    if (length(bootstrap_clusters) == 0) return(NA_real_)
-    vals <- vapply(bootstrap_clusters, function(bc) jac(ref, bc), numeric(1))
-    vals <- vals[!is.na(vals)]
-    # A reference cluster with no members present in this subsample yields an
-    # all-NA recovery vector; report NA_real_ (not max(numeric(0)) == -Inf, which
-    # would poison the per-cluster mean) so this resample is simply not counted
-    # for that cluster.
-    if (length(vals) == 0) return(NA_real_)
-    max(vals)
+    ref <- intersect(ref, present_ids)
+    if (length(ref) == 0L || n_boot == 0L) return(NA_real_)
+    overlap <- tabulate(boot_label[boot_ids %in% ref], nbins = n_boot)
+    max(overlap / (length(ref) + boot_size - overlap))
   }, numeric(1))
 }
 
@@ -202,6 +206,15 @@ validate_functional_clusters <- function(hgnc_list, score_threshold = 400, resol
   )
 }
 
+# Served next to the phenotype z values so the numbers never travel without their reading.
+PHENOTYPE_NULL_MODEL_NOTE <- paste(
+  "silhouette_z, separation_z, shared_modularity_z and silhouette_p_empirical compare the",
+  "fitted labels with shuffled labels or a rewired graph, without re-clustering. High values",
+  "are expected even for data without clusters, so they are not evidence of structure and are",
+  "not comparable with the functional modularity_z. Use mean_silhouette and",
+  "silhouette_interpretation instead."
+)
+
 # Self-contained: recomputes the reference partition AND the MCA coords from wide_phenotypes_df
 # (deterministic, set.seed(42)) — so gen_mca_clust_obj's return shape is never touched.
 validate_phenotype_clusters <- function(wide_phenotypes_df, quali_sup_var = 1:1,
@@ -290,14 +303,17 @@ validate_phenotype_clusters <- function(wide_phenotypes_df, quali_sup_var = 1:1,
     d <- stats::dist(coords_keep)                                           # assigned entities only
     sil <- cluster::silhouette(memb_int, d)
     sil_mean <- mean(sil[, "sil_width"])
-    agg <- tapply(sil[, "sil_width"], sil[, "cluster"], mean)
-    per_sil <- stats::setNames(as.numeric(agg)[order(as.integer(names(agg)))], names(ref_members))
+    # Look the means up by cluster id: `ref_members` is ordered by first appearance in
+    # the input, so its position says nothing about the label.
+    agg <- tapply(sil[, "sil_width"], ent_to_cluster[rownames(coords_keep)], mean)
+    per_sil <- stats::setNames(as.numeric(agg[names(ref_members)]), names(ref_members))
 
     # #509: k-selection curves computed on the SAME procedure that produced the
-    # reported labels (not a plain Ward cut). Re-run gen_mca_clust_obj forcing each k
-    # (identical Ward tree + multi-start consolidation, #679), restrict each partition
-    # to the assigned entities, and score silhouette on the MCA-coord distance -> by
-    # construction k_selection_curve[k] at the reported k equals mean_silhouette.
+    # reported labels (not a plain Ward cut). Re-run phenotype_cluster_members on the
+    # reference coordinates forcing each k (identical Ward tree + multi-start
+    # consolidation, #679), restrict each partition to the assigned entities, and score
+    # silhouette on the MCA-coord distance -> by construction k_selection_curve[k] at
+    # the reported k equals mean_silhouette.
     # k_decision_curve reports the relative within-cluster inertia loss of those
     # per-k CONSOLIDATED re-runs -- a post-hoc diagnostic, not the selector: each k is
     # an independent consolidated k-means (not a nested cut), so it is not guaranteed
@@ -317,22 +333,12 @@ validate_phenotype_clusters <- function(wide_phenotypes_df, quali_sup_var = 1:1,
                         as.integer(data_driven_k))))
     ks <- ks[ks >= 2L & ks <= (n_assigned - 1L)]
     keep_names <- rownames(coords)[keep]
-    # Re-run the EXACT served procedure (gen_mca_clust_obj, which re-seeds
-    # internally and owns the kk/consol config) forcing each k, so the curve
-    # describes the reported partition. At the auto-selected k this reproduces the
-    # served labels -> k_selection_curve[k_selected] == mean_silhouette exactly.
     per_k <- lapply(ks, function(k) {
-      cl_k <- tryCatch(
-        gen_mca_clust_obj(wide_phenotypes_df, min_size = min_size,
-                          quali_sup_var = quali_sup_var, quanti_sup_var = quanti_sup_var,
-                          cutpoint = k),
+      members_k <- tryCatch(
+        phenotype_cluster_members(mca$ind$coord, k = k, min_size = min_size),
         error = function(e) NULL
       )
-      if (is.null(cl_k) || nrow(cl_k) == 0) return(list(sil = NA_real_, w = NA_real_))
-      members_k <- stats::setNames(
-        lapply(cl_k$identifiers, function(dd) as.character(dd$entity_id)),
-        as.character(cl_k$cluster)
-      )
+      if (length(members_k) == 0L) return(list(sil = NA_real_, w = NA_real_))
       e2c   <- stats::setNames(rep(names(members_k), lengths(members_k)), unlist(members_k))
       ids_k <- intersect(keep_names, names(e2c))
       if (length(ids_k) < 3L || length(unique(e2c[ids_k])) < 2L) {
@@ -355,9 +361,11 @@ validate_phenotype_clusters <- function(wide_phenotypes_df, quali_sup_var = 1:1,
                 else if (sil_mean <= 0.5) "weak_structure"
                 else if (sil_mean <= 0.7) "reasonable_structure" else "strong_structure"
 
-    # #511: unit-free, null-calibrated separation on the phenotype axis + the SAME
-    # modularity-z index via a mutual-kNN graph of the MCA coords, so both axes are
-    # comparable. Plus a representation-agnostic dip test on the distance vector.
+    # #511: silhouette against shuffled labels, and modularity of the same fixed labels
+    # on a mutual-kNN graph of the MCA coords. Neither null re-clusters, so both only
+    # describe the labels: they are high even without real clusters and are NOT
+    # comparable with the functional modularity z (see analysis-null-models.R). The dip
+    # test on the distance vector is the representation-agnostic structure signal.
     sil_null_n <- as.integer(Sys.getenv("ANALYSIS_SILHOUETTE_NULL_N", "1000"))
     mod_null_n <- as.integer(Sys.getenv("ANALYSIS_MODULARITY_NULL_N", "200"))
     knn_k      <- as.integer(Sys.getenv("ANALYSIS_PHENOTYPE_KNN_K", "15"))
@@ -380,7 +388,7 @@ validate_phenotype_clusters <- function(wide_phenotypes_df, quali_sup_var = 1:1,
     }
   }
 
-  # Subsample entities WITHOUT replacement; recompute MCA+HCPC; max-Jaccard per visible cluster.
+  # Subsample entities WITHOUT replacement; refit MCA + clustering; max-Jaccard per visible cluster.
   per_cluster_acc <- stats::setNames(rep(list(numeric(0)), n_clusters), names(ref_members))
   all_entities <- entity_ids
   m <- max(2L, floor(subsample_fraction * length(all_entities)))
@@ -389,14 +397,16 @@ validate_phenotype_clusters <- function(wide_phenotypes_df, quali_sup_var = 1:1,
     set.seed(seed + b)
     sampled <- sample(all_entities, m, replace = FALSE)
     df_b <- wide_phenotypes_df[match(sampled, all_entities), , drop = FALSE]
-    cl_b <- tryCatch(
-      gen_mca_clust_obj(df_b, min_size = min_size, quali_sup_var = quali_sup_var,
-                        quanti_sup_var = quanti_sup_var, cutpoint = -1),     # tibble
+    boot_members <- tryCatch(
+      {
+        mca_b <- phenotype_mca_fit(df_b, quali_sup_var = quali_sup_var,
+                                   quanti_sup_var = quanti_sup_var, ncp = 8L)
+        phenotype_cluster_members(mca_b$ind$coord, min_size = min_size)
+      },
       error = function(e) NULL
     )
-    if (is.null(cl_b) || nrow(cl_b) == 0) next
+    if (length(boot_members) == 0L) next
     n_eff <- n_eff + 1L
-    boot_members <- lapply(cl_b$identifiers, function(d) as.character(d$entity_id))
     jac <- cluster_max_jaccard(ref_members, boot_members, sampled)
     for (k in names(ref_members)) per_cluster_acc[[k]] <- c(per_cluster_acc[[k]], jac[[k]])
   }
@@ -465,6 +475,7 @@ validate_phenotype_clusters <- function(wide_phenotypes_df, quali_sup_var = 1:1,
       mean_silhouette = sil_mean, silhouette_status = sil_status,
       silhouette_interpretation = sil_band,
       silhouette_z = sil_z, silhouette_p_empirical = sil_p, null_model = "label_permutation",
+      null_model_note = PHENOTYPE_NULL_MODEL_NOTE,
       shared_modularity_z = shared_mod_z, separation_z = sil_z,
       dip_statistic = dip_stat, dip_p = dip_p, dip_interpretation = dip_interp,
       dip_scope = "mca_coord_distance",

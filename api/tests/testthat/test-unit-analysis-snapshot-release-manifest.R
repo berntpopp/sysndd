@@ -178,3 +178,22 @@ test_that("tar.gz round-trips: untar yields exactly the input files/bytes", {
   expect_identical(readBin(file.path(d, "a/x.json"), "raw", 64L), payload[["a/x.json"]])
   expect_identical(readBin(file.path(d, "manifest.json"), "raw", 64L), payload[["manifest.json"]])
 })
+
+test_that("the release archive is real gzip, readable without any R helper", {
+  payload <- list("a/x.json" = charToRaw("{\"k\":1}"), "manifest.json" = charToRaw("{}"))
+  gz <- analysis_release_build_tar_gz(payload)
+
+  expect_identical(gz[1:2], as.raw(c(0x1f, 0x8b)))
+  expect_true(analysis_release_is_gzip(gz))
+  # The container carries no build time, so two builds differ only by content.
+  expect_identical(gz[5:8], as.raw(c(0, 0, 0, 0)))
+
+  dir <- withr::local_tempdir()
+  archive <- file.path(dir, "release.tar.gz")
+  writeBin(gz, archive)
+  skip_if(Sys.which("gzip") == "", "gzip is not installed")
+  expect_identical(system2("gzip", c("-t", shQuote(archive)), stdout = FALSE, stderr = FALSE), 0L)
+  skip_if(Sys.which("tar") == "", "tar is not installed")
+  listed <- system2("tar", c("-tzf", shQuote(archive)), stdout = TRUE)
+  expect_setequal(listed, names(payload))
+})

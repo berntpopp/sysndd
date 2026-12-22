@@ -102,7 +102,12 @@ analysis_snapshot_preset_depends_on <- function(analysis_type) {
 }
 
 analysis_snapshot_canonical_json <- function(value) {
-  as.character(jsonlite::toJSON(value, auto_unbox = TRUE, null = "null", dataframe = "rows"))
+  # digits = NA: the default rounds to 4 decimal places, so two payloads that differ
+  # only in a small p-value would share a hash and a release file would hold 0.
+  as.character(jsonlite::toJSON(
+    value,
+    auto_unbox = TRUE, digits = NA, null = "null", dataframe = "rows"
+  ))
 }
 
 analysis_snapshot_parameter_hash <- function(analysis_type, params) {
