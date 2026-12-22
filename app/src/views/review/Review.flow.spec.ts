@@ -11,9 +11,12 @@ import { http, HttpResponse } from 'msw';
 import '@/plugins/axios';
 import { flushRequests } from '@/test-utils/flushRequests';
 import { server } from '@/test-utils/mocks/server';
+import { endSessionInOtherTab } from '@/test-utils/otherTab';
 import { primeAuth } from '@/test-utils/primeAuth';
 import { buttonIn, dialog, flowStubs, recordWrites } from '@/test-utils/curationFlow';
 import { useAuth } from '@/composables/useAuth';
+import router from '@/router';
+import { markAuthGuard } from '@/router/signInRedirect';
 import { extractApiErrorMessage } from '@/utils/api-errors';
 import Review from './Review.vue';
 
@@ -403,6 +406,36 @@ describe('re-review page flows', () => {
     expect(JSON.stringify(writes[1].body)).toContain('An hour of editing');
 
     expect((await openEditor()).text()).not.toContain('Restore my changes');
+  });
+
+  it('keeps the text for its author when another tab had already signed out', async () => {
+    serveReads();
+    const guard = () => true;
+    markAuthGuard(guard);
+    Object.assign(router.currentRoute.value, { matched: [{ beforeEnter: guard }] });
+    vi.mocked(router.push).mockClear();
+    const { user } = primeAuth();
+    recordWrites(() => ({ status: 401, json: { error: 'Authentication required' } }));
+    wrapper = await mountPage();
+    await openReview(1);
+    const editor = dialog(wrapper, 'review-modal')!;
+    await editor.find('textarea').setValue('An hour of editing');
+    endSessionInOtherTab();
+    await buttonIn(editor, 'Save Review').trigger('click');
+    await flushRequests();
+    expect(router.push).toHaveBeenCalledWith(expect.objectContaining({ path: '/Login' }));
+    wrapper.unmount();
+
+    for (const [userId, offered] of [
+      [99, false],
+      [user.user_id![0], true],
+    ] as const) {
+      primeAuth(`token-${userId}`, { ...user, user_id: [userId] });
+      wrapper = await mountPage();
+      await openReview(1);
+      expect(dialog(wrapper, 'review-modal')!.text().includes('Restore my changes')).toBe(offered);
+      wrapper.unmount();
+    }
   });
 
   it('does not keep text the user cancelled before the session ended', async () => {

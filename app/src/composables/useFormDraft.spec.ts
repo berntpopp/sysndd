@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { endSessionInOtherTab } from '@/test-utils/otherTab';
 import { primeAuth } from '@/test-utils/primeAuth';
 import { useAuth, type UserPayload } from './useAuth';
 import useFormDraft from './useFormDraft';
@@ -47,6 +48,28 @@ describe('useFormDraft scheduleSave', () => {
       expect(useFormDraft<{ a: number }>('spec-form').loadDraft()).toEqual({ a: 7 });
     }
   );
+
+  it.each([
+    ['ended', () => endSessionInOtherTab()],
+    [
+      'replaced',
+      () => {
+        const { user } = primeAuth();
+        primeAuth('other-token', { ...user, user_id: [2] } as UserPayload);
+      },
+    ],
+  ])('stays with its author when another tab %s the session', (_how, change) => {
+    const { user } = primeAuth();
+    const draft = useFormDraft<{ a: number }>('spec-form');
+    change();
+    draft.scheduleSave({ a: 3 });
+    vi.advanceTimersByTime(2000);
+
+    primeAuth('other-token', { ...user, user_id: [2] } as UserPayload);
+    expect(useFormDraft<{ a: number }>('spec-form').loadDraft()).toBeNull();
+    primeAuth('test-token', user);
+    expect(useFormDraft<{ a: number }>('spec-form').loadDraft()).toEqual({ a: 3 });
+  });
 
   it('is offered to the user who wrote it and to nobody else', () => {
     const { user } = primeAuth();

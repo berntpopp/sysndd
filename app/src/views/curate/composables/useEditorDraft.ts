@@ -97,6 +97,8 @@ export function useEditorDraft<Fields extends object>(
   const { kind, session, record, read, write, isDirty, makeToast } = options;
   const { user } = useAuth();
 
+  /** Who opened the editor. Another tab can end the session while it is loading. */
+  let openedBy: number | undefined;
   /** The open record. Fixed on opening, so a later sign-in cannot take it over. */
   let opened: { ownerId: number; key: string; recordId: unknown; base: Fields } | null = null;
   const stored = useFormDraft<StoredDraft<Fields>>(() => opened?.key ?? '', {
@@ -113,8 +115,13 @@ export function useEditorDraft<Fields extends object>(
   function lookForDraft(): void {
     forgetOffer();
     opened = null;
-    const ownerId = user.value?.user_id?.[0];
-    const current = session.phase.value === 'ready' ? record() : null;
+    const userId = user.value?.user_id?.[0];
+    if (session.phase.value !== 'ready') {
+      openedBy = userId;
+      return;
+    }
+    const ownerId = userId ?? openedBy;
+    const current = record();
     if (ownerId === undefined || !current?.entityId) return;
     opened = {
       ownerId,

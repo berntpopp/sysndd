@@ -4,6 +4,9 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { defineComponent, ref } from 'vue';
 import { primeAuth } from '@/test-utils/primeAuth';
 import { useAuth } from '@/composables/useAuth';
+import router from '@/router';
+import { markAuthGuard } from '@/router/signInRedirect';
+import { endSessionInOtherTab } from '@/test-utils/otherTab';
 import { statusInfoDraftSource } from '../editorDraftSources';
 import { useEditorDraft } from '../useEditorDraft';
 import { useEditSession } from '../useEditSession';
@@ -83,6 +86,13 @@ async function loseSession(comment = 'an hour of work') {
   return first;
 }
 
+/** Puts the user on a page that needs a session. */
+function openProtectedPage(): void {
+  const guard = () => true;
+  markAuthGuard(guard);
+  Object.assign(router.currentRoute.value, { matched: [{ beforeEnter: guard }] });
+}
+
 describe('useEditorDraft', () => {
   beforeEach(() => signIn(1));
   afterEach(() => {
@@ -124,6 +134,55 @@ describe('useEditorDraft', () => {
     await next.open();
     expect(next.draft.offer).not.toBeNull();
     next.close();
+  });
+
+  it.each(['open', 'loading'] as const)(
+    'keeps the text when another tab ended the session while the editor was %s',
+    async (moment) => {
+      openProtectedPage();
+      vi.mocked(router.push).mockClear();
+      const first = editor();
+      if (moment === 'loading') {
+        await first.session.open(201, async () => {
+          await flushPromises();
+          endSessionInOtherTab();
+        });
+        await flushPromises();
+      } else {
+        await first.open();
+        endSessionInOtherTab();
+      }
+      first.type('an hour of work');
+      expect(useAuth().user.value).toBeNull();
+      // The next save answers 401.
+      expect(useAuth().handle401()).toBe(true);
+      expect(router.push).toHaveBeenCalledTimes(1);
+      first.close();
+      expect(storedDrafts()).toEqual(['sysndd_draft_user-1_status-entity-501']);
+
+      signIn(2);
+      const other = editor();
+      await other.open();
+      expect(other.draft.offer).toBeNull();
+      other.close();
+
+      signIn(1);
+      const next = editor();
+      await next.open();
+      next.draft.restore();
+      expect(next.info.value.comment).toBe('an hour of work');
+      next.close();
+    }
+  );
+
+  it('keeps the text for its author when another user signed in in another tab', async () => {
+    const first = editor();
+    await first.open();
+    first.type('written by user 1');
+    signIn(2);
+    useAuth().handle401();
+    first.close();
+    expect(storedDrafts()).toEqual(['sysndd_draft_user-1_status-entity-501']);
   });
 
   it('never offers it to another user or for another entity', async () => {

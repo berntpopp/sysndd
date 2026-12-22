@@ -9,9 +9,9 @@
  * - Restore from draft
  * - Clear draft after successful submission
  *
- * A draft belongs to the signed-in user: its key carries the user id, so the
- * next person on a shared browser is never offered it. Without a user nothing
- * is stored. A change that still waits for its debounce is stored when the
+ * A draft belongs to the user who opened the form: its key carries the user id,
+ * so the next person on a shared browser is never offered it. Without a user
+ * nothing is stored. A change that still waits for its debounce is stored when the
  * session ends.
  */
 
@@ -78,7 +78,7 @@ function removeStaleDrafts(): void {
 }
 
 export interface UseFormDraftOptions {
-  /** Whose draft it is. Default: whoever is signed in at the time of the call. */
+  /** Whose draft it is. Default: whoever was signed in when the form opened. */
   ownerId?: () => number | undefined;
 }
 
@@ -92,8 +92,10 @@ export default function useFormDraft<T>(
   options: UseFormDraftOptions = {}
 ) {
   const currentFormKey = typeof formKeyInput === 'function' ? formKeyInput : () => formKeyInput;
-  const ownerId = options.ownerId ?? (() => useAuth().user.value?.user_id?.[0]);
-  // Resolved per call: the session can change while a form stays mounted.
+  // Fixed here: another tab can end or replace the session while the form stays
+  // open, and the typed text must neither get lost nor go to the next user.
+  const openedBy = useAuth().user.value?.user_id?.[0];
+  const ownerId = options.ownerId ?? (() => openedBy);
   const storageKey = (): string | null => {
     const userId = ownerId();
     return userId === undefined ? null : `${STORAGE_PREFIX}user-${userId}_${currentFormKey()}`;
