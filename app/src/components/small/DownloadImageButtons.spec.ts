@@ -5,7 +5,8 @@ const mocks = vi.hoisted(() => ({ saveAs: vi.fn(), makeToast: vi.fn(), svgToCanv
 
 vi.mock('file-saver', () => ({ saveAs: mocks.saveAs }));
 vi.mock('@/composables/useToast', () => ({ default: () => ({ makeToast: mocks.makeToast }) }));
-vi.mock('@/utils/svgToPng', () => ({
+vi.mock('@/utils/svgToPng', async (original) => ({
+  ...(await original<typeof import('@/utils/svgToPng')>()),
   svgToCanvas: mocks.svgToCanvas,
   canvasToPngBlob: vi.fn(async () => new Blob(['png'], { type: 'image/png' })),
 }));

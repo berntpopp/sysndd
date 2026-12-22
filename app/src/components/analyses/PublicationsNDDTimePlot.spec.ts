@@ -30,4 +30,24 @@ describe('PublicationsNDDTimePlot', () => {
     expect(wrapper.vm.loading).toBe(false);
     wrapper.unmount();
   });
+
+  it('drops the previous time unit when loading another one fails', async () => {
+    getPublicationStats.mockReset().mockResolvedValueOnce(years(3));
+    const wrapper = mount(PublicationsNDDTimePlot, { attachTo: document.body });
+    await flushPromises();
+    expect(wrapper.find('#pubs_dataviz svg').exists()).toBe(true);
+
+    getPublicationStats.mockRejectedValueOnce(new Error('503'));
+    await wrapper.vm.loadData();
+    await flushPromises();
+    expect(wrapper.find('#pubs_dataviz svg').exists()).toBe(false);
+    expect(wrapper.get('[role="alert"]').text()).toContain('could not be loaded');
+
+    getPublicationStats.mockResolvedValueOnce(years(4));
+    await wrapper.get('[role="alert"] button').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(wrapper.find('#pubs_dataviz svg').exists()).toBe(true);
+    wrapper.unmount();
+  });
 });

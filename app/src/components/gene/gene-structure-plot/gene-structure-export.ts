@@ -6,7 +6,7 @@
  * preserve the original closure semantics (browser download via anchor click).
  */
 
-import { svgToCanvas } from '@/utils/svgToPng';
+import { standaloneSvgMarkup, svgToCanvas } from '@/utils/svgToPng';
 import type { GeneStructureContext } from './gene-structure-context';
 
 /**
@@ -18,12 +18,7 @@ export function downloadSvgFrom(ctx: GeneStructureContext): void {
   const svgNode = ctx.svg.node();
   if (!svgNode) return;
 
-  const clonedSvg = svgNode.cloneNode(true) as SVGSVGElement;
-  clonedSvg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-
-  const serializer = new XMLSerializer();
-  const svgString = serializer.serializeToString(clonedSvg);
-  const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
+  const blob = new Blob([standaloneSvgMarkup(svgNode)], { type: 'image/svg+xml;charset=utf-8' });
   const url = URL.createObjectURL(blob);
 
   const link = document.createElement('a');

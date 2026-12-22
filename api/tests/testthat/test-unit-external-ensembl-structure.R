@@ -46,3 +46,29 @@ test_that("a non-coding transcript has no coding region, instead of an empty one
   json <- jsonlite::toJSON(result, auto_unbox = TRUE)
   expect_false(grepl("cds_", json))
 })
+
+test_that("a gene without a canonical transcript is not found, not an outage", {
+  upstream <- stub_ensembl(NULL)
+  mockery::stub(fetch_ensembl_gene_structure, "make_external_request", function(url, ...) {
+    answer <- upstream(url)
+    if (!is.null(answer$Transcript)) answer$Transcript <- answer$Transcript[1]
+    answer
+  })
+  result <- fetch_ensembl_gene_structure("GENE1")
+  expect_false(result$found)
+  expect_null(result$error)
+
+  # The route handler, run on that answer.
+  definitions <- parse(file.path(get_api_dir(), "endpoints", "external_endpoints.R"))
+  is_route <- vapply(definitions, function(definition) {
+    any(grepl("/api/external/ensembl/structure/", deparse(definition), fixed = TRUE))
+  }, logical(1))
+  expect_equal(sum(is_route), 1L)
+  handler_env <- new.env(parent = environment(fetch_ensembl_gene_structure))
+  handler_env$fetch_ensembl_gene_structure_mem <- function(symbol) result
+  handler <- eval(definitions[[which(is_route)]], handler_env)
+  res <- new.env()
+  problem <- handler("GENE1", res)
+  expect_equal(res$status, 404L)
+  expect_match(problem$detail, "canonical transcript")
+})

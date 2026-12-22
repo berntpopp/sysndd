@@ -97,6 +97,21 @@ describe('AnalysesTimePlot', () => {
     expect(wrapper.findAll('#my_dataviz svg')).toHaveLength(1);
   });
 
+  it('replaces the plot of the previous selection by an error when the switch fails', async () => {
+    await mountPlot();
+    getEntitiesOverTime.mockRejectedValueOnce(new Error('503'));
+    wrapper.vm.selected_group = 'inheritance_filter';
+    await flushPromises();
+    expect(links()).toEqual([]);
+    expect(wrapper.get('[role="alert"]').text()).toContain('could not be loaded');
+
+    getEntitiesOverTime.mockResolvedValueOnce(response('Autosomal dominant'));
+    await wrapper.get('[role="alert"] button').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(links()[0]).toContain('Autosomal dominant inheritance');
+  });
+
   it('shows no error for a request that no longer matters', async () => {
     let reject!: (error: Error) => void;
     getEntitiesOverTime.mockImplementation(() => new Promise((_, r) => (reject = r)));

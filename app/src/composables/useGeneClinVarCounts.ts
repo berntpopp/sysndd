@@ -13,7 +13,10 @@ import type { ResourceState } from './useResource';
 export function useGeneClinVarCounts(
   symbol: GeneSymbolInput
 ): ResourceState<ClinVarSummary | null> {
-  return useGeneExternalSource('clinvar-counts', symbol, (gene, signal) =>
-    getGnomadClinvarSummary(gene, { signal })
+  return useGeneExternalSource(
+    'clinvar-counts',
+    symbol,
+    (gene, signal) => getGnomadClinvarSummary(gene, { signal }),
+    (payload) => (typeof payload.variant_count === 'number' ? payload : undefined)
   );
 }

@@ -5,7 +5,10 @@ import { useGeneExternalSource, type GeneSymbolInput } from './useGeneExternalSo
 import type { ResourceState } from './useResource';
 
 export function useGeneAlphaFold(symbol: GeneSymbolInput): ResourceState<AlphaFoldMetadata | null> {
-  return useGeneExternalSource('alphafold', symbol, (gene, signal) =>
-    getAlphafoldStructure(gene, { signal })
+  return useGeneExternalSource(
+    'alphafold',
+    symbol,
+    (gene, signal) => getAlphafoldStructure(gene, { signal }),
+    (payload) => (typeof payload.pdb_url === 'string' ? payload : undefined)
   );
 }

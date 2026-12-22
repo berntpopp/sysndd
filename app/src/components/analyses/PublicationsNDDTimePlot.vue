@@ -63,7 +63,13 @@
       aria-label="Publications over time chart"
     >
       <BSpinner v-if="loading" label="Loading..." class="spinner" />
-      <div v-show="!loading" id="pubs_dataviz" class="svg-container" />
+      <VisualizationState
+        v-if="loadFailed"
+        failed
+        message="The publication counts could not be loaded."
+        @retry="loadData"
+      />
+      <div v-show="!loading && !loadFailed" id="pubs_dataviz" class="svg-container" />
     </div>
   </AnalysisPanel>
 </template>
@@ -72,6 +78,7 @@
 import { useToast, useText } from '@/composables';
 import InlineHelpBadge from '@/components/small/InlineHelpBadge.vue';
 import AnalysisPanel from '@/components/analyses/AnalysisPanel.vue';
+import VisualizationState from '@/components/gene/VisualizationState.vue';
 import * as d3 from 'd3';
 import { addAxisTitle, countAxis, styleAxisText } from './chartAxes';
 
@@ -82,7 +89,7 @@ import { createTableRequestOwner } from '@/utils/tableRequestCoordinator';
 
 export default {
   name: 'PublicationsNDDTimePlot',
-  components: { AnalysisPanel, InlineHelpBadge },
+  components: { AnalysisPanel, InlineHelpBadge, VisualizationState },
   setup() {
     const { makeToast } = useToast();
     const text = useText();
@@ -116,6 +123,7 @@ export default {
 
       statsData: null, // Will store the entire object from publication_stats
       loading: true,
+      loadFailed: false,
     };
   },
   async mounted() {
@@ -128,6 +136,7 @@ export default {
     async loadData() {
       const intent = this.requestOwner.beginIntent();
       this.loading = true;
+      this.loadFailed = false;
 
       try {
         const data = await getPublicationStats({
@@ -138,7 +147,12 @@ export default {
         // Now we generate the graph
         this.generateGraph();
       } catch (err) {
-        if (this.requestOwner.isCurrent(intent)) this.makeToast(err, 'Error', 'danger');
+        if (!this.requestOwner.isCurrent(intent)) return;
+        // The previous plot belongs to another aggregation, so it goes.
+        this.loadFailed = true;
+        this.statsData = null;
+        this.generateGraph();
+        this.makeToast(err, 'Error', 'danger');
       } finally {
         if (this.requestOwner.isCurrent(intent)) this.loading = false;
       }

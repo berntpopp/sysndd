@@ -6,28 +6,15 @@
  * directly to preserve closure semantics.
  */
 
-import { svgToCanvas } from '@/utils/svgToPng';
+import { standaloneSvgMarkup, svgToCanvas } from '@/utils/svgToPng';
 import type { LollipopContext } from './lollipop-context';
 
 /**
  * Export the plot as SVG string
  */
 export function exportSvgFrom(ctx: LollipopContext): string | null {
-  if (!ctx.svg) return null;
-
-  const svgNode = ctx.svg.node();
-  if (!svgNode) return null;
-
-  // Clone the SVG to avoid modifying the original
-  const clonedSvg = svgNode.cloneNode(true) as SVGSVGElement;
-
-  // Add XML namespace for standalone SVG
-  clonedSvg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-  clonedSvg.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
-
-  // Serialize to string
-  const serializer = new XMLSerializer();
-  return serializer.serializeToString(clonedSvg);
+  const svgNode = ctx.svg?.node();
+  return svgNode ? standaloneSvgMarkup(svgNode) : null;
 }
 
 /**
