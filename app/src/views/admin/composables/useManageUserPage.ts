@@ -193,8 +193,18 @@ export function useManageUserPage() {
   // ── Exposed actions (plan aliases + legacy aliases for existing spec) ──────
   // Composables re-throw after toasting; swallow at the orchestration layer
   // so callers don't see unhandled rejections (toast already covers UX).
-  const onConfirmDelete = () =>
-    mutations.deleteUser(modals.userToDelete.value as { user_id: number }).catch(() => {});
+  const onConfirmDelete = async (): Promise<void> => {
+    const user = modals.userToDelete.value as { user_id: number };
+    if (mutations.isDeleting.value) return;
+    try {
+      await mutations.deleteUser(user);
+    } catch {
+      return;
+    }
+    // A deleted user must not stay counted, and be sent, in the next bulk action.
+    if (bulkSelection.isSelected(user.user_id)) bulkSelection.toggleSelection(user.user_id);
+    seenUsers.delete(user.user_id);
+  };
   // updateUserData reads from modals.userToUpdate.value so the spec can set
   // wrapper.vm.userToUpdate = {...} and then call wrapper.vm.updateUserData()
   // with no args (matching original ManageUser.vue behaviour).
