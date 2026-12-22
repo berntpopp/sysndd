@@ -116,12 +116,16 @@ enrich_variants_with_clinvar_traits <- function(variants) {
           req_user_agent("SysNDD/1.0 (https://sysndd.dbmr.unibe.ch)") %>%
           req_error(is_error = ~FALSE)
 
-        # One failed chunk must not discard the traits of the others.
+        # No answer at all (timeout, connection refused): the next batch would
+        # wait just as long, so stop here.
+        resp <- tryCatch(req_perform(req), error = function(e) NULL)
+        if (is.null(resp)) {
+          status <- "partial"
+          break
+        }
+        # An unusable answer only costs its own batch.
         doc <- tryCatch(
-          {
-            resp <- req_perform(req)
-            if (resp_status(resp) == 200) resp_body_json(resp)
-          },
+          if (resp_status(resp) == 200) resp_body_json(resp),
           error = function(e) NULL
         )
         if (is.null(doc$result)) {
