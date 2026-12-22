@@ -4,10 +4,14 @@
 # Tests user registration (SMTP-03), curator approval (SMTP-04), and
 # password reset (SMTP-05) using Mailpit to capture emails.
 #
-# Prerequisites:
-#   - Mailpit running: docker compose -f docker-compose.dev.yml up -d mailpit
-#   - API server running: make serve-api (port 7779)
-#   - Test database running: docker compose -f docker-compose.dev.yml up -d db-test
+# Prerequisites (each test skips without them; with REQUIRE_TEST_API=true it fails):
+#   - RUN_SLOW_TESTS=true
+#   - Mailpit; `MAILPIT_URL` (default http://localhost:8025)
+#   - the API, started with a config whose database and `secret` are the ones the
+#     tests use and whose mail host is that Mailpit; `API_URL` (default
+#     `api_base_url` of the test config, else http://localhost:7779)
+#   - AUTH_ENDPOINT_PER_CALLER_MAX=1000 for that API: these tests send more than
+#     the default five account requests per minute
 
 library(testthat)
 library(httr2)
@@ -17,28 +21,18 @@ library(jsonlite)
 # Test Configuration
 # =============================================================================
 
-# Get API base URL from config (typically http://localhost:7779)
+# Origin of the API under test, without the /api prefix
 get_api_base_url <- function() {
-  config <- get_test_config()
+  from_env <- Sys.getenv("API_URL", "")
+  if (nzchar(from_env)) {
+    return(from_env)
+  }
+  config <- tryCatch(get_test_config(), error = function(e) list())
   config$api_base_url %||% "http://localhost:7779"
 }
 
-# Check if API server is available
-api_available <- function() {
-  tryCatch({
-    resp <- httr2::request(paste0(get_api_base_url(), "/health")) |>
-      httr2::req_timeout(2) |>
-      httr2::req_error(is_error = function(resp) FALSE) |>
-      httr2::req_perform()
-    httr2::resp_status(resp) == 200
-  }, error = function(e) FALSE)
-}
-
-# Skip if API not available
 skip_if_no_api <- function() {
-  if (!api_available()) {
-    testthat::skip("API server not available (start with: make serve-api)")
-  }
+  skip_if_test_api_unavailable(paste0(get_api_base_url(), "/api"))
 }
 
 # Generate unique test user data
@@ -190,13 +184,14 @@ test_that("duplicate registration is rejected", {
   mailpit_wait_for_message(test_user$email, timeout_seconds = 5)
   initial_count <- mailpit_message_count()
 
-  # Second registration should fail (duplicate email/username)
-  # Note: The endpoint may return 200 or error depending on implementation
+  # Second registration fails (duplicate email/username)
   resp2 <- httr2::request(paste0(get_api_base_url(), "/api/auth/signup")) |>
     httr2::req_method("POST") |>
     httr2::req_body_json(test_user, auto_unbox = TRUE) |>
     httr2::req_error(is_error = function(resp) FALSE) |>
     httr2::req_perform()
+
+  expect_equal(httr2::resp_status(resp2), 400)
 
   # Should not send additional email on duplicate attempt.
   # Event-based assertion: poll the Mailpit count for 1s and fail as soon
@@ -401,8 +396,8 @@ test_that("password reset request sends email with reset link", {
 
   # Request password reset
   resp <- httr2::request(paste0(get_api_base_url(), "/api/user/password/reset/request")) |>
-    httr2::req_method("PUT") |>
-    httr2::req_url_query(email_request = test_user$email) |>
+    httr2::req_method("POST") |>
+    httr2::req_body_json(list(email = test_user$email), auto_unbox = TRUE) |>
     httr2::req_error(is_error = function(resp) FALSE) |>
     httr2::req_perform()
 
@@ -413,11 +408,11 @@ test_that("password reset request sends email with reset link", {
   message <- mailpit_wait_for_message(test_user$email, timeout_seconds = 10)
 
   expect_true(!is.null(message))
-  expect_match(message$Subject, "password reset", ignore.case = TRUE)
+  expect_match(message$Subject, "reset your .*password", ignore.case = TRUE)
 
   # Verify email contains reset URL with token
   full_message <- mailpit_get_message(message$ID)
-  expect_match(full_message$Text %||% full_message$HTML, "PasswordReset", ignore.case = FALSE)
+  expect_match(paste(full_message$Text, full_message$HTML), "/PasswordReset/", fixed = TRUE)
 })
 
 
@@ -453,8 +448,8 @@ test_that("password reset with valid token changes password", {
 
   # Request password reset
   httr2::request(paste0(get_api_base_url(), "/api/user/password/reset/request")) |>
-    httr2::req_method("PUT") |>
-    httr2::req_url_query(email_request = test_user$email) |>
+    httr2::req_method("POST") |>
+    httr2::req_body_json(list(email = test_user$email), auto_unbox = TRUE) |>
     httr2::req_perform()
 
   # Wait for and extract token from reset email
@@ -511,8 +506,7 @@ test_that("password reset with invalid token is rejected", {
     httr2::req_error(is_error = function(resp) FALSE) |>
     httr2::req_perform()
 
-  # Should return 401 (Unauthorized) or 409 (Conflict) per endpoint code
-  expect_true(httr2::resp_status(resp) %in% c(401, 409, 500))
+  expect_equal(httr2::resp_status(resp), 401)
 })
 
 
@@ -547,8 +541,8 @@ test_that("password reset with weak password is rejected", {
   mailpit_delete_all()
 
   httr2::request(paste0(get_api_base_url(), "/api/user/password/reset/request")) |>
-    httr2::req_method("PUT") |>
-    httr2::req_url_query(email_request = test_user$email) |>
+    httr2::req_method("POST") |>
+    httr2::req_body_json(list(email = test_user$email), auto_unbox = TRUE) |>
     httr2::req_perform()
 
   message <- mailpit_wait_for_message(test_user$email, timeout_seconds = 10)
@@ -581,18 +575,16 @@ test_that("password reset for non-existent email silently succeeds", {
 
   # Request reset for non-existent email
   resp <- httr2::request(paste0(get_api_base_url(), "/api/user/password/reset/request")) |>
-    httr2::req_method("PUT") |>
-    httr2::req_url_query(email_request = "nonexistent-e2e-test@example.com") |>
+    httr2::req_method("POST") |>
+    httr2::req_body_json(list(email = "nonexistent-e2e-test@example.com"), auto_unbox = TRUE) |>
     httr2::req_error(is_error = function(resp) FALSE) |>
     httr2::req_perform()
 
   # Should return 200 (security: don't reveal if email exists)
   expect_equal(httr2::resp_status(resp), 200)
 
-  # No email should be sent. Poll for 2s (longer than other cases because
-  # password-reset enumeration protection is silent — the API intentionally
-  # does the same work as a real reset to equalize timing, so we need to
-  # tolerate a slightly longer "quiet window" before asserting zero).
+  # No email should be sent. Poll for 2s, longer than in the other cases,
+  # because the API looks up the account after it has answered.
   count <- wait_stable(
     probe = function() mailpit_message_count(),
     duration = 2,
@@ -634,8 +626,8 @@ test_that("password reset token cannot be reused", {
 
   # Request password reset
   httr2::request(paste0(get_api_base_url(), "/api/user/password/reset/request")) |>
-    httr2::req_method("PUT") |>
-    httr2::req_url_query(email_request = test_user$email) |>
+    httr2::req_method("POST") |>
+    httr2::req_body_json(list(email = test_user$email), auto_unbox = TRUE) |>
     httr2::req_perform()
 
   message <- mailpit_wait_for_message(test_user$email, timeout_seconds = 10)

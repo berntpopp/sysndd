@@ -266,6 +266,7 @@ svc_user_password_reset_change <- function(req, res) {
     jsonlite::fromJSON(req$postBody),
     error = function(e) list()
   )
+  if (!is.list(body)) body <- list()
   new_pass_1 <- body$password %||% ""
   new_pass_2 <- body$password_confirm %||% ""
   # An expired, forged or missing token is an answer to the client, not an error.

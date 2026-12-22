@@ -18,18 +18,7 @@ library(httr)
 
 # Helper to check if API is running
 skip_if_no_api <- function() {
-  api_url <- Sys.getenv("API_URL", "http://localhost:7778")
-  tryCatch(
-    {
-      resp <- httr::GET(paste0(api_url, "/health/"), timeout(5))
-      if (httr::status_code(resp) != 200) {
-        skip("API not responding (health check failed)")
-      }
-    },
-    error = function(e) {
-      skip(paste("API not available:", e$message))
-    }
-  )
+  skip_if_test_api_unavailable(paste0(get_api_url(), "/api"))
 }
 
 # Helper to get API URL
