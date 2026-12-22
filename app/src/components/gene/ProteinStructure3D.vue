@@ -58,6 +58,12 @@
           >
             <i class="bi bi-image"></i> PNG
           </BButton>
+
+          <span class="text-muted small align-self-center" role="status">
+            <template v-if="isBuilding">
+              <BSpinner small aria-hidden="true" /> Building the {{ activeRepresentation }} view...
+            </template>
+          </span>
         </div>
 
         <!-- NGL Viewport Container -->
@@ -130,6 +136,7 @@ const {
   isLoading,
   error: composableError,
   activeRepresentation,
+  isBuilding,
   loadStructure,
   addVariantMarker,
   removeVariantMarker,

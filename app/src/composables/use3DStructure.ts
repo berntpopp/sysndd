@@ -37,6 +37,8 @@ export interface Use3DStructureReturn {
   error: Readonly<Ref<string | null>>;
   /** Active representation type (cartoon/surface/ball+stick) */
   activeRepresentation: Readonly<Ref<RepresentationType>>;
+  /** The active representation is still being built; the previous one stays visible */
+  isBuilding: Readonly<Ref<boolean>>;
   /** Load AlphaFold structure from URL (PDB or CIF format) */
   loadStructure: (url: string) => Promise<void>;
   /** Add variant marker at residue position (ACMG-colored sphere) */
@@ -105,6 +107,7 @@ export function use3DStructure(containerRef: Ref<HTMLElement | null>): Use3DStru
   const isLoading = ref(false);
   const error = ref<string | null>(null);
   const activeRepresentation = ref<RepresentationType>('cartoon');
+  const isBuilding = ref(false);
 
   // Identifies the newest load. A load that finishes after a newer one started, or
   // after cleanup, no longer owns the viewer and must not touch it.
@@ -240,6 +243,7 @@ export function use3DStructure(containerRef: Ref<HTMLElement | null>): Use3DStru
       }
 
       activeRepresentation.value = 'cartoon';
+      isBuilding.value = false;
 
       // Auto-center and zoom to fit structure (STRUCT3D-05 default view)
       structureComponent.autoView();
@@ -265,23 +269,28 @@ export function use3DStructure(containerRef: Ref<HTMLElement | null>): Use3DStru
   /**
    * Switch between cartoon/surface/ball+stick representations (STRUCT3D-02)
    *
-   * Uses setVisibility(): a lazy representation is built on first use and reused afterwards.
+   * A lazy representation is built on first use and reused afterwards. The surface of a
+   * long protein takes many seconds, so the previous view stays until the new one is there.
    *
    * @param type - Representation type to activate
    */
   function setRepresentation(type: RepresentationType): void {
     if (!structureComponent) return;
 
-    // Hide all base representations
-    const baseTypes: RepresentationType[] = ['cartoon', 'surface', 'ball+stick'];
-    baseTypes.forEach((name) => {
-      const repr = representations.get(name);
-      if (repr) {
-        repr.setVisibility(name === type);
-      }
-    });
+    const shown = representations.get(type);
+    if (!shown) return;
 
     activeRepresentation.value = type;
+    isBuilding.value = true;
+    shown.setVisibility(true);
+    shown.repr.tasks.onZeroOnce(() => {
+      // Another view was chosen, or the structure replaced, while this one was built
+      if (activeRepresentation.value !== type || representations.get(type) !== shown) return;
+      isBuilding.value = false;
+      for (const name of ['cartoon', 'surface', 'ball+stick'] as const) {
+        if (name !== type) representations.get(name)?.setVisibility(false);
+      }
+    });
   }
 
   /**
@@ -440,6 +449,7 @@ export function use3DStructure(containerRef: Ref<HTMLElement | null>): Use3DStru
     representations.clear();
     isInitialized.value = false;
     isLoading.value = false;
+    isBuilding.value = false;
     error.value = null;
   }
 
@@ -465,6 +475,7 @@ export function use3DStructure(containerRef: Ref<HTMLElement | null>): Use3DStru
     isLoading: readonly(isLoading),
     error: readonly(error),
     activeRepresentation: readonly(activeRepresentation),
+    isBuilding: readonly(isBuilding),
     loadStructure,
     addVariantMarker,
     removeVariantMarker,

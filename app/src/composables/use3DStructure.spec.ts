@@ -52,11 +52,20 @@ function component(added: Added[]) {
   return {
     addRepresentation: (type: string, params: Record<string, unknown>) => {
       added.push({ type, params });
-      return { setVisibility: vi.fn() };
+      const representation = { visible: params.visible !== false, build: () => {} };
+      drawn[type] = representation;
+      return {
+        setVisibility: (visible: boolean) => (representation.visible = visible),
+        repr: { tasks: { onZeroOnce: (done: () => void) => (representation.build = done) } },
+      };
     },
     autoView: vi.fn(),
   };
 }
+
+/** Representations of the newest structure; `build()` stands for NGL finishing one. */
+const drawn: Record<string, { visible: boolean; build: () => void }> = {};
+const visibleTypes = () => Object.keys(drawn).filter((type) => drawn[type].visible);
 
 async function setup() {
   let api!: ReturnType<typeof use3DStructure>;
@@ -105,6 +114,36 @@ describe('use3DStructure', () => {
     ngl.schemes[0].call(maker as Record<string, unknown>);
     expect(maker.atomColor!({ bfactor: 97 })).toBe(0x0053d6);
     expect(maker.atomColor!({ bfactor: 30 })).toBe(0xff7d45);
+  });
+
+  it('keeps the current view until the chosen one is built', async () => {
+    const { api, stage } = await setup();
+    const loading = api.loadStructure('/a.pdb');
+    stage.pending[0](component([]));
+    await loading;
+
+    api.setRepresentation('surface');
+    expect(api.activeRepresentation.value).toBe('surface');
+    expect(api.isBuilding.value).toBe(true);
+    expect(visibleTypes()).toContain('cartoon');
+
+    drawn.surface.build();
+    expect(api.isBuilding.value).toBe(false);
+    expect(visibleTypes()).toEqual(['surface']);
+  });
+
+  it('shows only the last choice when an earlier view is built later', async () => {
+    const { api, stage } = await setup();
+    const loading = api.loadStructure('/a.pdb');
+    stage.pending[0](component([]));
+    await loading;
+
+    api.setRepresentation('surface');
+    api.setRepresentation('ball+stick');
+    drawn['ball+stick'].build();
+    drawn.surface.build();
+    expect(visibleTypes()).toEqual(['ball+stick']);
+    expect(api.isBuilding.value).toBe(false);
   });
 
   it('ignores a load that finishes after a newer one', async () => {
