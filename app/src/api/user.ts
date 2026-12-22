@@ -183,10 +183,10 @@ export interface BulkUserResponse {
 
 export interface BulkApproveUserResponse extends BulkUserResponse {
   /**
-   * Ids of approved accounts whose welcome mail could not be sent. They have
-   * no usable password until they request a reset.
+   * User names of approved accounts whose welcome mail could not be sent. They
+   * have no usable password until they request a reset.
    */
-  email_failed: number[];
+  email_failed: string[];
 }
 
 export interface BulkApproveRequest {
