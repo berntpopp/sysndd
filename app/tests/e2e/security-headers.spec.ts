@@ -41,6 +41,11 @@ test.describe('security: response headers', () => {
     // At least one sha256 hash is expected (the JSON-LD inline block in index.html)
     expect(scriptSrc, 'script-src must carry at least one sha256 hash').toMatch(/'sha256-/);
 
+    // The 3D structure viewer loads its file from AlphaFold and starts a blob: worker.
+    expect(csp).toMatch(/connect-src 'self' https:\/\/alphafold\.ebi\.ac\.uk;/);
+    expect(csp).toMatch(/worker-src 'self' blob:;/);
+    expect(scriptSrc, 'script-src must not allow blob:').not.toMatch(/blob:/);
+
     // Other headers — exact presence, not exact value
     expect(headers['x-content-type-options']).toBe('nosniff');
     expect(headers['referrer-policy']).toBeDefined();
