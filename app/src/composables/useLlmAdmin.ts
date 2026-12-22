@@ -3,7 +3,7 @@
 //
 // HTTP transport is delegated to the typed resource helpers in
 // `@/api/llm_admin` (getLlmConfig / updateLlmModel / getLlmPrompts /
-// updateLlmPrompt / getLlmCacheStats / getLlmCacheSummaries / clearLlmCache /
+// getLlmCacheStats / getLlmCacheSummaries / clearLlmCache /
 // validateLlmCacheEntry / regenerateLlm / getLlmLogs) rather than reaching for
 // raw `apiClient.get/post` URLs here. This composable owns the reactive state
 // (config / prompts / cacheStats / loading / error) and exposes the
@@ -23,7 +23,6 @@ import {
   getLlmConfig,
   updateLlmModel,
   getLlmPrompts,
-  updateLlmPrompt,
   getLlmCacheStats,
   getLlmCacheSummaries,
   clearLlmCache,
@@ -34,7 +33,6 @@ import {
 import type {
   LlmConfig,
   PromptTemplates,
-  PromptType,
   CacheStats,
   PaginatedCacheSummaries,
   PaginatedLogs,
@@ -42,7 +40,6 @@ import type {
   RegenerationJobResponse,
   ValidationUpdateResponse,
   ModelUpdateResponse,
-  PromptUpdateResponse,
   ClusterType,
   ValidationStatus,
   LogStatus,
@@ -98,12 +95,6 @@ export interface UseLlmAdminReturn {
 
   // Prompt actions
   fetchPrompts: () => Promise<void>;
-  updatePrompt: (
-    type: PromptType,
-    template: string,
-    version: string,
-    description?: string
-  ) => Promise<PromptUpdateResponse>;
 
   // Cache actions
   fetchCacheStats: () => Promise<void>;
@@ -200,25 +191,6 @@ export function useLlmAdmin(): UseLlmAdminReturn {
     }
   }
 
-  async function updatePrompt(
-    type: PromptType,
-    template: string,
-    version: string,
-    description?: string
-  ): Promise<PromptUpdateResponse> {
-    loading.value = true;
-    error.value = null;
-    try {
-      const data = await updateLlmPrompt(type, { template, version, description });
-      return data as unknown as PromptUpdateResponse;
-    } catch (e) {
-      error.value = e instanceof Error ? e.message : 'Failed to update prompt';
-      throw e;
-    } finally {
-      loading.value = false;
-    }
-  }
-
   // ─────────────────────────────────────────────────────────────────────────────
   // Cache Actions
   // ─────────────────────────────────────────────────────────────────────────────
@@ -308,7 +280,6 @@ export function useLlmAdmin(): UseLlmAdminReturn {
     fetchConfig,
     updateModel,
     fetchPrompts,
-    updatePrompt,
     fetchCacheStats,
     fetchCachedSummaries,
     clearCache,

@@ -87,7 +87,7 @@
           aria-labelledby="llm-tab-prompts"
           tabindex="0"
         >
-          <LlmPromptEditor :prompts="prompts" :loading="loading" @save="handlePromptSave" />
+          <LlmPromptViewer :prompts="prompts" />
         </section>
 
         <!-- Cache Tab -->
@@ -148,10 +148,10 @@ import { ref, onMounted } from 'vue';
 import { useLlmAdmin } from '@/composables/useLlmAdmin';
 import useToast from '@/composables/useToast';
 import LlmConfigPanel from '@/components/llm/LlmConfigPanel.vue';
-import LlmPromptEditor from '@/components/llm/LlmPromptEditor.vue';
+import LlmPromptViewer from '@/components/llm/LlmPromptViewer.vue';
 import LlmCacheManager from '@/components/llm/LlmCacheManager.vue';
 import LlmLogViewer from '@/components/llm/LlmLogViewer.vue';
-import type { PromptType, ClusterType } from '@/types/llm';
+import type { ClusterType } from '@/types/llm';
 import { useLlmAdminTabs } from './useLlmAdminTabs';
 import { useLlmCacheOverview } from './useLlmCacheOverview';
 import { useLlmRegenerationJobs } from './useLlmRegenerationJobs';
@@ -170,7 +170,6 @@ const {
   fetchPrompts,
   fetchCacheStats,
   updateModel,
-  updatePrompt,
   clearCache,
   triggerRegeneration,
   updateValidationStatus,
@@ -240,16 +239,6 @@ async function handleModelUpdate(model: string) {
   }
 }
 
-async function handlePromptSave(type: PromptType, template: string, version: string) {
-  try {
-    await updatePrompt(type, template, version);
-    makeToast('Prompt template saved', 'Success', 'success');
-    await fetchPrompts();
-  } catch {
-    makeToast('Failed to save prompt', 'Error', 'danger');
-  }
-}
-
 async function handleCacheClear(type: ClusterType | 'all') {
   try {
     const result = await clearCache(type);
@@ -265,7 +254,9 @@ async function handleRegenerate(type: ClusterType | 'all', force = false) {
     regenerationFeedback.value = '';
     const result = await triggerRegeneration(type, force);
     startRegenerationTrackers(result, type);
-    makeToast('Regeneration job submitted', 'Info', 'info');
+    if (result.status !== 'skipped') {
+      makeToast('Regeneration job submitted', 'Info', 'info');
+    }
   } catch {
     regenerationFeedback.value =
       'Failed to start regeneration. Check your configuration and API logs.';

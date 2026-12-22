@@ -5,20 +5,19 @@
 # dependency (functions/llm-*.R repository/config layer) is mocked, so these
 # tests need no RMariaDB / live database and no ellmer/Gemini SDK. They cover:
 #   - GET /config model resolution + available_models/rate_limit shape
-#   - PUT /config model validation (400) and the session-only env var set
+#   - PUT /config model validation (400) and storing the choice
 #   - GET /cache/stats delegation
 #   - GET /cache/summaries + GET /logs: the legacy page/per_page/limit/offset
 #     pagination contract and "" -> NULL filter coercion
 #   - DELETE /cache: cluster_type validation (400) and cleared_count shape
 #   - POST /regenerate: Gemini-not-configured (503), invalid cluster_type
-#     (400), snapshot-not-ready (409, no partial regeneration across cluster
-#     types), force coercion + forwarding into regenerate_from_snapshot(),
-#     and the 202 Accepted envelope — all driven through the injectable
-#     `regenerate_from_snapshot` dependency, so clustering is never recomputed
-#     inline (#488)
-#   - POST /cache/<id>/validate: action validation, repository-failure (500),
-#     and validated_by attribution from the caller's user_id
-#   - GET /prompts delegation and PUT /prompts/<type> validation
+#     (400), snapshot-not-ready (409, nothing queued for any cluster type),
+#     force coercion + forwarding, and the 202 Accepted envelope — all driven
+#     through the injectable `load_clusters` / `trigger` dependencies, so
+#     clustering is never recomputed inline (#488)
+#   - POST /cache/<id>/validate: action validation, unknown entry (404), and
+#     attribution from the caller's user_id
+#   - GET /prompts delegation
 
 library(testthat)
 library(tibble)
@@ -78,8 +77,13 @@ build_llm_admin_service_env <- function() {
   # --- functions/llm-cache-repository.R ---
   env$update_validation_status <- function(cache_id, validation_status, validated_by = NULL) TRUE
 
-  # --- functions/llm-service.R ---
-  env$get_all_prompt_templates <- function() list(functional_generation = list(version = "1.0"))
+  # --- functions/llm-settings-repository.R, llm-prompt-examples.R ---
+  env$llm_setting_set <- function(key, value, updated_by = NULL) invisible(NULL)
+  env$llm_prompt_examples <- function() list(functional_generation = list(version = "1.0"))
+
+  # --- functions/llm-regenerate-helpers.R, llm-batch-generator.R ---
+  env$llm_regenerate_load_clusters <- function(...) stop("not stubbed")
+  env$trigger_llm_batch_generation <- function(...) stop("not stubbed")
 
   source_api_file("services/llm-admin-endpoint-service.R", local = FALSE, envir = env)
   env
@@ -153,18 +157,19 @@ test_that("update_config returns 400 with available_models on an invalid model",
   })
 })
 
-test_that("update_config sets GEMINI_MODEL and returns 200 on a valid model", {
+test_that("update_config stores a valid model with the admin's id", {
   env <- build_llm_admin_service_env()
-  old_env <- Sys.getenv("GEMINI_MODEL", unset = NA_character_)
-  on.exit({
-    if (is.na(old_env)) Sys.unsetenv("GEMINI_MODEL") else Sys.setenv(GEMINI_MODEL = old_env)
-  }, add = TRUE)
+  stored <- NULL
+  env$llm_setting_set <- function(key, value, updated_by = NULL) {
+    stored <<- list(key = key, value = value, updated_by = updated_by)
+  }
 
-  result <- env$svc_llm_admin_update_config("gemini-2.5-flash")
+  result <- env$svc_llm_admin_update_config("gemini-2.5-flash", user_id = 7L)
+
   expect_equal(result$http_status, 200)
   expect_true(result$body$success)
   expect_equal(result$body$model, "gemini-2.5-flash")
-  expect_equal(Sys.getenv("GEMINI_MODEL"), "gemini-2.5-flash")
+  expect_equal(stored, list(key = "gemini_model", value = "gemini-2.5-flash", updated_by = 7L))
 })
 
 # =============================================================================
@@ -332,7 +337,7 @@ test_that("regenerate returns 503 when Gemini is not configured", {
   env <- build_llm_admin_service_env()
   with_env_mocks(env, list(is_gemini_configured = function() FALSE), {
     result <- env$svc_llm_admin_regenerate(
-      regenerate_from_snapshot = function(...) stop("must not be called")
+      load_clusters = function(...) stop("must not be called")
     )
     expect_equal(result$http_status, 503)
     expect_equal(result$body$error, "GEMINI_NOT_CONFIGURED")
@@ -343,87 +348,100 @@ test_that("regenerate returns 400 for an invalid cluster_type", {
   env <- build_llm_admin_service_env()
   result <- env$svc_llm_admin_regenerate(
     cluster_type = "nonsense",
-    regenerate_from_snapshot = function(...) stop("must not be called")
+    load_clusters = function(...) stop("must not be called")
   )
   expect_equal(result$http_status, 400)
   expect_equal(result$body$error, "INVALID_CLUSTER_TYPE")
 })
 
-test_that("regenerate returns 409 and stops at the first cluster type without a public snapshot (no partial regen)", {
+ready_clusters <- function(cluster_type) {
+  list(ready = TRUE, cluster_type = cluster_type, clusters = tibble::tibble(cluster = 1L))
+}
+
+test_that("regenerate queues nothing when any requested snapshot is missing", {
   env <- build_llm_admin_service_env()
-  calls <- character()
-  stub <- function(cluster_type, parent_job_id, force = FALSE) {
-    calls <<- c(calls, cluster_type)
-    list(ready = FALSE, reason = "snapshot_not_ready")
-  }
-  result <- env$svc_llm_admin_regenerate(cluster_type = "all", regenerate_from_snapshot = stub)
+  result <- env$svc_llm_admin_regenerate(
+    cluster_type = "all",
+    load_clusters = function(cluster_type) {
+      if (cluster_type == "functional") {
+        return(ready_clusters(cluster_type))
+      }
+      list(ready = FALSE, reason = "snapshot_not_ready", cluster_type = cluster_type)
+    },
+    trigger = function(...) stop("must not queue")
+  )
 
   expect_equal(result$http_status, 409)
   expect_equal(result$body$error, "SNAPSHOT_NOT_READY")
-  expect_equal(result$body$cluster_type, "functional")
-  # "all" processes functional then phenotype in order; the 409 on the FIRST
-  # (functional) must short-circuit before phenotype is ever attempted.
-  expect_equal(calls, "functional")
+  expect_equal(result$body$cluster_type, "phenotype")
 })
 
-test_that("regenerate forwards force + coerces string \"true\", and returns 202 for both cluster types", {
+test_that("regenerate forwards force and names a real job", {
   env <- build_llm_admin_service_env()
   captured <- list()
-  stub <- function(cluster_type, parent_job_id, force = FALSE) {
+  trigger <- function(clusters, cluster_type, parent_job_id, force = FALSE) {
     captured[[cluster_type]] <<- list(parent_job_id = parent_job_id, force = force)
-    list(ready = TRUE, result = list(job_id = paste0("job-", cluster_type)))
+    if (cluster_type == "functional") {
+      return(list(skipped = TRUE, reason = "Job creation failed: x"))
+    }
+    list(job_id = "job-phenotype", status = "accepted", duplicate = FALSE)
   }
 
-  result <- env$svc_llm_admin_regenerate(cluster_type = "all", force = "true", regenerate_from_snapshot = stub)
+  result <- env$svc_llm_admin_regenerate(
+    cluster_type = "all", force = "true", load_clusters = ready_clusters, trigger = trigger
+  )
 
   expect_equal(result$http_status, 202)
   expect_equal(result$body$status, "accepted")
   expect_equal(result$body$cluster_types, c("functional", "phenotype"))
   expect_true(result$body$force)
-  expect_true(is.character(result$body$job_id) && nchar(result$body$job_id) > 0)
-  expect_equal(result$body$status_url, paste0("/api/jobs/", result$body$job_id))
+  # The id of a queued job, which the status endpoint knows.
+  expect_equal(result$body$job_id, "job-phenotype")
+  expect_equal(result$body$status_url, "/api/jobs/job-phenotype/status")
+  expect_true(result$body$results$functional$skipped)
+  expect_equal(result$body$results$phenotype$status_url, "/api/jobs/job-phenotype/status")
 
-  # Both cluster types were driven from the SAME parent job id, and force was
-  # forwarded (coerced from the string "true") to both.
   expect_true(captured$functional$force)
   expect_true(captured$phenotype$force)
-  expect_equal(captured$functional$parent_job_id, result$body$job_id)
-  expect_equal(captured$phenotype$parent_job_id, result$body$job_id)
+  expect_equal(captured$functional$parent_job_id, captured$phenotype$parent_job_id)
+})
+
+test_that("regenerate does not claim acceptance when no job was queued", {
+  env <- build_llm_admin_service_env()
+  result <- env$svc_llm_admin_regenerate(
+    cluster_type = "functional", load_clusters = ready_clusters,
+    trigger = function(...) list(skipped = TRUE, reason = "Job creation failed: x")
+  )
+  expect_equal(result$http_status, 200)
+  expect_equal(result$body$status, "skipped")
+  expect_null(result$body$job_id)
+  expect_match(result$body$results$functional$reason, "Job creation failed")
 })
 
 test_that("regenerate defaults force to FALSE and only drives the single requested cluster type", {
   env <- build_llm_admin_service_env()
   calls <- character()
-  stub <- function(cluster_type, parent_job_id, force = FALSE) {
+  trigger <- function(clusters, cluster_type, parent_job_id, force = FALSE) {
     calls <<- c(calls, cluster_type)
     expect_false(force)
-    list(ready = TRUE, result = list(job_id = "job-x"))
+    list(job_id = "job-x")
   }
-  result <- env$svc_llm_admin_regenerate(cluster_type = "phenotype", regenerate_from_snapshot = stub)
+  result <- env$svc_llm_admin_regenerate(
+    cluster_type = "phenotype", load_clusters = ready_clusters, trigger = trigger
+  )
   expect_equal(result$http_status, 202)
   expect_equal(calls, "phenotype")
 })
 
 test_that("regenerate never recomputes clustering: the service source has no direct clustering calls", {
-  # Complements the endpoint-level static guard in test-unit-llm-regenerate.R:
-  # the actual orchestration now lives in the service, so assert here too that
-  # it drives exclusively through the injected regenerate_from_snapshot()
-  # dependency rather than calling any clustering-memoise function directly.
+  # Complements the endpoint-level static guard in test-unit-llm-regenerate.R.
   src <- paste(
     readLines(file.path(get_api_dir(), "services", "llm-admin-endpoint-service.R"), warn = FALSE),
     collapse = "\n"
   )
   expect_false(grepl("gen_mca_clust_obj_mem", src, fixed = TRUE))
   expect_false(grepl("gen_string_clust_obj_mem", src, fixed = TRUE))
-  expect_true(grepl("regenerate_from_snapshot(ct, parent_job_id = parent_job_id, force = force)", src, fixed = TRUE))
-})
-
-test_that("regenerate surfaces a thrown error from regenerate_from_snapshot as a 409 (not a crash)", {
-  env <- build_llm_admin_service_env()
-  stub <- function(cluster_type, parent_job_id, force = FALSE) stop("boom")
-  result <- env$svc_llm_admin_regenerate(cluster_type = "functional", regenerate_from_snapshot = stub)
-  expect_equal(result$http_status, 409)
-  expect_equal(result$body$reason, "error")
+  expect_true(grepl("load_clusters = llm_regenerate_load_clusters", src, fixed = TRUE))
 })
 
 # =============================================================================
@@ -437,18 +455,18 @@ test_that("validate_cache rejects an invalid action with 400", {
   expect_equal(result$body$error, "INVALID_ACTION")
 })
 
-test_that("validate_cache returns 500 when the repository update fails", {
+test_that("validate_cache returns 404 for an unknown cache entry", {
   env <- build_llm_admin_service_env()
   with_env_mocks(env, list(
     update_validation_status = function(cache_id, validation_status, validated_by = NULL) FALSE
   ), {
     result <- env$svc_llm_admin_validate_cache(5L, "validate", user_id = 1L)
-    expect_equal(result$http_status, 500)
-    expect_equal(result$body$error, "UPDATE_FAILED")
+    expect_equal(result$http_status, 404)
+    expect_equal(result$body$error, "CACHE_ENTRY_NOT_FOUND")
   })
 })
 
-test_that("validate_cache attributes validated_by to the caller's user_id as a character", {
+test_that("validate_cache attributes validated_by to the caller's user_id", {
   env <- build_llm_admin_service_env()
   captured <- new.env()
   with_env_mocks(env, list(
@@ -463,8 +481,9 @@ test_that("validate_cache attributes validated_by to the caller's user_id as a c
     expect_equal(result$http_status, 200)
     expect_equal(result$body$validation_status, "rejected")
     expect_equal(result$body$cache_id, 5L)
+    expect_equal(result$body$message, "Cache entry rejected")
   })
-  expect_identical(captured$validated_by, "42")
+  expect_identical(captured$validated_by, 42L)
   expect_equal(captured$validation_status, "rejected")
   expect_equal(captured$cache_id, 5L)
 })
@@ -484,49 +503,13 @@ test_that("validate_cache leaves validated_by NULL when no user_id is supplied",
 })
 
 # =============================================================================
-# GET /prompts, PUT /prompts/<type>
+# GET /prompts
 # =============================================================================
 
-test_that("get_prompts delegates to get_all_prompt_templates()", {
+test_that("get_prompts delegates to llm_prompt_examples()", {
   env <- build_llm_admin_service_env()
   result <- env$svc_llm_admin_get_prompts()
   expect_true("functional_generation" %in% names(result))
-})
-
-test_that("update_prompt rejects an unknown type with 400", {
-  env <- build_llm_admin_service_env()
-  result <- env$svc_llm_admin_update_prompt("bogus_type", template = "x", version = "1.0")
-  expect_equal(result$http_status, 400)
-  expect_equal(result$body$error, "INVALID_PROMPT_TYPE")
-})
-
-test_that("update_prompt requires a non-empty template", {
-  env <- build_llm_admin_service_env()
-  r1 <- env$svc_llm_admin_update_prompt("functional_generation", template = NULL, version = "1.0")
-  expect_equal(r1$http_status, 400)
-  expect_equal(r1$body$error, "MISSING_TEMPLATE")
-
-  r2 <- env$svc_llm_admin_update_prompt("functional_generation", template = "", version = "1.0")
-  expect_equal(r2$http_status, 400)
-  expect_equal(r2$body$error, "MISSING_TEMPLATE")
-})
-
-test_that("update_prompt requires a non-empty version", {
-  env <- build_llm_admin_service_env()
-  result <- env$svc_llm_admin_update_prompt("functional_generation", template = "x", version = NULL)
-  expect_equal(result$http_status, 400)
-  expect_equal(result$body$error, "MISSING_VERSION")
-})
-
-test_that("update_prompt returns 200 and echoes type/version on success", {
-  env <- build_llm_admin_service_env()
-  result <- env$svc_llm_admin_update_prompt(
-    "phenotype_judge", template = "new template text", version = "1.1", description = "notes"
-  )
-  expect_equal(result$http_status, 200)
-  expect_true(result$body$success)
-  expect_equal(result$body$type, "phenotype_judge")
-  expect_equal(result$body$version, "1.1")
 })
 
 # =============================================================================
@@ -539,7 +522,7 @@ test_that("all exported service functions keep the svc_llm_admin_ prefix", {
     "svc_llm_admin_runtime_config", "svc_llm_admin_get_config", "svc_llm_admin_update_config",
     "svc_llm_admin_cache_stats", "svc_llm_admin_cache_summaries", "svc_llm_admin_clear_cache",
     "svc_llm_admin_regenerate", "svc_llm_admin_generation_logs", "svc_llm_admin_validate_cache",
-    "svc_llm_admin_get_prompts", "svc_llm_admin_update_prompt"
+    "svc_llm_admin_get_prompts"
   )
   for (name in exported) {
     expect_true(is.function(get(name, envir = env)), info = name)

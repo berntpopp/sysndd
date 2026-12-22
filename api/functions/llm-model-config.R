@@ -48,6 +48,14 @@ LLM_DEFAULT_GEMINI_MODEL <- "gemini-3.5-flash"
   NULL
 }
 
+# Model selected on the LLM administration page, NA when there is none.
+.llm_model_admin_setting <- function() {
+  if (!base::exists("llm_setting_get", mode = "function")) {
+    return(NA_character_)
+  }
+  .llm_model_scalar(llm_setting_get("gemini_model"))
+}
+
 .llm_model_log_info <- function(message) {
   if (requireNamespace("logger", quietly = TRUE)) {
     logger::log_info(message)
@@ -247,18 +255,24 @@ llm_model_config_validate <- function(model, config = NULL) {
 
 #' Resolve effective Gemini model configuration
 #'
-#' Resolution order is `GEMINI_MODEL`, config `gemini_model`, then the SysNDD
-#' default `LLM_DEFAULT_GEMINI_MODEL`.
+#' Resolution order is the model an administrator selected (`llm_settings`),
+#' `GEMINI_MODEL`, config `gemini_model`, then the SysNDD default
+#' `LLM_DEFAULT_GEMINI_MODEL`. The selection comes first because it is the only
+#' one that can be changed while the API and the workers are running.
 #'
 #' @param config Optional config list with `gemini_model`.
 #' @return List with model, source, default, validity, and warning metadata.
 #' @export
 llm_model_config_resolve <- function(config = NULL) {
   runtime_config <- .llm_model_runtime_config(config)
+  admin_model <- .llm_model_admin_setting()
   env_model <- .llm_model_scalar(Sys.getenv("GEMINI_MODEL", unset = NA_character_))
   config_model <- .llm_model_config_value(runtime_config)
 
-  if (!is.na(env_model)) {
+  if (!is.na(admin_model)) {
+    model <- admin_model
+    source <- "admin"
+  } else if (!is.na(env_model)) {
     model <- env_model
     source <- "env"
   } else if (!is.na(config_model)) {
