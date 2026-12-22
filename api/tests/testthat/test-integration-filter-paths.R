@@ -131,10 +131,10 @@ test_that("SQL pushdown and in-R filtering return the same rows", {
 
 test_that("SQL keeps rows whose text MySQL and R fold differently", {
   # Cyrillic short i, dotless i, and a mark that stands apart from its letter.
-  texts <- c("\u0439", "\u0438", "Kad\u0131n", "Me\u0301nie\u0301re", "x\u0301y", "\u03a3\u03bf\u03c6\u03cc\u03c2")
+  texts <- c("\u0439", "\u0438", "Kad\u0131n", "Me\u0301nie\u0301re", "x\u0301y", "\u03a3\u03bf\u03c6\u03cc\u03c2", "8")
   filters <- list(
     c("contains(name,\u0438)", 1:2), c("contains(name,\u0439)", 1:2), c("equals(name,\u0438)", 1:2),
-    c("contains(name,\u0131)", 3), c("contains(name,kad)", 3), c("contains(name,meni)", 4),
+    c("equals(name,8\u0301)", 7), c("contains(name,\u0131)", 3), c("contains(name,kad)", 3), c("contains(name,meni)", 4),
     c("contains(name,xy)", 5), c("any(name,xy,\u0439)", 1, 2, 5), c("all(name,x,y)", 5), c("contains(any,xy)", 5),
     c("contains(name,\u03bf\u03c6\u03bf\u03c3)", 6)
   )

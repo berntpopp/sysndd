@@ -344,8 +344,12 @@ filter_expression_for_sql <- function(expr) {
   equals <- function(column, value, weight) {
     searches <<- searches + weight
     time <- .filter_time(value)
-    if (is.null(time)) {
-      or_beyond_ascii(column, list(rlang::expr(!!column == !!value)))
+    if (grepl("^[A-Za-z0-9:_.-]*[0-9][A-Za-z0-9:_.-]*$", value) && is.null(time)) {
+      # Identifiers (57, GRIN2B, HGNC:4586) are ASCII, and only a plain
+      # comparison can use an index.
+      rlang::expr((!!column == !!value))
+    } else if (is.null(time)) {
+      or_beyond_ascii(column, list(rlang::expr(!!column == !!.filter_fold(value))))
     } else if (time$whole_day) {
       rlang::expr((!!column %like% !!paste0(value, "%")))
     } else {
