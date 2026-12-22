@@ -8,6 +8,7 @@ export function useGeneClinVar(symbol: GeneSymbolInput): ResourceState<ClinVarVa
   return useGeneExternalSource(
     'clinvar',
     symbol,
-    async (gene, signal) => (await getGnomadClinvarVariants(gene, { signal }))?.variants
+    (gene, signal) => getGnomadClinvarVariants(gene, { signal }),
+    (payload) => (Array.isArray(payload.variants) ? payload.variants : undefined)
   );
 }
