@@ -127,7 +127,7 @@ duplicates exist it keeps the row with the highest primary key, clears only the
 flag of the older ones, and records them in `curation_uniqueness_repair_log`.
 Writers must clear the old row before they set the new one.
 `063_mcp_public_entity_direct_review_join.sql` removes the aggregate from
-`mcp_public_entity` and is correct only while the review key of 062 exists.
+`mcp_public_entity`, removes the duplicate entity join from the review views, and is correct only while the review key of 062 exists.
 `064_connect_index_and_key_type_cleanup.sql` drops five redundant indexes, indexes
 the review connect tables by `entity_id`, and turns two `DOUBLE` keys into `INT`.
 

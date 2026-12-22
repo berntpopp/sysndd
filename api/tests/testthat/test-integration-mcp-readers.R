@@ -267,3 +267,21 @@ test_that("mcp_public_entity merges into a single-entity lookup", {
     expect_false(any(plan$select_type %in% "DERIVED"))
   })
 })
+
+test_that("reader queries stay small enough for the optimizer", {
+  with_mcp_test_reader(function(con) {
+    # The public views are merged into the query that reads them. Each copy of
+    # mcp_public_entity adds eight tables, and the time MySQL needs to choose a
+    # join order grows with every table. Three copies took more than 30 seconds.
+    DBI::dbExecute(con, "SET SESSION optimizer_search_depth = 1")
+    withr::defer(DBI::dbExecute(con, "SET SESSION optimizer_search_depth = DEFAULT"))
+    for (view in c("phenotype", "variation", "publication")) {
+      plan <- DBI::dbGetQuery(con, paste0(
+        "EXPLAIN SELECT rp.*, ev.symbol, ev.category, ev.last_update",
+        " FROM mcp_public_review_", view, " rp",
+        " JOIN mcp_public_entity ev ON ev.entity_id = rp.entity_id"
+      ))
+      expect_lte(nrow(plan), 20L)
+    }
+  })
+})

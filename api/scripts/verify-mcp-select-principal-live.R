@@ -487,7 +487,7 @@ assert_all_tools <- function(forbidden_secrets) {
   )
   expected_text <- c(
     rep("LIVE", 10), "counts", "canonical_workflows", "analysis",
-    "LIVEGENE", "LIVEGENE", "LiveSource", "HP:7000001", "LIVEGENE"
+    "LIVEGENE", "LIVEGENE", "LiveSource", "Second live phenotype", "LIVEGENE"
   )
   for (index in seq_along(names)) {
     result <- mcp_rpc(

@@ -16,15 +16,22 @@
 -- directly, so MySQL merges the view and uses the entity_id indexes. Columns,
 -- gates and values are the same.
 --
+-- The phenotype, variation and publication views joined mcp_public_entity a
+-- second time, although mcp_public_review already applies that gate to the same
+-- entity_id. Once the entity view can be merged, each extra copy adds eight tables
+-- to the join: MySQL then spent more than 30 seconds choosing a join order for
+-- one publication on a freshly loaded database. The second join is gone. The
+-- rows are the same because an entity has at most one row in mcp_public_entity.
+--
 -- DEPENDS ON 062
 -- --------------
 -- Without MAX, a second primary approved review would list the entity twice.
 -- Migration 062 makes that impossible with a unique key. Do not drop that key
 -- without restoring the aggregate here.
 --
--- The definition is attested: mcp_readonly_canonical_view_hashes() in
--- api/functions/mcp-readonly-contract.R pins the MySQL 8.4 rendering of this
--- view. The migration owner stays the definer and grants are kept, so the MCP
+-- The definitions are attested: mcp_readonly_canonical_view_hashes() in
+-- api/functions/mcp-readonly-contract.R pins the MySQL 8.4 rendering of all four
+-- views. The migration owner stays the definer and grants are kept, so the MCP
 -- account does not have to be provisioned again.
 
 CREATE OR REPLACE ALGORITHM = UNDEFINED DEFINER = CURRENT_USER SQL SECURITY DEFINER
@@ -53,3 +60,38 @@ WHERE e.`is_active` = 1
   AND d.`is_active` = 1
   AND moi.`is_active` = 1
   AND sc.`is_active` = 1;
+
+CREATE OR REPLACE ALGORITHM = UNDEFINED DEFINER = CURRENT_USER SQL SECURITY DEFINER
+VIEW `mcp_public_review_phenotype` AS
+SELECT c.`review_phenotype_id`, c.`review_id`, c.`entity_id`, c.`phenotype_id`,
+       c.`modifier_id`, p.`HPO_term`, ml.`modifier_name`, c.`phenotype_date`
+FROM `ndd_review_phenotype_connect` c
+JOIN `mcp_public_review` r
+  ON r.`review_id` = c.`review_id` AND r.`entity_id` = c.`entity_id`
+JOIN `phenotype_list` p ON p.`phenotype_id` = c.`phenotype_id`
+JOIN `modifier_list` ml ON ml.`modifier_id` = c.`modifier_id`
+WHERE c.`is_active` = 1 AND ml.`is_active` = 1 AND ml.`allowed_phenotype` = 1;
+
+CREATE OR REPLACE ALGORITHM = UNDEFINED DEFINER = CURRENT_USER SQL SECURITY DEFINER
+VIEW `mcp_public_review_variation` AS
+SELECT c.`review_vario_id`, c.`review_id`, c.`entity_id`, c.`vario_id`,
+       c.`modifier_id`, v.`vario_name`, ml.`modifier_name`, c.`variation_ontology_date`
+FROM `ndd_review_variation_ontology_connect` c
+JOIN `mcp_public_review` r
+  ON r.`review_id` = c.`review_id` AND r.`entity_id` = c.`entity_id`
+JOIN `variation_ontology_list` v ON v.`vario_id` = c.`vario_id`
+JOIN `modifier_list` ml ON ml.`modifier_id` = c.`modifier_id`
+WHERE c.`is_active` = 1 AND v.`is_active` = 1 AND COALESCE(v.`obsolete`, 0) = 0
+  AND ml.`is_active` = 1 AND ml.`allowed_variation` = 1;
+
+CREATE OR REPLACE ALGORITHM = UNDEFINED DEFINER = CURRENT_USER SQL SECURITY DEFINER
+VIEW `mcp_public_review_publication` AS
+SELECT rpj.`review_publication_id`, rpj.`review_id`, rpj.`entity_id`,
+       rpj.`publication_id`, rpj.`publication_type`, p.`Title`, p.`Abstract`,
+       p.`Publication_date`, p.`publication_date_source`, p.`Journal`, p.`Keywords`,
+       p.`Lastname`, p.`Firstname`, r.`review_date` AS `curation_review_date`
+FROM `ndd_review_publication_join` rpj
+JOIN `mcp_public_review` r
+  ON r.`review_id` = rpj.`review_id` AND r.`entity_id` = rpj.`entity_id`
+JOIN `publication` p ON p.`publication_id` = rpj.`publication_id`
+WHERE rpj.`is_reviewed` = 1;

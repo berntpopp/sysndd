@@ -126,15 +126,15 @@ mcp_readonly_projection_dependencies <- function() {
     mcp_public_comparison_metadata = "comparisons_metadata",
     mcp_public_review = c("ndd_entity_review", "mcp_public_entity"),
     mcp_public_review_phenotype = c(
-      "ndd_review_phenotype_connect", "mcp_public_review", "mcp_public_entity",
+      "ndd_review_phenotype_connect", "mcp_public_review",
       "phenotype_list", "modifier_list"
     ),
     mcp_public_review_variation = c(
-      "ndd_review_variation_ontology_connect", "mcp_public_review", "mcp_public_entity",
+      "ndd_review_variation_ontology_connect", "mcp_public_review",
       "variation_ontology_list", "modifier_list"
     ),
     mcp_public_review_publication = c(
-      "ndd_review_publication_join", "mcp_public_review", "mcp_public_entity", "publication"
+      "ndd_review_publication_join", "mcp_public_review", "publication"
     ),
     mcp_public_analysis_source_version = c(
       "ndd_entity_view", "ndd_entity_review", "ndd_review_phenotype_connect",
@@ -302,9 +302,9 @@ mcp_readonly_canonical_view_hashes <- function() {
     mcp_public_nddscore_release = "c676fd86a3e2b08c670f504f66b2ca85b85a00fb29e17436304a1f0423cbb6d3",
     mcp_public_phenotype = "8ebcec9600ad762d5e8a9bd67e355108c6ad25b8c23d47f61e5c63ce3da22055",
     mcp_public_review = "945fc423eb3c74587f900945173fc08d9951a33f25331bf7a6643346210bbcec",
-    mcp_public_review_phenotype = "beacd69fae52ab8d5ca707366de21bc58fa366cc7a9cc0e07bd26e2a2b3a761b",
-    mcp_public_review_publication = "a62902387e780323d65466eef1913d0739551a0c3e7dfb17a163e4dcb3a044be",
-    mcp_public_review_variation = "a37114e422c2ec3ab1be4f544fbda443647339eb50e8ad4d0cf9271d62dd712b",
+    mcp_public_review_phenotype = "ff5b3ae4cd57d4880190d876a19b1da130f63f7f85c299b7aaad0453274d50f9",
+    mcp_public_review_publication = "7a187033c07654159d44c8fdfdf9a869c2e9c12c199e8d35350dbfe96607166c",
+    mcp_public_review_variation = "93483a435203eb2cff4a465951f2b4fcbbdabd37a35e370ef63b7d1cfe19ed18",
     mcp_public_variation = "4d9b49ea8940e4d5293a8623184571363bdbea2bf1656589db324591381d3365"
   )
   hashes[mcp_readonly_projection_names()]
