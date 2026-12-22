@@ -3,8 +3,6 @@ import type { App as VueApp, Component } from 'vue';
 import { createHead } from '@unhead/vue/client';
 import { createPinia } from 'pinia';
 
-// import custom js
-
 // Bootstrap-Vue-Next (Vue 3 native Bootstrap 5 components)
 import { createBootstrap, vBTooltip, vBToggle } from 'bootstrap-vue-next';
 
@@ -69,6 +67,11 @@ app.use(head);
 
 app.use(pinia);
 app.use(router);
-router.isReady().then(() => {
-  app.mount('#app');
-});
+router
+  .isReady()
+  // When the first page cannot be loaded, the shell still has to come up: it holds
+  // the navigation and the prompt to reload.
+  .catch(() => undefined)
+  .then(() => {
+    app.mount('#app');
+  });
