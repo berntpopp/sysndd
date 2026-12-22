@@ -138,6 +138,8 @@ test_that("the network reuses a cached clustering and otherwise skips the enrich
   fx <- clique_fixture(c(14L, 12L, 11L), withr::local_tempdir())
   withr::local_envvar(STRING_EXPDB_EDGES_FILE = fx$file)
   local_global("pool", conn, environment())
+  # The query helper takes its connection from a pool; the temporary tables need this one.
+  local_global("db_execute_query", function(sql, ...) DBI::dbGetQuery(conn, sql), environment())
   local_global("get_string_db", function(...) {
     list(get_graph = function() string_expdb_subgraph(fx$id_table$STRING_id))
   }, environment())
