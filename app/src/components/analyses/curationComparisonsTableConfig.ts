@@ -14,6 +14,10 @@ export interface ComparisonTableField {
   sortable: boolean;
   filterable: boolean;
   class: string;
+  // Only on the columns the API describes (`meta[0].fspec`).
+  selectable?: boolean;
+  multi_selectable?: boolean;
+  selectOptions?: unknown[];
 }
 
 /** Per-column filter entry shape. */

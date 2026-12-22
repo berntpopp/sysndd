@@ -395,45 +395,32 @@ async function checkZenodo() {
   }
 }
 
-async function submitValidateOnly() {
-  submittingValidate.value = true;
+async function submitJob(validateOnly: boolean) {
+  const submitting = validateOnly ? submittingValidate : submittingImport;
+  submitting.value = true;
   actionError.value = '';
   actionMessage.value = '';
   try {
-    const result = await submitNddScoreImport({ validateOnly: true });
-    lastJobValidateOnly.value = true;
+    const result = await submitNddScoreImport({ validateOnly });
+    lastJobValidateOnly.value = validateOnly;
     importJob.reset();
     importJob.startJob(result.jobId);
-    actionMessage.value =
-      result.status === 'already_running'
-        ? 'An import is already running.'
-        : 'Validate-only job submitted.';
+    if (result.status === 'already_running') actionMessage.value = 'An import is already running.';
+    else if (validateOnly) actionMessage.value = 'Validate-only job submitted.';
+    else actionMessage.value = 'Import and activation job submitted.';
   } catch (err) {
-    actionError.value = extractApiErrorMessage(err, 'Failed to submit validate-only job.');
+    const job = validateOnly ? 'validate-only' : 'import';
+    actionError.value = extractApiErrorMessage(err, `Failed to submit ${job} job.`);
   } finally {
-    submittingValidate.value = false;
+    submitting.value = false;
   }
 }
 
+const submitValidateOnly = () => submitJob(true);
+
 async function confirmImport() {
   showImportModal.value = false;
-  submittingImport.value = true;
-  actionError.value = '';
-  actionMessage.value = '';
-  try {
-    const result = await submitNddScoreImport({ validateOnly: false });
-    lastJobValidateOnly.value = false;
-    importJob.reset();
-    importJob.startJob(result.jobId);
-    actionMessage.value =
-      result.status === 'already_running'
-        ? 'An import is already running.'
-        : 'Import and activation job submitted.';
-  } catch (err) {
-    actionError.value = extractApiErrorMessage(err, 'Failed to submit import job.');
-  } finally {
-    submittingImport.value = false;
-  }
+  await submitJob(false);
 }
 
 defineExpose({ confirmImport });

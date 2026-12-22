@@ -4,7 +4,7 @@
 // AnalysesCurationComparisonsTable.vue. Loading, cursor pagination and filters
 // come from useCursorTable. Cursors are gene symbols.
 
-import { computed, ref } from 'vue';
+import { computed, ref, type WritableComputedRef } from 'vue';
 import { useToast, useColorAndSymbols, useColumnTooltip } from '@/composables';
 import { useCursorTable } from '@/composables/useCursorTable';
 import {
@@ -83,7 +83,7 @@ export function useCurationComparisonsTable(props: UseCurationComparisonsTablePr
   // The switch is a shortcut for the filters of all source columns (`symbol` is a
   // text search). Reading it back from them keeps it right when the filters are
   // cleared, one of them is changed, or they come from a link.
-  const definitiveOnly = computed<boolean>({
+  const definitiveOnly: WritableComputedRef<boolean> = computed({
     get: () => COMPARISON_SOURCE_COLUMNS.every((col) => isDefinitive(filter.value[col].content)),
     set: (enabled) => {
       COMPARISON_SOURCE_COLUMNS.forEach((col) => {

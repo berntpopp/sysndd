@@ -49,7 +49,7 @@
             <BFormInput
               v-if="showFilterControls"
               id="filter-input"
-              v-model="filter['any'].content"
+              v-model="filter['any'].content as string | null"
               class="filter-input mb-1 border-dark"
               size="sm"
               type="search"
@@ -114,7 +114,7 @@
             <td v-for="field in fields" :key="field.key" role="presentation">
               <BFormInput
                 v-if="field.filterable"
-                v-model="filter[field.key].content"
+                v-model="filter[field.key].content as string | null"
                 class="filter-input"
                 :placeholder="'Filter ' + field.label + '...'"
                 :aria-label="`Filter by ${field.label}`"
@@ -208,7 +208,7 @@
       </div>
 
       <div class="d-md-none">
-        <CurationComparisonMobileRows :items="items" />
+        <CurationComparisonMobileRows :items="items as Record<string, unknown>[]" />
       </div>
     </div>
   </TableShell>
