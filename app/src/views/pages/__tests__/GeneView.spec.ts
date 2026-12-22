@@ -342,4 +342,62 @@ describe('GeneView (v11.3 W2)', () => {
     expect(card.attributes('rgd-error')).toBe('Request failed with status code 503');
     w.unmount();
   });
+
+  it('says so when the gene record fails to load, and loads it on retry', async () => {
+    let status = 503;
+    server.use(
+      http.get('*/api/entity/', () =>
+        HttpResponse.json({ data: [], links: [], meta: [{ totalItems: 0 }] })
+      ),
+      http.get('*/api/gene/CHD8', () =>
+        status === 200
+          ? HttpResponse.json([{ symbol: ['CHD8'], hgnc_id: ['HGNC:20153'], name: ['helicase 8'] }])
+          : HttpResponse.json({}, { status })
+      ),
+      http.get('*/api/external/*/*/CHD8', () => HttpResponse.json({}))
+    );
+    const router = makeRouter('/Genes/CHD8');
+    await router.isReady();
+    const w = mount(GeneView, { global: { plugins: [router], stubs: heavyChildStubs } });
+    await vi.waitFor(() => expect(w.find('[data-testid="gene-record-error"]').exists()).toBe(true));
+    // An outage must not read as "this gene has no constraint data".
+    expect(w.text()).not.toContain('No gnomAD constraint data available');
+    expect(router.currentRoute.value.path).toBe('/Genes/CHD8');
+
+    status = 200;
+    await w.find('[data-testid="gene-record-error"] button').trigger('click');
+    await vi.waitFor(() => expect(w.text()).toContain('helicase 8'));
+    expect(w.find('[data-testid="gene-record-error"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('offers a retry on the ClinVar card when its counts fail to load', async () => {
+    let clinvarStatus = 503;
+    server.use(
+      http.get('*/api/entity/', () =>
+        HttpResponse.json({ data: [], links: [], meta: [{ totalItems: 0 }] })
+      ),
+      http.get('*/api/gene/CHD8', () =>
+        HttpResponse.json([{ symbol: ['CHD8'], hgnc_id: ['HGNC:20153'] }])
+      ),
+      http.get('*/api/external/gnomad/variants/CHD8', () =>
+        clinvarStatus === 200
+          ? HttpResponse.json({ counts: {}, variant_count: 42, summary: true })
+          : HttpResponse.json({}, { status: clinvarStatus })
+      ),
+      http.get('*/api/external/*/*/CHD8', () => HttpResponse.json({}))
+    );
+    const router = makeRouter('/Genes/CHD8');
+    await router.isReady();
+    const { GeneClinVarCard: _realCard, ...stubs } = heavyChildStubs as Record<string, unknown>;
+    const w = mount(GeneView, { global: { plugins: [router], stubs: stubs as never } });
+    const card = () => w.find('.clinvar-card');
+    await vi.waitFor(() => expect(card().text()).toContain('ClinVar counts could not be loaded'));
+    expect(card().text()).not.toContain('(0)');
+
+    clinvarStatus = 200;
+    await card().find('[role="alert"] button').trigger('click');
+    await vi.waitFor(() => expect(card().text()).toContain('ClinVar Variants (42)'));
+    w.unmount();
+  });
 });

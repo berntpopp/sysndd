@@ -18,30 +18,9 @@ import type {
 import { normalizeClassification, parseProteinPosition } from '@/types/protein';
 import type { EnsemblGeneStructure } from '@/types/ensembl';
 import type { ClinVarVariant } from '@/types/external';
+import type { UniProtData } from '@/api/external';
 import { normalizeConditionList } from './proteinLollipopControls';
 import { buildTranscriptMap, locateVariant, type PositionSource } from './variantGenomicMapping';
-
-/**
- * UniProt domain feature from the API response
- */
-export interface UniProtDomainFeature {
-  type: string;
-  description?: string;
-  begin: number | string;
-  end: number | string;
-}
-
-/**
- * UniProt API response structure
- */
-export interface UniProtData {
-  source: string;
-  gene_symbol: string;
-  accession: string;
-  protein_name: string;
-  protein_length: number | string;
-  domains: UniProtDomainFeature[];
-}
 
 /**
  * Genomic variant for gene structure plot
@@ -72,65 +51,54 @@ export interface GenomicVariantSet {
 }
 
 /**
- * Build the protein lollipop plot data from UniProt + ClinVar inputs.
- *
- * Returns null when neither usable UniProt nor usable ClinVar data is present.
+ * Build the protein lollipop plot data from UniProt + ClinVar inputs. Either one
+ * is enough; returns null when both are missing.
  */
-export function buildProteinPlotData(args: {
-  uniprotData: UniProtData | null;
-  uniprotError: string | null;
-  clinvarVariants: ClinVarVariant[] | null;
-  clinvarError: string | null;
-}): ProteinPlotData | null {
-  const { uniprotData, uniprotError, clinvarVariants, clinvarError } = args;
-  const hasUniprot = uniprotData && !uniprotError;
-  const hasClinvar = clinvarVariants && !clinvarError;
-
-  if (!hasUniprot && !hasClinvar) return null;
+export function buildProteinPlotData(
+  uniprotData: UniProtData | null,
+  clinvarVariants: ClinVarVariant[] | null
+): ProteinPlotData | null {
+  if (!uniprotData && !clinvarVariants) return null;
 
   // Process domains from UniProt response
-  const domains: ProteinDomain[] = hasUniprot
-    ? (uniprotData?.domains || []).map((d) => ({
-        type: d.type,
-        description: d.description || '',
-        begin: Number(d.begin),
-        end: Number(d.end),
-      }))
-    : [];
+  const domains: ProteinDomain[] = (uniprotData?.domains ?? []).map((d) => ({
+    type: d.type,
+    description: d.description || '',
+    begin: Number(d.begin),
+    end: Number(d.end),
+  }));
 
   // Process variants from ClinVar response
-  const variants: ProcessedVariant[] = hasClinvar
-    ? (clinvarVariants || [])
-        .map((v) => {
-          const parsed = parseProteinPosition(v.hgvsp, v.hgvsc);
-          if (!parsed) return null;
-          return {
-            proteinPosition: parsed.position,
-            proteinHGVS: typeof v.hgvsp === 'string' ? v.hgvsp : 'N/A',
-            codingHGVS: typeof v.hgvsc === 'string' ? v.hgvsc : 'N/A',
-            classification: normalizeClassification(v.clinical_significance),
-            goldStars: v.gold_stars,
-            reviewStatus: v.review_status,
-            clinvarId: String(v.clinvar_variation_id),
-            variantId: v.variant_id,
-            majorConsequence: v.major_consequence,
-            isSpliceVariant: parsed.isSplice,
-            inGnomad: v.in_gnomad,
-            conditions: normalizeConditionList(v.conditions),
-            mondoIds: v.mondo_ids ?? [],
-            omimIds: v.omim_ids ?? [],
-          } as ProcessedVariant;
-        })
-        .filter((v): v is ProcessedVariant => v !== null)
-    : [];
+  const variants: ProcessedVariant[] = (clinvarVariants ?? [])
+    .map((v) => {
+      const parsed = parseProteinPosition(v.hgvsp, v.hgvsc);
+      if (!parsed) return null;
+      return {
+        proteinPosition: parsed.position,
+        proteinHGVS: typeof v.hgvsp === 'string' ? v.hgvsp : 'N/A',
+        codingHGVS: typeof v.hgvsc === 'string' ? v.hgvsc : 'N/A',
+        classification: normalizeClassification(v.clinical_significance),
+        goldStars: v.gold_stars,
+        reviewStatus: v.review_status,
+        clinvarId: String(v.clinvar_variation_id),
+        variantId: v.variant_id,
+        majorConsequence: v.major_consequence,
+        isSpliceVariant: parsed.isSplice,
+        inGnomad: v.in_gnomad,
+        conditions: normalizeConditionList(v.conditions),
+        mondoIds: v.mondo_ids ?? [],
+        omimIds: v.omim_ids ?? [],
+      } as ProcessedVariant;
+    })
+    .filter((v): v is ProcessedVariant => v !== null);
 
   // Calculate protein length
-  const uniprotLength = hasUniprot ? Number(uniprotData?.protein_length) : 0;
+  const uniprotLength = Number(uniprotData?.protein_length ?? 0);
   const maxVariantPosition =
     variants.length > 0 ? Math.max(...variants.map((v) => v.proteinPosition)) : 0;
   const proteinLength = Math.max(uniprotLength, maxVariantPosition);
-  const proteinName = hasUniprot ? uniprotData?.protein_name || '' : '';
-  const accession = hasUniprot ? uniprotData?.accession || '' : '';
+  const proteinName = uniprotData?.protein_name || '';
+  const accession = uniprotData?.accession || '';
 
   return {
     proteinLength,

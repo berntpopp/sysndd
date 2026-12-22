@@ -3,7 +3,7 @@
   Tabbed container for genomic visualizations:
   - Protein View (lollipop plot at amino acid positions)
   - Gene Structure (exon/intron diagram with variants at genomic positions)
-  - 3D Structure (placeholder for Phase 45)
+  - 3D Structure (AlphaFold model with ClinVar variants)
 
   Ensures consistent design across all three visualization types:
   - Same heights, fonts, spacing
@@ -45,36 +45,43 @@
             </span>
           </template>
 
-          <!--
-            v11.3 W2.4: lazy-mount inactive panels.
-            Heavy SVG plot only mounts after the protein tab has been
-            activated at least once; `KeepAlive` then caches the instance
-            so revisits are instant. Initial active tab is 0 (protein),
-            so the plot mounts on first paint.
-          -->
           <div class="visualization-panel visualization-panel--protein">
-            <KeepAlive>
-              <div v-if="activeTab === 'protein'">
-                <ProteinDomainLollipopPlot
-                  v-if="hasProteinData && !isProteinLoading"
-                  ref="proteinPlotRef"
-                  :data="proteinPlotData!"
-                  :gene-symbol="geneSymbol"
-                  @variant-click="handleVariantClick"
-                  @variant-hover="handleVariantHover"
-                />
-                <ProteinLollipopSkeleton v-else-if="isProteinLoading" />
-                <div v-else class="empty-state">
-                  <i class="bi bi-diagram-3" />
-                  <p>No protein domain or variant data available</p>
-                </div>
-              </div>
-            </KeepAlive>
+            <ProteinLollipopSkeleton v-if="isProteinLoading" />
+            <template v-else-if="proteinPlotData">
+              <VisualizationState
+                v-if="clinvarFailed || uniprotFailed"
+                failed
+                inline
+                :message="
+                  clinvarFailed
+                    ? CLINVAR_FAILED_MESSAGE
+                    : 'Protein domains could not be loaded, so none are shown.'
+                "
+                @retry="emit('retry')"
+              />
+              <ProteinDomainLollipopPlot
+                :key="geneSymbol"
+                :data="proteinPlotData"
+                :gene-symbol="geneSymbol"
+                @variant-click="handleVariantClick"
+              />
+            </template>
+            <VisualizationState
+              v-else-if="clinvarFailed || uniprotFailed"
+              failed
+              message="Protein domains and variants could not be loaded."
+              @retry="emit('retry')"
+            />
+            <VisualizationState
+              v-else
+              icon="bi bi-diagram-3"
+              message="No protein domain or variant data available"
+            />
           </div>
         </BTab>
 
         <!-- Tab 2: Gene Structure (lazy loaded on activate) -->
-        <BTab title-item-class="visualization-tab-item" @click="onGeneStructureTabClick">
+        <BTab title-item-class="visualization-tab-item">
           <template #title>
             <span class="tab-title">
               <i class="bi bi-bar-chart-steps" aria-hidden="true" />
@@ -85,31 +92,38 @@
             </span>
           </template>
 
-          <!--
-            v11.3 W2.4: heavy gene-structure plot is gated on first
-            activation of this tab; `KeepAlive` caches the instance for
-            instant revisits.
-          -->
           <div class="visualization-panel visualization-panel--structure">
-            <KeepAlive>
-              <div v-if="activeTab === 'structure'">
-                <GeneStructurePlotWithVariants
-                  v-if="hasGeneStructureData"
-                  :gene-data="geneStructureData!"
-                  :variants="genomicVariants.variants"
-                  :unplaced-count="genomicVariants.unplacedCount"
-                  :gene-symbol="geneSymbol"
-                  @variant-click="handleGenomicVariantClick"
-                />
-                <div v-else-if="geneStructureLoading" class="d-flex justify-content-center py-4">
-                  <BSpinner small label="Loading gene structure..." />
-                </div>
-                <div v-else class="empty-state">
-                  <i class="bi bi-bar-chart-steps" />
-                  <p>No gene structure data available</p>
-                </div>
-              </div>
-            </KeepAlive>
+            <div v-if="structure.loading.value" class="d-flex justify-content-center py-4">
+              <BSpinner small label="Loading gene structure..." />
+            </div>
+            <template v-else-if="geneStructureData">
+              <VisualizationState
+                v-if="clinvarFailed"
+                failed
+                inline
+                :message="CLINVAR_FAILED_MESSAGE"
+                @retry="emit('retry')"
+              />
+              <GeneStructurePlotWithVariants
+                :key="geneSymbol"
+                :gene-data="geneStructureData"
+                :variants="genomicVariants.variants"
+                :unplaced-count="genomicVariants.unplacedCount"
+                :gene-symbol="geneSymbol"
+                @variant-click="handleGenomicVariantClick"
+              />
+            </template>
+            <VisualizationState
+              v-else-if="structure.error.value"
+              failed
+              message="The gene structure could not be loaded from Ensembl."
+              @retry="structure.refresh()"
+            />
+            <VisualizationState
+              v-else
+              icon="bi bi-bar-chart-steps"
+              message="No gene structure data available"
+            />
           </div>
         </BTab>
 
@@ -132,10 +146,27 @@
             until first activation, then cache via `KeepAlive` so the
             WebGL context isn't reinitialised on revisit.
           -->
-          <div class="visualization-panel-3d">
-            <KeepAlive>
+          <VisualizationState
+            v-if="alphafoldError && !alphafoldPdbUrl && !alphafoldLoading"
+            failed
+            message="The AlphaFold structure could not be loaded."
+            @retry="emit('retry')"
+          />
+          <VisualizationState
+            v-else-if="clinvarFailed"
+            failed
+            inline
+            :message="CLINVAR_FAILED_MESSAGE"
+            @retry="emit('retry')"
+          />
+          <div
+            v-show="alphafoldPdbUrl || !alphafoldError || alphafoldLoading"
+            class="visualization-panel-3d"
+          >
+            <KeepAlive :max="1">
               <ProteinStructure3D
-                v-if="activeTab === 'three-d'"
+                v-if="is3DTabActive"
+                :key="geneSymbol"
                 :gene-symbol="geneSymbol"
                 :structure-url="alphafoldPdbUrl"
                 :variants="clinvarVariants || []"
@@ -151,17 +182,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { BCard, BTabs, BTab, BBadge, BSpinner } from 'bootstrap-vue-next';
-import { isApiError } from '@/api/client';
-import { getEnsemblStructure } from '@/api/external';
+import type { UniProtData } from '@/api/external';
+import { useGeneEnsemblStructure } from '@/composables/useGeneEnsemblStructure';
 import ProteinDomainLollipopPlot from './ProteinDomainLollipopPlot.vue';
 import ProteinLollipopSkeleton from './ProteinLollipopSkeleton.vue';
 import GeneStructurePlotWithVariants from './GeneStructurePlotWithVariants.vue';
 import ProteinStructure3D from './ProteinStructure3D.vue';
-import type { ProteinPlotData, ProcessedVariant } from '@/types/protein';
+import VisualizationState from './VisualizationState.vue';
+import type { ProcessedVariant } from '@/types/protein';
 import type { ClinVarVariant } from '@/types/external';
-import type { EnsemblGeneStructure, GeneStructureRenderData } from '@/types/ensembl';
 import { processEnsemblResponse, formatGenomicCoordinate } from '@/types/ensembl';
 import type { AlphaFoldMetadata } from '@/types/alphafold';
 import { formatCount } from '@/utils/displayFormat';
@@ -169,13 +200,7 @@ import {
   buildProteinPlotData,
   buildGenomicVariants,
   type GenomicVariant,
-  type UniProtData,
 } from './genomicVisualizationData';
-
-// Re-export GenomicVariant so existing consumers keep importing it from this
-// component file (import-preserving). The implementation lives in the
-// genomicVisualizationData module alongside the builders that produce it.
-export type { GenomicVariant } from './genomicVisualizationData';
 
 interface Props {
   geneSymbol: string;
@@ -201,47 +226,32 @@ const props = defineProps<Props>();
 
 const emit = defineEmits<{
   (e: 'variant-click', variant: ProcessedVariant | GenomicVariant): void;
+  /** Ask the page to load the sources that failed again */
   (e: 'retry'): void;
   (e: 'request-3d'): void;
 }>();
 
-// Active tab state - drives lazy-mount gates for inactive panels (v11.3 W2.4).
-// `BTabs` v-models `index` (number); we expose a string id so the template
-// reads `activeTab === 'protein' | 'structure' | 'three-d'`.
+const CLINVAR_FAILED_MESSAGE = 'ClinVar variants could not be loaded, so none are shown.';
+
+const STRUCTURE_TAB = 1;
+const THREE_D_TAB = 2;
 const activeTabIndex = ref(0);
-const TAB_IDS = ['protein', 'structure', 'three-d'] as const;
-type TabId = (typeof TAB_IDS)[number];
-const activeTab = computed<TabId>(() => TAB_IDS[activeTabIndex.value] ?? 'protein');
+const is3DTabActive = computed(() => activeTabIndex.value === THREE_D_TAB);
 
-// Template refs
-const proteinPlotRef = ref<InstanceType<typeof ProteinDomainLollipopPlot> | null>(null);
+// The Ensembl request waits until the Gene Structure tab is opened for the first time.
+const structureOpened = ref(false);
+const structure = useGeneEnsemblStructure(
+  computed(() => (structureOpened.value ? props.geneSymbol : null))
+);
+const geneStructureData = computed(() =>
+  structure.data.value ? processEnsemblResponse(structure.data.value) : null
+);
 
-// Gene structure data state (lazy loaded)
-const geneStructureData = ref<GeneStructureRenderData | null>(null);
-const geneStructureLoading = ref(false);
-const geneStructureError = ref<string | null>(null);
-const ensemblRawData = ref<EnsemblGeneStructure | null>(null);
-const geneStructureFetched = ref(false); // Track if we've fetched gene structure
-let structureInFlight: string | null = null; // gene whose structure is being fetched
-
-/**
- * Computed: Is protein tab data loading?
- */
 const isProteinLoading = computed(() => props.clinvarLoading || props.uniprotLoading);
 
-/**
- * Computed: Has protein data available
- */
-const hasProteinData = computed(() => {
-  return proteinPlotData.value !== null;
-});
-
-/**
- * Computed: Has gene structure data available
- */
-const hasGeneStructureData = computed(() => {
-  return geneStructureData.value !== null;
-});
+// A failed background refresh keeps the data already shown, which is not a failure to report.
+const clinvarFailed = computed(() => props.clinvarError !== null && !props.clinvarVariants);
+const uniprotFailed = computed(() => props.uniprotError !== null && !props.uniprotData);
 
 /**
  * Computed: Variant count
@@ -277,100 +287,22 @@ const summaryText = computed(() => {
 /**
  * Process variants for protein lollipop plot
  */
-const proteinPlotData = computed<ProteinPlotData | null>(() =>
-  buildProteinPlotData({
-    uniprotData: props.uniprotData,
-    uniprotError: props.uniprotError,
-    clinvarVariants: props.clinvarVariants,
-    clinvarError: props.clinvarError,
-  })
+const proteinPlotData = computed(() =>
+  buildProteinPlotData(props.uniprotData, props.clinvarVariants)
 );
 
 /**
  * Variants at their genomic positions for the gene structure plot.
  */
 const genomicVariants = computed(() =>
-  buildGenomicVariants(props.clinvarVariants, ensemblRawData.value)
+  buildGenomicVariants(props.clinvarVariants, structure.data.value)
 );
-
-/**
- * Fetch Ensembl gene structure data (lazy loaded on tab activation)
- */
-async function fetchGeneStructureData(): Promise<void> {
-  if (!props.geneSymbol) return;
-  // Fetched, or in flight for this gene: the tab click and the index watcher both call
-  // this, and a second response would re-render the plot (visible flicker).
-  if (geneStructureFetched.value || structureInFlight === props.geneSymbol) return;
-  const symbol = props.geneSymbol;
-  structureInFlight = symbol;
-
-  geneStructureLoading.value = true;
-  geneStructureError.value = null;
-
-  try {
-    const data = await getEnsemblStructure(symbol, {
-      withCredentials: true,
-    });
-    if (symbol !== props.geneSymbol) return; // the gene changed; its own fetch owns the state
-
-    // Defensive runtime narrow: the R endpoint maps the
-    // `list(found = FALSE)` and `list(error = TRUE)` paths to 404/503
-    // (handled in the catch branch), but legacy proxy payloads may still
-    // ship those shapes inside a 200. Mirror GeneStructureCard.vue.
-    const payload = data as unknown as {
-      found?: boolean;
-      error?: boolean;
-      message?: string;
-    };
-    if (payload?.found === false) {
-      geneStructureData.value = null;
-      ensemblRawData.value = null;
-    } else if (payload?.error) {
-      geneStructureError.value = payload.message || 'Failed to load gene structure';
-    } else {
-      ensemblRawData.value = data;
-      geneStructureData.value = processEnsemblResponse(ensemblRawData.value);
-    }
-  } catch (e: unknown) {
-    if (symbol !== props.geneSymbol) return;
-    if (isApiError(e) && e.response?.status === 404) {
-      geneStructureData.value = null;
-      ensemblRawData.value = null;
-    } else if (isApiError(e) && e.response?.status === 503) {
-      geneStructureError.value = 'Ensembl API temporarily unavailable';
-    } else {
-      geneStructureError.value = 'Failed to load gene structure data';
-    }
-  }
-
-  structureInFlight = null;
-  geneStructureLoading.value = false;
-  geneStructureFetched.value = true; // Mark as fetched
-}
-
-/**
- * Handle Gene Structure tab click/activation - trigger lazy loading
- */
-function onGeneStructureTabClick(): void {
-  activeTabIndex.value = 1; // Track that we're on gene structure tab
-  if (!geneStructureFetched.value && props.geneSymbol) {
-    fetchGeneStructureData();
-  }
-}
 
 /**
  * Handle variant click from protein plot
  */
 function handleVariantClick(variant: ProcessedVariant): void {
   emit('variant-click', variant);
-}
-
-/**
- * Handle variant hover from protein plot
- */
-function handleVariantHover(variant: ProcessedVariant | null): void {
-  // Could be used for cross-highlighting in future
-  console.log('[GenomicVisualizationTabs] Variant hover:', variant?.proteinHGVS);
 }
 
 /**
@@ -385,29 +317,12 @@ function onRequest3D(): void {
 }
 
 watch(activeTabIndex, (newIndex) => {
-  if (newIndex === 1 && !geneStructureFetched.value && props.geneSymbol) {
-    fetchGeneStructureData();
-  } else if (newIndex === 2) {
+  if (newIndex === STRUCTURE_TAB) {
+    structureOpened.value = true;
+  } else if (newIndex === THREE_D_TAB) {
     emit('request-3d');
   }
 });
-
-// Watch for gene symbol changes - reset fetch state
-watch(
-  () => props.geneSymbol,
-  () => {
-    // Reset fetch state when gene changes
-    geneStructureFetched.value = false;
-    geneStructureData.value = null;
-    ensemblRawData.value = null;
-
-    // If gene structure tab was already visited for previous gene,
-    // and we're still on it, refetch for new gene
-    if (activeTabIndex.value === 1 && props.geneSymbol) {
-      fetchGeneStructureData();
-    }
-  }
-);
 </script>
 
 <style scoped>
@@ -491,33 +406,6 @@ watch(
   height: 500px; /* Fixed height per Phase 45 spec */
   overflow: hidden;
   padding: 0;
-}
-
-/* Empty state */
-.empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-height: 200px;
-  color: #6c757d;
-  text-align: center;
-}
-
-.empty-state i {
-  font-size: 2.5rem;
-  margin-bottom: 12px;
-  opacity: 0.5;
-}
-
-.empty-state p {
-  margin: 0;
-  font-size: 0.95rem;
-}
-
-.empty-state small {
-  margin-top: 8px;
-  font-size: 0.8rem;
 }
 
 /* Ensure plots fill container properly */

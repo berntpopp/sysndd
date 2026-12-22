@@ -80,11 +80,21 @@ describe('buildGenomicVariants', () => {
 });
 
 describe('buildProteinPlotData', () => {
-  it('is null only when both sources failed or are missing', () => {
-    const none = { uniprotData: null, uniprotError: null, clinvarError: null };
-    expect(buildProteinPlotData({ ...none, clinvarVariants: null })).toBeNull();
-    expect(
-      buildProteinPlotData({ ...none, clinvarVariants: [variant({})] })?.variants
-    ).toHaveLength(1);
+  it('is null only when both sources are missing', () => {
+    expect(buildProteinPlotData(null, null)).toBeNull();
+    expect(buildProteinPlotData(null, [variant({})])?.variants).toHaveLength(1);
+    const uniprot = {
+      source: 'uniprot',
+      gene_symbol: 'TEST',
+      accession: 'P1',
+      protein_name: 'Test protein',
+      protein_length: '300',
+      domains: [{ type: 'DOMAIN', begin: '10', end: '20' }],
+    };
+    expect(buildProteinPlotData(uniprot, null)).toMatchObject({
+      proteinLength: 300,
+      variants: [],
+      domains: [{ type: 'DOMAIN', description: '', begin: 10, end: 20 }],
+    });
   });
 });
