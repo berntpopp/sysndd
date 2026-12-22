@@ -14,11 +14,11 @@ interface AxiosLikeError {
 
 function unwrapMessageValue(value: unknown): string | undefined {
   if (typeof value === 'string') {
-    return value;
+    return value.trim() ? value : undefined;
   }
 
   if (Array.isArray(value)) {
-    return value.find((item): item is string => typeof item === 'string');
+    return value.find((item): item is string => typeof item === 'string' && item.trim() !== '');
   }
 
   return undefined;

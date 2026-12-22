@@ -137,8 +137,8 @@
         Refresh complete. Check job history for details.
       </BAlert>
 
-      <BAlert v-if="job.status.value === 'failed'" variant="danger" show class="mt-2 mb-0">
-        {{ job.error.value || 'Refresh failed. Check job history for details.' }}
+      <BAlert v-if="notice" :variant="notice.variant" show class="mt-2 mb-0">
+        {{ notice.message }}
       </BAlert>
     </div>
   </AdminOperationPanel>
@@ -147,6 +147,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { UseAsyncJobReturn } from '@/composables/useAsyncJob';
+import { unsuccessfulJobNotice } from '@/utils/jobStatus';
 import { formatDate } from '@/composables/annotations/useAnnotationFormatters';
 import AdminOperationPanel from '@/components/admin/AdminOperationPanel.vue';
 
@@ -181,6 +182,10 @@ function onCustomDateInput(event: Event): void {
   const target = event.target as HTMLInputElement;
   emit('update:customDate', target.value);
 }
+
+const notice = computed(() =>
+  unsuccessfulJobNotice(props.job, 'Refresh failed. Check job history for details.')
+);
 
 const metaItems = computed(() =>
   [

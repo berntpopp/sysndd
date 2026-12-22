@@ -883,6 +883,18 @@ Production builds ship **no source maps and no bundle-analyzer report**:
 
 `make db-restore-latest` (and its chained `db-views-rebuild`) now **fail closed**: a failed `gzip`/`mysql`/view-replay aborts the target (the previous `| grep … || true` masked failures despite the Makefile's global `pipefail`), stderr noise is filtered via process substitution, and a core-table readiness probe gates the success report.
 
+### Open browser tabs during a frontend deployment
+
+A new frontend image no longer contains the page code of the previous build. A tab that was open during the deployment recovers like this:
+
+- On public pages it reloads once, by itself, when the next page cannot be loaded.
+- On signed-in pages, and when only a part of a page is missing, it shows "Part of SysNDD could not be loaded" with a **Reload** button. It never reloads by itself there, because a form may hold unsaved input.
+- It reloads by itself at most once per page in ten minutes. If the notice comes back after a reload, the server does not deliver the files of the running build: check the `app` container and any proxy cache.
+
+The reload adds `?app-refresh=1` to the address for a moment. Requests with this parameter bypass the service worker and must reach nginx; do not strip or cache them in a front proxy. The service worker also leaves `/api`, `/alb` and files such as `/sitemap.xml` to the server.
+
+Browsers that still run the service worker of a release before this behavior get the usual "New SysNDD version available" prompt on the first deployment instead.
+
 ### Vite upgrade maintenance
 
 After bumping Vite, NGL, markdown-it, or any other vendor that may add or remove inline `<script>` content, regenerate the CSP `script-src` hashes:

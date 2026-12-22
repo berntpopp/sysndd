@@ -1,5 +1,22 @@
 <template>
-  <div v-if="needRefresh" class="reload-prompt" role="status" aria-live="polite">
+  <div v-if="chunkLoadFailure" class="reload-prompt" role="alert">
+    <div class="reload-prompt__icon" aria-hidden="true">
+      <i class="bi bi-exclamation-triangle"></i>
+    </div>
+    <div class="reload-prompt__copy">
+      <span class="reload-prompt__title">Part of SysNDD could not be loaded</span>
+      <span class="reload-prompt__text">
+        A new version may be available. Save your work, then reload.
+      </span>
+    </div>
+    <div class="reload-prompt__actions">
+      <button class="btn btn-sm btn-primary" @click="reloadAfterChunkFailure">Reload</button>
+      <button class="btn btn-sm btn-link reload-prompt__dismiss" @click="dismissChunkFailure">
+        Later
+      </button>
+    </div>
+  </div>
+  <div v-else-if="needRefresh" class="reload-prompt" role="status" aria-live="polite">
     <div class="reload-prompt__icon" aria-hidden="true">
       <i class="bi bi-arrow-clockwise"></i>
     </div>
@@ -19,6 +36,11 @@ import { onUnmounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useRegisterSW } from 'virtual:pwa-register/vue';
 import { usePwaUpdateChecks } from '@/composables/usePwaUpdateChecks';
+import {
+  chunkLoadFailure,
+  dismissChunkFailure,
+  reloadAfterChunkFailure,
+} from '@/pwa/chunkRecovery';
 
 const route = useRoute();
 const updateChecks = usePwaUpdateChecks();

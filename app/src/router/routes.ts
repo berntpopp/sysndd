@@ -1,12 +1,8 @@
 // src/router/routes.ts
 
 import type { RouteRecordRaw, RouteLocationNormalized } from 'vue-router';
-import {
-  createAuthGuard,
-  lazyRouteComponent,
-  nddScoreComponents,
-  adminViews,
-} from './guards';
+import { createAuthGuard, lazyRouteComponent, nddScoreComponents, adminViews } from './guards';
+import { tableRouteProps } from './tableRouteProps';
 
 // Most admin views are simple Administrator-guarded, sitemap-ignored routes
 // that differ only by name. Generating them keeps routes.ts DRY (and under the
@@ -106,6 +102,7 @@ export const routes: RouteRecordRaw[] = [
         path: 'Table',
         name: 'CurationComparisonsTable',
         component: () => import('@/components/analyses/AnalysesCurationComparisonsTable.vue'),
+        props: tableRouteProps,
       },
     ],
     meta: {
@@ -210,13 +207,7 @@ export const routes: RouteRecordRaw[] = [
         path: '',
         name: 'PublicationsNDDTable',
         component: () => import('@/components/analyses/PublicationsNDDTable.vue'),
-        props: (route) => ({
-          sortInput: route.query.sort || '+publication_id',
-          filterInput: route.query.filter || null,
-          fieldsInput: route.query.fields || null,
-          pageAfterInput: route.query.page_after || '0',
-          pageSizeInput: Number(route.query.page_size) || 10,
-        }),
+        props: tableRouteProps,
       },
       // 2) The time plot
       {
@@ -247,11 +238,13 @@ export const routes: RouteRecordRaw[] = [
         path: '',
         name: 'PubtatorNDDTable',
         component: () => import('@/components/analyses/PubtatorNDDTable.vue'),
+        props: tableRouteProps,
       },
       {
         path: 'PubtatorNDDGenes',
         name: 'PubtatorNDDGenes',
         component: () => import('@/components/analyses/PubtatorNDDGenes.vue'),
+        props: tableRouteProps,
       },
       {
         path: 'Stats',

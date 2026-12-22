@@ -122,6 +122,7 @@
                   :initial-per-page="perPage"
                   :page-options="pageOptions"
                   :current-page="currentPage"
+                  cursor-paging
                   label="Manage users pagination"
                   per-page-label="Users per page"
                   @page-change="handlePageChange"

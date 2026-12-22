@@ -282,41 +282,99 @@ describe('useAsyncJob', () => {
   // -------------------------------------------------------------------------
 
   describe('submit → poll → error', () => {
-    it('surfaces an error and stops polling on 500 from the status endpoint', async () => {
+    it('survives failed status requests while the API restarts', async () => {
+      let requests = 0;
       server.use(
         http.get('/api/jobs/:job_id/status', () => {
-          return HttpResponse.json({ error: 'Job worker crashed' }, { status: 500 });
+          requests += 1;
+          if (requests <= 2) return HttpResponse.json({ error: 'restarting' }, { status: 503 });
+          if (requests === 3) return HttpResponse.error();
+          return HttpResponse.json({ status: ['completed'], step: ['Done'] });
         })
       );
-
       const [job, app] = withSetup(() =>
-        useAsyncJob(statusEndpoint, {
-          pollingInterval: TEST_POLL_MS,
-          timerInterval: TEST_TIMER_MS,
-        })
+        useAsyncJob(statusEndpoint, { pollingInterval: TEST_POLL_MS, timerInterval: TEST_TIMER_MS })
       );
 
-      job.startJob('crashing-job');
-      expect(job.isPolling.value).toBe(true);
-
+      job.startJob('long-job');
       await advanceOnePoll();
+      expect(requests).toBe(1);
+      expect(job.isLoading.value).toBe(true);
+      expect(job.error.value).toBeNull();
 
-      // The catch block sets status → 'failed' and error → generic message
-      // (the 500 body is not reachable via axios.isAxiosError's 404 branch).
-      expect(job.status.value).toBe('failed');
-      expect(job.error.value).toBe('Failed to check job status');
-      expect(job.progressVariant.value).toBe('danger');
-      expect(job.statusBadgeClass.value).toBe('bg-danger');
-      expect(job.isPolling.value).toBe(false);
-      expect(job.isLoading.value).toBe(false);
+      for (let tick = 0; tick < 10 && job.isPolling.value; tick += 1) await advanceOnePoll();
+      expect(requests).toBe(4);
+      expect(job.status.value).toBe('completed');
 
       app.unmount();
     });
 
+    it('reports an unknown status, not a failed job, when the API stays unreachable', async () => {
+      let requests = 0;
+      server.use(
+        http.get('/api/jobs/:job_id/status', () => {
+          requests += 1;
+          return HttpResponse.json({ error: 'down' }, { status: 500 });
+        })
+      );
+      const [job, app] = withSetup(() =>
+        useAsyncJob(statusEndpoint, { pollingInterval: TEST_POLL_MS, timerInterval: TEST_TIMER_MS })
+      );
+
+      job.startJob('long-job');
+      let ticks = 0;
+      while (job.isPolling.value && ticks < 200) {
+        await advanceOnePoll();
+        ticks += 1;
+      }
+
+      expect(job.status.value).toBe('unknown');
+      expect(job.error.value).toContain('may still be running');
+      expect(job.isMissing.value).toBe(false);
+      expect(job.progressVariant.value).toBe('warning');
+      expect(job.isLoading.value).toBe(false);
+      // The pauses grow, so there are far fewer requests than ticks.
+      expect(requests).toBe(10);
+      expect(ticks).toBeGreaterThan(40);
+
+      app.unmount();
+    });
+
+    it('stops at once when the API refuses the request', async () => {
+      server.use(
+        http.get('/api/jobs/:job_id/status', () => HttpResponse.json({}, { status: 403 }))
+      );
+      const [job, app] = withSetup(() =>
+        useAsyncJob(statusEndpoint, { pollingInterval: TEST_POLL_MS, timerInterval: TEST_TIMER_MS })
+      );
+      job.startJob('foreign-job');
+      await advanceOnePoll();
+      expect(job.status.value).toBe('unknown');
+      expect(job.isPolling.value).toBe(false);
+      app.unmount();
+    });
+
+    it('ends on a cancelled job and passes on the reason', async () => {
+      server.use(
+        http.get('/api/jobs/:job_id/status', () =>
+          HttpResponse.json({
+            status: 'cancelled',
+            error: { code: 'CANCELLED', message: 'Job was cancelled' },
+          })
+        )
+      );
+      const [job, app] = withSetup(() =>
+        useAsyncJob(statusEndpoint, { pollingInterval: TEST_POLL_MS, timerInterval: TEST_TIMER_MS })
+      );
+      job.startJob('cancelled-job');
+      await advanceOnePoll();
+      expect(job.status.value).toBe('cancelled');
+      expect(job.error.value).toBe('Job was cancelled');
+      expect(job.isPolling.value).toBe(false);
+      app.unmount();
+    });
+
     it('surfaces JOB_NOT_FOUND on a 404 response and stops polling', async () => {
-      // useAsyncJob has a dedicated branch for plumber's JOB_NOT_FOUND shape
-      // (see `if (data?.error === 'JOB_NOT_FOUND')` in the catch block). This
-      // pins that behavior — E4 / E5 rewrites will rely on it.
       server.use(
         http.get('/api/jobs/:job_id/status', () => {
           return HttpResponse.json(
@@ -336,7 +394,9 @@ describe('useAsyncJob', () => {
       job.startJob('missing-job');
       await advanceOnePoll();
 
-      expect(job.status.value).toBe('failed');
+      // Not "failed": without its record nobody knows how the job ended.
+      expect(job.status.value).toBe('unknown');
+      expect(job.isMissing.value).toBe(true);
       expect(job.error.value).toBe('Job not found or expired');
       expect(job.isPolling.value).toBe(false);
 
@@ -366,7 +426,8 @@ describe('useAsyncJob', () => {
       job.startJob('gone-job');
       await advanceOnePoll();
 
-      expect(job.status.value).toBe('failed');
+      expect(job.status.value).toBe('unknown');
+      expect(job.isMissing.value).toBe(true);
       expect(job.error.value).toBe('Job not found');
       expect(job.isPolling.value).toBe(false);
 

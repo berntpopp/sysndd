@@ -28,7 +28,6 @@ export { default as useUrlParsing } from './useUrlParsing';
 
 // Table state management
 export { default as useTableData } from './useTableData';
-export { default as useTableMethods } from './useTableMethods';
 
 // Entity form management
 export { default as useEntityForm } from './useEntityForm';

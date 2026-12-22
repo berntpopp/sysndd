@@ -1,10 +1,12 @@
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
+import { AxiosError, type AxiosResponse } from 'axios';
 import { createPinia } from 'pinia';
 import { createRouter, createWebHistory } from 'vue-router';
 import { nextTick } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { signin } from '@/api/auth';
 import { useAuth } from '@/composables/useAuth';
+import { primeAuth } from '@/test-utils/primeAuth';
 import AppNavbar from './AppNavbar.vue';
 
 vi.mock('@/api/auth', () => ({
@@ -162,5 +164,34 @@ describe('AppNavbar', () => {
     expect(triggers).toContain('Curation');
     expect(triggers).toContain('Review');
     expect(triggers).toContain('Christiane');
+  });
+
+  describe('checking a stored session', () => {
+    const apiError = (status?: number) =>
+      new AxiosError('failed', 'ERR', undefined, undefined, {
+        ...(status ? { status } : {}),
+      } as AxiosResponse);
+
+    beforeEach(() => primeAuth('stored-token'));
+
+    it.each([
+      ['a failing API', apiError(503)],
+      ['an unreachable API', new AxiosError('Network Error', 'ERR_NETWORK')],
+      ['a rate limit', apiError(429)],
+    ])('keeps the user signed in on %s', async (_name, error) => {
+      vi.mocked(signin).mockRejectedValue(error);
+      await mountNavbar();
+      await flushPromises();
+      expect(useAuth().isAuthenticated.value).toBe(true);
+    });
+
+    it.each([401, 403])('signs out on %i and stays on the public page', async (status) => {
+      vi.mocked(signin).mockRejectedValue(apiError(status));
+      const wrapper = await mountNavbar('/Genes/ARID1B');
+      await flushPromises();
+      expect(useAuth().isAuthenticated.value).toBe(false);
+      expect(wrapper.vm.$route.path).toBe('/Genes/ARID1B');
+      expect(signin).toHaveBeenCalledWith({ skipAuthRedirect: true });
+    });
   });
 });

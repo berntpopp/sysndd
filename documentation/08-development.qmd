@@ -554,6 +554,8 @@ The bench requires `@axe-core/playwright` (a dev dep). If `npm install` complain
 - Log with named fields: `log_warn("Role change refused", user_id = id)`. `core/logging_setup.R` appends them to the line and redacts secrets. Only a literal message is a glue template; text built from request data is never evaluated.
 - About page: `GET /api/about/draft` and `/published` send the version a page is based on in the `X-About-Version` header. `PUT /draft` and `POST /publish` accept it back as `base_version`; publishing answers `409` when a newer version is live. Without `base_version` nothing is checked.
 - Log table filters (`GET /api/logs/`) are a comma-separated list of `operation(column,value)`, all of which must hold. A filter that cannot be applied is a `400`, never dropped.
+- Frontend tables on cursor-paginated endpoints share `app/src/composables/useCursorTable.ts`, which keeps the filter, the page and the address bar in step. The rules are in the `sysndd-frontend-integration` skill; `app/src/components/tables/cursorReset.spec.ts` checks every table against them.
+- The build leaves the code of admin, curation and review pages out of the service worker precache (`app/build/signed-in-view-chunks.ts`). A new page behind a sign-in needs no entry there as long as it lives in one of those view folders.
 
 ### Interpreting `make ci-local` output
 

@@ -124,11 +124,6 @@ export interface BatchCriteria {
   entity_ids?: number[];
 }
 
-export interface CreateBatchRequest extends BatchCriteria {
-  assigned_user_id?: number;
-  batch_name?: string;
-}
-
 export interface BatchEntry {
   batch_id?: number;
   re_review_batch?: number;
@@ -151,10 +146,6 @@ export interface BatchServiceResponse {
 export interface ReassignBatchParams {
   re_review_batch: number | string;
   user_id: number | string;
-}
-
-export interface ArchiveBatchParams {
-  re_review_batch: number | string;
 }
 
 export interface AssignEntitiesRequest {
@@ -352,42 +343,6 @@ export async function listAvailableReReviewEntities(
 }
 
 /**
- * POST /api/re_review/batch/create
- * Mirrors api/endpoints/re_review_endpoints.R:538 (handler `@post batch/create`).
- *
- * Curator+ only. Creates a batch from arbitrary criteria, optionally
- * assigning to a user.
- */
-export async function createReReviewBatch(
-  body: CreateBatchRequest,
-  config?: AxiosRequestConfig
-): Promise<BatchServiceResponse> {
-  return apiClient.post<BatchServiceResponse, CreateBatchRequest>(
-    '/api/re_review/batch/create',
-    body,
-    config
-  );
-}
-
-/**
- * POST /api/re_review/batch/preview
- * Mirrors api/endpoints/re_review_endpoints.R:575 (handler `@post batch/preview`).
- *
- * Curator+ only. Returns the entities that would match the criteria without
- * creating a batch.
- */
-export async function previewReReviewBatch(
-  body: BatchCriteria,
-  config?: AxiosRequestConfig
-): Promise<BatchServiceResponse> {
-  return apiClient.post<BatchServiceResponse, BatchCriteria>(
-    '/api/re_review/batch/preview',
-    body,
-    config
-  );
-}
-
-/**
  * PUT /api/re_review/batch/reassign
  * Mirrors api/endpoints/re_review_endpoints.R:610 (handler `@put batch/reassign`).
  *
@@ -398,22 +353,6 @@ export async function reassignReReviewBatch(
   config?: AxiosRequestConfig
 ): Promise<BatchServiceResponse> {
   return apiClient.put<BatchServiceResponse>('/api/re_review/batch/reassign', undefined, {
-    ...config,
-    params: { ...(config?.params as object | undefined), ...params },
-  });
-}
-
-/**
- * PUT /api/re_review/batch/archive
- * Mirrors api/endpoints/re_review_endpoints.R:637 (handler `@put batch/archive`).
- *
- * Curator+ only. Archives (soft-deletes) the batch assignment.
- */
-export async function archiveReReviewBatch(
-  params: ArchiveBatchParams,
-  config?: AxiosRequestConfig
-): Promise<BatchServiceResponse> {
-  return apiClient.put<BatchServiceResponse>('/api/re_review/batch/archive', undefined, {
     ...config,
     params: { ...(config?.params as object | undefined), ...params },
   });

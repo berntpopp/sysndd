@@ -245,21 +245,6 @@ export async function listAdminReleases(
 }
 
 /**
- * GET /api/admin/analysis/releases/<release_id>
- * Mirrors api/endpoints/admin_analysis_snapshot_endpoints.R (handler `@get /releases/<release_id>`).
- *
- * Administrator-only. Resolves a draft release too (`include_draft = true`).
- * Throws AxiosError 404 for an unknown id.
- */
-export async function getAdminRelease(
-  releaseId: string,
-  config?: AxiosRequestConfig
-): Promise<AdminReleaseHead> {
-  const path = `/api/admin/analysis/releases/${encodeURIComponent(releaseId)}`;
-  return apiClient.get<AdminReleaseHead>(path, config);
-}
-
-/**
  * POST /api/admin/analysis/releases/<release_id>/publish
  * Mirrors api/endpoints/admin_analysis_snapshot_endpoints.R (handler `@post /releases/<release_id>/publish`).
  *

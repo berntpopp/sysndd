@@ -9,7 +9,6 @@ import {
   searchEntities,
   searchOntology,
   searchGene,
-  searchInheritance,
   type EntitySearchRow,
   type OntologyTreeNode,
   type GeneSearchTreeNode,
@@ -95,20 +94,5 @@ describe('api/search — searchGene', () => {
     // return narrows to `GeneSearchTreeNode[]` without an inline cast.
     const result = await searchGene('GRIN2B', { tree: true });
     expect(result[0].symbol).toBe('GRIN2B');
-  });
-});
-
-describe('api/search — searchInheritance', () => {
-  it('forwards tree param', async () => {
-    let observedQuery: URLSearchParams | null = null;
-    server.use(
-      http.get('/api/search/inheritance/:searchterm', ({ request }) => {
-        observedQuery = new URL(request.url).searchParams;
-        return HttpResponse.json([]);
-      })
-    );
-
-    await searchInheritance('Autosomal', { tree: true });
-    expect((observedQuery as unknown as URLSearchParams).get('tree')).toBe('true');
   });
 });

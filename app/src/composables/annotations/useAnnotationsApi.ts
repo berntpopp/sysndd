@@ -118,7 +118,7 @@ export async function fetchPubtatorStats(): Promise<PubtatorStats> {
   });
   const novelData = await apiClient.get<{ meta?: unknown }>('/api/publication/pubtator/genes', {
     withCredentials: true,
-    params: { page_size: 1, filter: 'is_novel==1', fields: 'gene_symbol' },
+    params: { page_size: 1, filter: 'equals(is_novel,1)', fields: 'gene_symbol' },
   });
 
   return {
@@ -186,10 +186,14 @@ export async function submitForceApplyOntology(
   const params: Record<string, string | number> = { blocked_job_id: blockedJobId };
   if (assignedUserId) params.assigned_user_id = assignedUserId;
 
-  return apiClient.put<JobSubmissionResponse>('/api/admin/force_apply_ontology', {}, {
-    ...authRequestConfig(),
-    params,
-  });
+  return apiClient.put<JobSubmissionResponse>(
+    '/api/admin/force_apply_ontology',
+    {},
+    {
+      ...authRequestConfig(),
+      params,
+    }
+  );
 }
 
 export async function submitHgncUpdate(): Promise<JobSubmissionResponse> {

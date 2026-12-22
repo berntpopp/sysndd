@@ -4,13 +4,13 @@
  * @fileoverview Composable for URL-synced filter state management
  *
  * Provides reactive filter state that automatically syncs with URL query parameters
- * using VueUse's useUrlSearchParams. Uses a singleton pattern to share state across
- * all analysis components.
+ * of the address bar. Uses a singleton pattern to share state across all analysis
+ * components.
  *
  * Features:
  * - Bidirectional URL sync (changes update URL, URL changes update state)
  * - Typed filter state with proper type coercion
- * - History mode for browser back/forward navigation
+ * - Follows browser back/forward navigation
  * - Active filter count for UI badges
  * - Clear all filters functionality
  *
@@ -39,8 +39,8 @@
  * ```
  */
 
-import { computed, type ComputedRef } from 'vue';
-import { useUrlSearchParams } from '@vueuse/core';
+import { computed, reactive, type ComputedRef } from 'vue';
+import { replaceBrowserUrl } from '@/utils/tableUrl';
 
 /**
  * Valid tab identifiers for analysis views
@@ -83,9 +83,11 @@ export interface FilterSyncReturn {
   setCluster: (cluster: number | null) => void;
   /** Clear all filters (preserves current tab) */
   clearAllFilters: () => void;
-  /** Raw URL params for edge cases (reactive object from VueUse) */
-  rawParams: Record<string, string | string[] | undefined>;
 }
+
+// The query parameters this composable owns
+const FILTER_PARAMS = ['tab', 'search', 'fdr', 'category', 'cluster'] as const;
+type FilterParams = Partial<Record<(typeof FILTER_PARAMS)[number], string>>;
 
 // Valid tab values for type checking
 const VALID_TABS: AnalysisTab[] = ['clusters', 'networks', 'correlation'];
@@ -115,40 +117,45 @@ function parseIntSafe(value: string | undefined): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+const params = reactive<FilterParams>({});
+
+function readUrl(): void {
+  const query = new URLSearchParams(window.location.search);
+  FILTER_PARAMS.forEach((name) => {
+    params[name] = query.get(name) || undefined;
+  });
+}
+
+/** Changes parameters and the address bar. Other parameters of the page stay as they are. */
+function setParams(changes: FilterParams): void {
+  Object.assign(params, changes);
+  const { pathname, search, hash } = window.location;
+  const query = new URLSearchParams(search);
+  FILTER_PARAMS.forEach((name) => {
+    const value = params[name];
+    if (value) query.set(name, value);
+    else query.delete(name);
+  });
+  const text = query.toString();
+  replaceBrowserUrl(`${pathname}${text ? `?${text}` : ''}${hash}`);
+}
+
 /**
  * Creates the filter sync instance
  * Internal function - not exported directly
  */
 function createFilterSync(): FilterSyncReturn {
-  // VueUse handles URL sync automatically
-  // - 'history' mode uses history.replaceState for cleaner URLs
-  // - removeNullishValues ensures empty filters don't clutter URL
-  // - write: true enables bidirectional sync
-  const params = useUrlSearchParams('history', {
-    removeNullishValues: true,
-    removeFalsyValues: false,
-    write: true,
-  });
-
   /**
    * Computed filter state derived from URL params with type coercion
    * Reads from URL and provides typed access
    */
-  const filterState = computed<FilterState>(() => {
-    const tabParam = Array.isArray(params.tab) ? params.tab[0] : params.tab;
-    const searchParam = Array.isArray(params.search) ? params.search[0] : params.search;
-    const fdrParam = Array.isArray(params.fdr) ? params.fdr[0] : params.fdr;
-    const categoryParam = Array.isArray(params.category) ? params.category[0] : params.category;
-    const clusterParam = Array.isArray(params.cluster) ? params.cluster[0] : params.cluster;
-
-    return {
-      tab: isValidTab(tabParam) ? tabParam : 'clusters',
-      search: searchParam || '',
-      fdr: parseFloatSafe(fdrParam),
-      category: categoryParam || null,
-      cluster: parseIntSafe(clusterParam),
-    };
-  });
+  const filterState = computed<FilterState>(() => ({
+    tab: isValidTab(params.tab) ? params.tab : 'clusters',
+    search: params.search || '',
+    fdr: parseFloatSafe(params.fdr),
+    category: params.category || null,
+    cluster: parseIntSafe(params.cluster),
+  }));
 
   /**
    * Count of active filters (excluding tab)
@@ -167,7 +174,7 @@ function createFilterSync(): FilterSyncReturn {
    * Set the active analysis tab
    */
   const setTab = (tab: AnalysisTab): void => {
-    params.tab = tab;
+    setParams({ tab });
   };
 
   /**
@@ -175,7 +182,7 @@ function createFilterSync(): FilterSyncReturn {
    * Empty string removes the parameter from URL
    */
   const setSearch = (search: string): void => {
-    params.search = search || undefined;
+    setParams({ search: search || undefined });
   };
 
   /**
@@ -183,7 +190,7 @@ function createFilterSync(): FilterSyncReturn {
    * Null removes the parameter from URL
    */
   const setFdr = (fdr: number | null): void => {
-    params.fdr = fdr !== null ? fdr.toString() : undefined;
+    setParams({ fdr: fdr?.toString() });
   };
 
   /**
@@ -191,7 +198,7 @@ function createFilterSync(): FilterSyncReturn {
    * Null or empty string removes the parameter from URL
    */
   const setCategory = (category: string | null): void => {
-    params.category = category || undefined;
+    setParams({ category: category || undefined });
   };
 
   /**
@@ -199,7 +206,7 @@ function createFilterSync(): FilterSyncReturn {
    * Null removes the parameter from URL
    */
   const setCluster = (cluster: number | null): void => {
-    params.cluster = cluster !== null ? cluster.toString() : undefined;
+    setParams({ cluster: cluster?.toString() });
   };
 
   /**
@@ -207,18 +214,7 @@ function createFilterSync(): FilterSyncReturn {
    * Useful for "Reset Filters" button
    */
   const clearAllFilters = (): void => {
-    const currentTab = params.tab;
-
-    // Clear all filter params
-    params.search = undefined;
-    params.fdr = undefined;
-    params.category = undefined;
-    params.cluster = undefined;
-
-    // Restore tab (was preserved before clearing)
-    if (currentTab) {
-      params.tab = currentTab;
-    }
+    setParams({ search: undefined, fdr: undefined, category: undefined, cluster: undefined });
   };
 
   return {
@@ -230,7 +226,6 @@ function createFilterSync(): FilterSyncReturn {
     setCategory,
     setCluster,
     clearAllFilters,
-    rawParams: params as Record<string, string | string[] | undefined>,
   };
 }
 
@@ -250,7 +245,11 @@ let filterSyncInstance: FilterSyncReturn | null = null;
 export function useFilterSync(): FilterSyncReturn {
   if (!filterSyncInstance) {
     filterSyncInstance = createFilterSync();
+    // Never removed: the instance outlives the component that asked for it first.
+    window.addEventListener('popstate', readUrl);
   }
+  // The router may have changed the address since the last page used this.
+  readUrl();
   return filterSyncInstance;
 }
 
@@ -259,6 +258,7 @@ export function useFilterSync(): FilterSyncReturn {
  * @internal
  */
 export function resetFilterSyncInstance(): void {
+  window.removeEventListener('popstate', readUrl);
   filterSyncInstance = null;
 }
 

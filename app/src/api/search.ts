@@ -69,23 +69,6 @@ export interface GeneSearchTreeNode {
   searchdist: number;
 }
 
-export interface InheritanceSearchParams {
-  tree?: boolean;
-  limit?: number;
-  offset?: number;
-}
-
-export interface InheritanceSearchTreeNode {
-  id?: string;
-  label?: string;
-  hpo_mode_of_inheritance_term?: string;
-  hpo_mode_of_inheritance_term_name?: string;
-  result?: string;
-  search?: string;
-  searchdist?: number;
-  [key: string]: unknown;
-}
-
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -169,24 +152,6 @@ export async function searchGene(
 ): Promise<GeneSearchTreeNode[] | Record<string, unknown>> {
   const path = `/api/search/gene/${encodeURIComponent(searchterm)}`;
   return apiClient.get<GeneSearchTreeNode[] | Record<string, unknown>>(path, {
-    ...config,
-    params: { ...(config?.params as object | undefined), ...params },
-  });
-}
-
-/**
- * GET /api/search/inheritance/<searchterm>
- * Mirrors api/endpoints/search_endpoints.R:271 (handler `@get inheritance/<searchterm>`).
- *
- * Fuzzy mode-of-inheritance search.
- */
-export async function searchInheritance(
-  searchterm: string,
-  params: InheritanceSearchParams = {},
-  config?: AxiosRequestConfig
-): Promise<InheritanceSearchTreeNode[] | Record<string, unknown>> {
-  const path = `/api/search/inheritance/${encodeURIComponent(searchterm)}`;
-  return apiClient.get<InheritanceSearchTreeNode[] | Record<string, unknown>>(path, {
     ...config,
     params: { ...(config?.params as object | undefined), ...params },
   });

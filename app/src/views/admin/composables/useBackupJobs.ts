@@ -3,6 +3,7 @@ import { ref, watch } from 'vue';
 import { createBackup, restoreBackup, deleteBackup } from '@/api/backup';
 import { useAsyncJob } from '@/composables/useAsyncJob';
 import { extractApiErrorMessage } from '@/utils/api-errors';
+import { unsuccessfulJobNotice } from '@/utils/jobStatus';
 import type { BackupItem } from './useBackupInventory';
 
 export interface UseBackupJobsOptions {
@@ -26,9 +27,7 @@ export function useBackupJobs(options: UseBackupJobsOptions) {
   const { onRefresh, onToast } = options;
 
   // Create job instances for backup and restore operations
-  const backupJob = useAsyncJob(
-    (jobId: string) => `/api/jobs/${encodeURIComponent(jobId)}/status`
-  );
+  const backupJob = useAsyncJob((jobId: string) => `/api/jobs/${encodeURIComponent(jobId)}/status`);
   const restoreJob = useAsyncJob(
     (jobId: string) => `/api/jobs/${encodeURIComponent(jobId)}/status`
   );
@@ -110,10 +109,10 @@ export function useBackupJobs(options: UseBackupJobsOptions) {
       if (newStatus === 'completed') {
         onToast?.('Backup created successfully', 'Success', 'success');
         onRefresh();
-      } else if (newStatus === 'failed') {
-        const errorMsg = backupJob.error.value || 'Backup failed';
-        onToast?.(errorMsg, 'Error', 'danger');
+        return;
       }
+      const notice = unsuccessfulJobNotice(backupJob, 'Backup failed');
+      if (notice) onToast?.(notice.message, notice.title, notice.variant);
     }
   );
 
@@ -128,9 +127,22 @@ export function useBackupJobs(options: UseBackupJobsOptions) {
           'success'
         );
         onRefresh();
-      } else if (newStatus === 'failed') {
-        const errorMsg = restoreJob.error.value || 'Restore failed';
-        onToast?.(errorMsg, 'Error', 'danger');
+        return;
+      }
+      const notice = unsuccessfulJobNotice(restoreJob, 'Restore failed');
+      if (!notice) return;
+      if (newStatus === 'unknown') {
+        // The job table is part of the database: a finished restore replaces it,
+        // and the restore job's own row can be gone with the old contents.
+        onToast?.(
+          'The restore can no longer be tracked. The restored database may not contain its job record. ' +
+            'Check the data manually before you start another restore.',
+          'Restore not confirmed',
+          'warning'
+        );
+        onRefresh();
+      } else {
+        onToast?.(notice.message, notice.title, notice.variant);
       }
     }
   );

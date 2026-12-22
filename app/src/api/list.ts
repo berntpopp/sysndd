@@ -65,19 +65,6 @@ export interface PhenotypeRow {
   HPO_term_synonyms?: string | null;
 }
 
-export interface InheritanceRow {
-  hpo_mode_of_inheritance_term: string;
-  /** R nests grouped values under this key — opaque to the client. */
-  values?: unknown;
-  [key: string]: unknown;
-}
-
-export interface VariationOntologyRow {
-  vario_id: string;
-  vario_name: string;
-  definition?: string | null;
-}
-
 // ---------------------------------------------------------------------------
 // Helpers — paginated form
 // ---------------------------------------------------------------------------
@@ -147,22 +134,6 @@ export async function listPhenotypesTree(config?: AxiosRequestConfig): Promise<T
 }
 
 /**
- * GET /api/list/inheritance?tree=FALSE
- * Mirrors api/endpoints/list_endpoints.R:156 (handler `@get inheritance`).
- *
- * Paginated raw mode-of-inheritance list.
- */
-export async function listInheritance(
-  params: ListPaginationParams = {},
-  config?: AxiosRequestConfig
-): Promise<PaginatedListResponse<InheritanceRow>> {
-  return apiClient.get<PaginatedListResponse<InheritanceRow>>('/api/list/inheritance', {
-    ...config,
-    params: { ...(config?.params as object | undefined), ...treeQuery(false), ...params },
-  });
-}
-
-/**
  * GET /api/list/inheritance?tree=TRUE
  *
  * Tree-formatted inheritance terms (id + label only).
@@ -172,25 +143,6 @@ export async function listInheritanceTree(config?: AxiosRequestConfig): Promise<
     ...config,
     params: { ...(config?.params as object | undefined), ...treeQuery(true) },
   });
-}
-
-/**
- * GET /api/list/variation_ontology?tree=FALSE
- * Mirrors api/endpoints/list_endpoints.R:221 (handler `@get variation_ontology`).
- *
- * Paginated raw variation-ontology list.
- */
-export async function listVariationOntology(
-  params: ListPaginationParams = {},
-  config?: AxiosRequestConfig
-): Promise<PaginatedListResponse<VariationOntologyRow>> {
-  return apiClient.get<PaginatedListResponse<VariationOntologyRow>>(
-    '/api/list/variation_ontology',
-    {
-      ...config,
-      params: { ...(config?.params as object | undefined), ...treeQuery(false), ...params },
-    }
-  );
 }
 
 /**

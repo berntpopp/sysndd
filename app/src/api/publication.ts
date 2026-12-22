@@ -61,25 +61,6 @@ export interface PublicationListResponse {
 // Types — PubTator
 // ---------------------------------------------------------------------------
 
-export interface PubtatorSearchParams {
-  current_page?: number | string;
-}
-
-export interface PubtatorSearchPmidsItem {
-  pmid: string;
-  title?: string;
-  [key: string]: unknown;
-}
-
-export interface PubtatorSearchResponse {
-  meta: {
-    perPage: number;
-    currentPage: number;
-    totalPages: number;
-  };
-  data: PubtatorSearchPmidsItem[];
-}
-
 export type PubtatorTableFormat = 'json' | 'xlsx';
 
 export interface PubtatorTableParams {
@@ -162,24 +143,6 @@ export interface PubtatorGenesResponse {
   data: PubtatorGeneRow[];
 }
 
-export interface PubtatorEnrichmentRefreshResponse {
-  job_id: string;
-  status: string;
-  job_status?: string;
-  status_url: string;
-}
-
-export interface PubtatorEnrichmentStatus {
-  available: boolean;
-  message?: string;
-  corpus_stats_id?: number;
-  ndd_corpus_size?: number;
-  total_corpus_size?: number;
-  total_is_fallback?: boolean;
-  genes_scored?: number;
-  refreshed_at?: string;
-}
-
 export interface PubtatorBackfillResponse {
   updated: number;
   total_null?: number;
@@ -251,22 +214,6 @@ export async function getPublicationStats(
 }
 
 /**
- * GET /api/publication/<pmid>
- * Mirrors api/endpoints/publication_endpoints.R:99 (handler `@get <pmid>`).
- *
- * Returns the publication metadata array for the PMID. The R handler strips
- * non-digits and prefixes `PMID:` server-side, so callers can pass either
- * `12345` or `PMID:12345`.
- */
-export async function getPublicationByPmid(
-  pmid: string,
-  config?: AxiosRequestConfig
-): Promise<PublicationRecord[]> {
-  const path = `/api/publication/${encodeURIComponent(pmid)}`;
-  return apiClient.get<PublicationRecord[]>(path, config);
-}
-
-/**
  * GET /api/publication/
  * Mirrors api/endpoints/publication_endpoints.R:228 (handler `@get /`).
  *
@@ -302,23 +249,6 @@ export async function listPublicationsXlsx(
 // ---------------------------------------------------------------------------
 // Helpers — PubTator
 // ---------------------------------------------------------------------------
-
-/**
- * GET /api/publication/pubtator/search
- * Mirrors api/endpoints/publication_endpoints.R:169 (handler `@get pubtator/search`).
- *
- * Queries the PubTator API for the canonical NDD search query (server-side
- * fixed string). Pagination: `current_page` 1-indexed.
- */
-export async function searchPubtator(
-  params: PubtatorSearchParams = {},
-  config?: AxiosRequestConfig
-): Promise<PubtatorSearchResponse> {
-  return apiClient.get<PubtatorSearchResponse>('/api/publication/pubtator/search', {
-    ...config,
-    params: { ...(config?.params as object | undefined), ...params },
-  });
-}
 
 /**
  * GET /api/publication/pubtator/table
@@ -366,21 +296,6 @@ export async function listPubtatorGenes(
     ...config,
     params: { ...(config?.params as object | undefined), ...params, format: 'json' },
   });
-}
-
-/**
- * GET /api/publication/pubtator/genes?format=xlsx
- */
-export async function listPubtatorGenesXlsx(
-  params: Omit<PubtatorGenesParams, 'format'> = {},
-  config?: AxiosRequestConfig
-): Promise<Blob> {
-  const response = await apiClient.raw.get<Blob>('/api/publication/pubtator/genes', {
-    ...config,
-    params: { ...(config?.params as object | undefined), ...params, format: 'xlsx' },
-    responseType: 'blob',
-  });
-  return response.data;
 }
 
 /**
@@ -451,40 +366,6 @@ export async function clearPubtatorCache(
   return apiClient.post<PubtatorClearCacheResponse>(
     '/api/publication/pubtator/clear-cache',
     undefined,
-    config
-  );
-}
-
-/**
- * POST /api/publication/pubtator/enrichment/refresh
- * Mirrors api/endpoints/publication_endpoints.R (handler `@post /pubtator/enrichment/refresh`).
- *
- * Admin: submits the durable `pubtator_enrichment_refresh` worker job that
- * normalizes raw NDD co-occurrence counts for research-popularity bias
- * (issue #175). Returns 202 with the job_id; poll the status_url.
- */
-export async function refreshPubtatorEnrichment(
-  config?: AxiosRequestConfig
-): Promise<PubtatorEnrichmentRefreshResponse> {
-  return apiClient.post<PubtatorEnrichmentRefreshResponse>(
-    '/api/publication/pubtator/enrichment/refresh',
-    undefined,
-    config
-  );
-}
-
-/**
- * GET /api/publication/pubtator/enrichment/status
- * Mirrors api/endpoints/publication_endpoints.R (handler `@get /pubtator/enrichment/status`).
- *
- * Public read: the current enrichment snapshot summary (corpus sizes, genes
- * scored, when it was computed).
- */
-export async function getPubtatorEnrichmentStatus(
-  config?: AxiosRequestConfig
-): Promise<PubtatorEnrichmentStatus> {
-  return apiClient.get<PubtatorEnrichmentStatus>(
-    '/api/publication/pubtator/enrichment/status',
     config
   );
 }

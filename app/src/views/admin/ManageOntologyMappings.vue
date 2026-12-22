@@ -170,7 +170,12 @@
               <template v-else-if="refreshJob.isLoading.value">Processing...</template>
             </BProgressBar>
           </BProgress>
-          <BAlert v-if="refreshJob.error.value" variant="danger" show class="mt-3 mb-0">
+          <BAlert
+            v-if="refreshJob.error.value"
+            :variant="refreshJob.status.value === 'failed' ? 'danger' : 'warning'"
+            show
+            class="mt-3 mb-0"
+          >
             <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true" />
             {{ refreshJob.error.value }}
           </BAlert>
@@ -243,7 +248,7 @@ onMounted(() => {
 watch(
   () => refreshJob.status.value,
   (nextStatus) => {
-    if (nextStatus === 'completed' || nextStatus === 'failed') {
+    if (!['idle', 'accepted', 'running'].includes(nextStatus)) {
       void loadStatus();
     }
   }

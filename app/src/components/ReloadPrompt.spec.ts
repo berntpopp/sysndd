@@ -38,6 +38,17 @@ vi.mock('virtual:pwa-register/vue', () => ({
   }),
 }));
 
+const chunkLoadFailure = ref<{ target: string } | null>(null);
+const reloadAfterChunkFailure = vi.fn();
+const dismissChunkFailure = vi.fn();
+vi.mock('@/pwa/chunkRecovery', () => ({
+  get chunkLoadFailure() {
+    return chunkLoadFailure;
+  },
+  reloadAfterChunkFailure: () => reloadAfterChunkFailure(),
+  dismissChunkFailure: () => dismissChunkFailure(),
+}));
+
 async function mountPrompt() {
   const router = createRouter({
     history: createWebHistory(),
@@ -66,6 +77,7 @@ describe('ReloadPrompt', () => {
     stop.mockReset();
     updateServiceWorker.mockReset();
     needRefresh.value = false;
+    chunkLoadFailure.value = null;
     offlineReady.value = false;
     registerOptions = undefined;
   });
@@ -96,6 +108,19 @@ describe('ReloadPrompt', () => {
 
     expect(wrapper.get('[role="status"]').text()).toContain('New SysNDD version available');
     expect(wrapper.get('button.btn-primary').text()).toBe('Update');
+  });
+
+  it('offers a reload when part of the app could not be loaded', async () => {
+    chunkLoadFailure.value = { target: '/Genes' };
+    needRefresh.value = true;
+    const { wrapper } = await mountPrompt();
+
+    expect(wrapper.findAll('.reload-prompt')).toHaveLength(1);
+    expect(wrapper.get('[role="alert"]').text()).toContain('Save your work');
+    await wrapper.get('button.btn-primary').trigger('click');
+    expect(reloadAfterChunkFailure).toHaveBeenCalledOnce();
+    await wrapper.get('button.btn-link').trigger('click');
+    expect(dismissChunkFailure).toHaveBeenCalledOnce();
   });
 
   it('offsets the fixed prompt above the fixed footer', () => {
