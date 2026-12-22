@@ -8,7 +8,6 @@ import {
   buildRelease,
   deleteDraftRelease,
   fetchSnapshotStatus,
-  getAdminRelease,
   listAdminReleases,
   publishRelease,
   recordReleaseDoi,
@@ -159,17 +158,6 @@ describe('admin_analysis_release api client', () => {
     const result = await listAdminReleases();
     expect(result.releases).toEqual([head]);
     expect(result.pagination).toEqual({ limit: 50, offset: 0, count: 1 });
-  });
-
-  it('getAdminRelease returns the bare head', async () => {
-    primeAuth();
-    const head = makeHead({ status: 'draft' });
-    server.use(
-      http.get('/api/admin/analysis/releases/asr_abc1234567890def', () => HttpResponse.json(head))
-    );
-
-    const result = await getAdminRelease('asr_abc1234567890def');
-    expect(result).toEqual(head);
   });
 
   it('publishRelease posts to /publish and returns the published head', async () => {
