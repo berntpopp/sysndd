@@ -115,14 +115,19 @@ svc_user_profile_update <- function(req, res) {
     error = function(e) list()
   )
 
+  if (!is.list(body)) body <- list()
+  for (field in c("email", "orcid")) {
+    if (!is.null(body[[field]]) && !(is.character(body[[field]]) && length(body[[field]]) == 1L)) {
+      res$status <- 400
+      return(list(error = sprintf("%s must be a single string value.", field)))
+    }
+  }
   new_email <- body$email
   new_orcid <- body$orcid
 
   # Track what will be updated
-
   updates <- list()
   updated_fields <- c()
-
 
   # Validate and prepare email update
   if (!is.null(new_email) && nchar(trimws(new_email)) > 0) {

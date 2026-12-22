@@ -166,6 +166,7 @@ test_that("cleared ORCIDs do not collide and duplicates are explained", {
   expect_true(is.na(account_stack_row(env, b)$orcid))
 
   expect_equal(save(a, list(orcid = "0000-0000-0000-0001"))$status, 200L)
+  expect_equal(save(a, list(orcid = c("a", "b")))$status, 400L)
   taken <- save(b, list(orcid = "0000-0000-0000-0001"))
   expect_equal(taken$status, 400L)
   expect_match(taken$body$error, "ORCID is already in use")
@@ -176,6 +177,14 @@ test_that("cleared ORCIDs do not collide and duplicates are explained", {
   )
   expect_equal(res$status, 400L)
   expect_match(body$error, "ORCID is already in use")
+
+  # The admin form clears the field with a JSON null.
+  res <- make_mock_res()
+  handler(env, "^#\\* @put update")(
+    admin_req(user_details = list(user_id = a, orcid = NULL, first_name = "Ada")), res
+  )
+  expect_equal(res$status, 200L)
+  expect_true(is.na(account_stack_row(env, a)$orcid))
 
   expect_error(
     handler(env, "^#\\* @put update")(
