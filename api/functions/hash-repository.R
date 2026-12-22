@@ -122,7 +122,12 @@ hash_create <- function(hash_value, json_text, endpoint) {
     )
   }
 
-  sql <- "INSERT INTO table_hash (hash_256, json_text, target_endpoint) VALUES (?, ?, ?)"
+  # Two requests can store the same new list at the same time; the second one
+  # keeps the row and renews it.
+  sql <- paste(
+    "INSERT INTO table_hash (hash_256, json_text, target_endpoint) VALUES (?, ?, ?)",
+    "ON DUPLICATE KEY UPDATE last_used_at = CURRENT_TIMESTAMP"
+  )
 
   db_execute_statement(sql, list(hash_value, json_text, endpoint))
 

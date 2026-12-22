@@ -193,5 +193,11 @@ test_that("reading a stored hash and posting it again both renew it", {
     expect_true(hash_exists("filterpaths"))
     expect_equal(as.integer(age()), 0L)
     expect_false(hash_exists("filterpaths-unknown"))
+
+    # two requests that both found the hash missing
+    make_old()
+    expect_equal(hash_create("filterpaths", "[]", "/api/gene"), "filterpaths")
+    expect_equal(as.integer(age()), 0L)
+    expect_equal(nrow(hash_find_by_value("filterpaths")), 1L)
   })
 })
