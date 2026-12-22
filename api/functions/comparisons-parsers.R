@@ -14,6 +14,17 @@
 #   - adapt_genemap2_for_comparisons(genemap2_data, phenotype_to_genes_path)
 #   - standardize_comparison_data(parsed_data, source_name, import_date)
 
+#' Read a source table with every column as text
+#'
+#' Guessed types damage identifiers: a PMID of 30000000 turns into "3e+07", a
+#' panel version of 8.10 into 8.1, and a mostly empty column into logical NA.
+read_comparison_table <- function(file_path, delim = ",") {
+  read_delim(
+    file_path, delim = delim, trim_ws = TRUE,
+    col_types = cols(.default = col_character()), show_col_types = FALSE
+  )
+}
+
 #' Parse Radboudumc PDF
 #'
 #' Parses the Radboudumc ID gene panel PDF to extract gene symbols and OMIM IDs.
@@ -82,7 +93,7 @@ parse_radboudumc_pdf <- function(file_path) {
 #'
 #' @export
 parse_gene2phenotype_csv <- function(file_path) {
-  data <- read_csv(file_path, show_col_types = FALSE)
+  data <- read_comparison_table(file_path)
 
   # G2P changed their column names in 2026:
   #   "confidence category" -> "confidence"
@@ -117,7 +128,7 @@ parse_gene2phenotype_csv <- function(file_path) {
 #'
 #' @export
 parse_panelapp_tsv <- function(file_path) {
-  data <- read_tsv(file_path, show_col_types = FALSE)
+  data <- read_comparison_table(file_path, delim = "\t")
 
   # Filter for genes only (not regions/STRs)
   result <- data %>%
@@ -147,21 +158,16 @@ parse_panelapp_tsv <- function(file_path) {
 #'
 #' @export
 parse_sfari_csv <- function(file_path) {
-  data <- read_csv(file_path, show_col_types = FALSE)
+  data <- read_comparison_table(file_path)
 
   result <- data %>%
     dplyr::select(
       gene_symbol = `gene-symbol`,
-      disease_ontology_name = syndromic,
-      disease_ontology_id = syndromic,
       category = `gene-score`
     ) %>%
     mutate(
       list = "sfari",
-      version = basename(file_path) %>% str_remove(pattern = "\\.csv$"),
-      category = as.character(category),
-      disease_ontology_id = as.character(disease_ontology_id),
-      disease_ontology_name = as.character(disease_ontology_name)
+      version = basename(file_path) %>% str_remove(pattern = "\\.csv$")
     )
 
   return(result)
@@ -217,35 +223,32 @@ NDD_GENEHUB_MISSENSE_URL <- "https://nddgenehub.org/files/Full-Missense-Table-Da
 #' @export
 ndd_genehub_category_lookup <- function(lof_path = NDD_GENEHUB_LOF_URL,
                                         missense_path = NDD_GENEHUB_MISSENSE_URL) {
+  # "Unclassified" is what a gene missing from both tables gets, so an
+  # unreadable table must fail the source instead of downgrading its genes.
+  read_tier_table <- function(path, required) {
+    data <- read_comparison_table(path)
+    if (nrow(data) == 0 || !all(required %in% colnames(data))) {
+      stop(sprintf("NDD GeneHub tier table is empty or lacks %s: %s",
+                   paste(required, collapse = "/"), path), call. = FALSE)
+    }
+    data
+  }
   tier_labels <- c("AR" = "AR", "1" = "Tier 1", "2" = "Tier 2", "3" = "Tier 3", "4" = "Tier 4")
-  lof <- tryCatch(read_csv(lof_path, show_col_types = FALSE), error = function(e) NULL)
-  missense <- tryCatch(read_csv(missense_path, show_col_types = FALSE), error = function(e) NULL)
 
-  lof_cat <- if (!is.null(lof) && all(c("Gene", "Tier") %in% colnames(lof))) {
-    lof %>%
-      dplyr::transmute(
-        gene_symbol = as.character(Gene),
-        category = unname(tier_labels[as.character(Tier)])
-      ) %>%
-      dplyr::filter(!is.na(category) & !is.na(gene_symbol))
-  } else {
-    tibble(gene_symbol = character(), category = character())
-  }
+  lof_cat <- read_tier_table(lof_path, c("Gene", "Tier")) %>%
+    dplyr::transmute(gene_symbol = Gene, category = unname(tier_labels[Tier])) %>%
+    dplyr::filter(!is.na(category) & !is.na(gene_symbol))
 
-  missense_cat <- if (!is.null(missense) && "Gene" %in% colnames(missense)) {
-    missense %>%
-      dplyr::transmute(gene_symbol = as.character(Gene), category = "Missense") %>%
-      dplyr::filter(!is.na(gene_symbol)) %>%
-      dplyr::anti_join(lof_cat, by = "gene_symbol")
-  } else {
-    tibble(gene_symbol = character(), category = character())
-  }
+  missense_cat <- read_tier_table(missense_path, "Gene") %>%
+    dplyr::transmute(gene_symbol = Gene, category = "Missense") %>%
+    dplyr::filter(!is.na(gene_symbol)) %>%
+    dplyr::anti_join(lof_cat, by = "gene_symbol")
 
   dplyr::bind_rows(lof_cat, missense_cat) %>% dplyr::distinct(gene_symbol, .keep_all = TRUE)
 }
 
 parse_ndd_genehub_csv <- function(file_path, category_lookup = NULL) {
-  data <- read_csv(file_path, show_col_types = FALSE)
+  data <- read_comparison_table(file_path)
 
   gene_col <- intersect(c("Gene Symbol", "Gene"), colnames(data))[1]
   if (is.na(gene_col)) {
@@ -330,13 +333,9 @@ parse_ndd_genehub_csv <- function(file_path, category_lookup = NULL) {
   # Category is the NDD GeneHub evidence tier (AR / Tier 1-4 / Missense), from the
   # tier tables; genes in neither table are "Unclassified".
   if (is.null(category_lookup)) {
-    category_lookup <- tryCatch(ndd_genehub_category_lookup(), error = function(e) NULL)
+    category_lookup <- ndd_genehub_category_lookup()
   }
-  if (!is.null(category_lookup) && nrow(category_lookup) > 0) {
-    base <- base %>% left_join(category_lookup, by = "gene_symbol")
-  } else {
-    base <- base %>% mutate(category = NA_character_)
-  }
+  base <- base %>% left_join(category_lookup, by = "gene_symbol")
 
   result <- base %>%
     mutate(
@@ -390,6 +389,62 @@ parse_orphanet_json <- function(file_path) {
   return(result)
 }
 
+# MONDO ids have seven digits. OMIM phenotype numbers have six, are often written
+# without a prefix, and must not be cut out of a longer number.
+PANELAPP_DISEASE_ID_PATTERN <- paste0(
+  "MONDO:\\s*[0-9]{7}(?![0-9])",
+  "|O?MIM[:#]?\\s*[1-6][0-9]{5}(?![0-9])",
+  "|(?<![0-9A-Za-z:.])[1-6][0-9]{5}(?![0-9])"
+)
+
+#' Split a PanelApp `Phenotypes` value into disease names and ids
+#'
+#' PanelApp separates diseases with ";", and each free-text entry may name an
+#' OMIM number, a MONDO id, both, several, or none. Text without an id keeps its
+#' row with a missing id.
+#'
+#' @param value One `Phenotypes` value (may be NA).
+#' @return Tibble `disease_ontology_name`, `disease_ontology_id`, at least one row.
+parse_panelapp_phenotypes <- function(value) {
+  clean_name <- function(x) {
+    x <- str_replace_all(x, "\\(\\s*\\)|\\[\\s*\\]", " ")
+    str_squish(str_replace_all(str_squish(x), "^[,;:/ ]+|[,;:/ ]+$", ""))
+  }
+  none <- tibble(disease_ontology_name = NA_character_, disease_ontology_id = NA_character_)
+
+  entries <- str_split(coalesce(value, ""), ";")[[1]]
+  rows <- lapply(entries, function(entry) {
+    # Literature references are numbers too, but not diseases.
+    entry <- str_replace_all(
+      entry, regex("\\(?\\bPMIDs?\\b:?[\\s0-9,:]*\\)?", ignore_case = TRUE), " "
+    )
+    ids <- str_extract_all(entry, PANELAPP_DISEASE_ID_PATTERN)[[1]]
+    texts <- vapply(str_split(entry, PANELAPP_DISEASE_ID_PATTERN)[[1]], clean_name, character(1))
+    if (length(ids) == 0) {
+      return(if (nzchar(texts[[1]])) {
+        tibble(disease_ontology_name = texts[[1]], disease_ontology_id = NA_character_)
+      })
+    }
+
+    # The name stands in front of its id. A directly following id, or one at the
+    # start of the entry, shares the neighbouring name.
+    trailing <- texts[[length(texts)]]
+    disease_names <- texts[-length(texts)]
+    disease_names[[length(ids)]] <- clean_name(paste(disease_names[[length(ids)]], trailing))
+    for (i in seq_along(disease_names)[-1]) {
+      if (!nzchar(disease_names[[i]])) disease_names[[i]] <- disease_names[[i - 1]]
+    }
+    is_mondo <- str_detect(ids, "^MONDO")
+    tibble(
+      disease_ontology_name = unname(na_if(disease_names, "")),
+      disease_ontology_id = paste0(ifelse(is_mondo, "MONDO:", "OMIM:"), str_extract(ids, "[0-9]+$"))
+    )
+  })
+
+  result <- dplyr::distinct(dplyr::bind_rows(rows))
+  if (nrow(result) == 0) none else result
+}
+
 #' Standardize Comparison Data
 #'
 #' Normalizes parsed data from any source to the common schema used in
@@ -433,7 +488,7 @@ standardize_comparison_data <- function(parsed_data, source_name, import_date) {
     "radboudumc_ID" = "gene,disease,category(implied)",
     "gene2phenotype" = "gene,disease,inheritance,category,pathogenicity",
     "panelapp" = "gene,disease(aggregated),inheritance(aggregated),category,pathogenicity(incomplete)",
-    "sfari" = "gene,disease,category",
+    "sfari" = "gene,category",
     "ndd_genehub" = "gene,phenotype,inheritance(derived),publication,category(implied)",
     "omim_ndd" = "gene(aggregated),disease,inheritance(aggregated),category(implied)",
     "orphanet_id" = "gene,disease,inheritance,category(implied),pathogenicity(low-resolution)",
@@ -479,36 +534,14 @@ standardize_comparison_data <- function(parsed_data, source_name, import_date) {
   # Handle panelapp OMIM/MONDO ID extraction
   if (source_name == "panelapp" && "disease_ontology" %in% colnames(result)) {
     result <- result %>%
+      dplyr::select(-any_of(c("disease_ontology_id", "disease_ontology_name"))) %>%
       mutate(
-        disease_ontology = str_replace_all(disease_ontology, "(?<=[1-9][0-9]{5})", ";"),
-        disease_ontology = str_replace_all(disease_ontology, "(?=[1-9][0-9]{5})", "OMIM:"),
-        disease_ontology = str_replace_all(disease_ontology, "OMIM:OMIM:", "OMIM:"),
-        disease_ontology = str_replace_all(disease_ontology, ";;", ";"),
-        disease_ontology = str_replace_all(disease_ontology, "; ", ";"),
-        disease_ontology = str_replace(disease_ontology, ";$", ""),
+        disease = lapply(disease_ontology, parse_panelapp_phenotypes),
+        category = as.character(category),
+        version = as.character(version),
         publication_id = str_replace_all(publication_id, ";", ",")
       ) %>%
-      separate_rows(disease_ontology, sep = ";") %>%
-      separate(disease_ontology, c("disease_ontology_name", "disease_ontology_id"),
-               sep = "(?=OMIM:|MONDO:)", fill = "right") %>%
-      mutate(
-        disease_ontology_name = str_squish(disease_ontology_name),
-        disease_ontology_id = str_squish(disease_ontology_id),
-        disease_ontology_name = str_replace(disease_ontology_name, ",$", "")
-      ) %>%
-      {
-        # Guard rowwise operations against empty tibble
-        if (nrow(.) > 0) {
-          rowwise(.) %>%
-            mutate(
-              category = toString(category),
-              version = toString(version)
-            ) %>%
-            ungroup()
-        } else {
-          .
-        }
-      }
+      tidyr::unnest(disease)
   }
 
   # Select only expected columns in order

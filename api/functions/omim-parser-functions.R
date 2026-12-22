@@ -19,6 +19,26 @@
 require(dplyr)
 require(readr)
 
+#' Read a tab-separated OMIM/HPO file whose comment lines start with "#"
+#'
+#' Only whole lines are comments. readr's `comment` argument also cuts a line at
+#' a "#" inside a field (e.g. "breakpoint #2"), losing every column after it.
+#' Quotes are ordinary characters in these files, and all columns stay text.
+#'
+#' @param path File path.
+#' @param col_names Column names, or FALSE for X1, X2, ...
+#' @return Tibble of character columns.
+read_omim_table <- function(path, col_names) {
+  lines <- readr::read_lines(path, progress = FALSE)
+  lines <- lines[!startsWith(lines, "#") & nzchar(lines)]
+  readr::read_tsv(
+    I(paste0(lines, "\n", collapse = "")),
+    col_names = col_names,
+    col_types = readr::cols(.default = readr::col_character()),
+    na = c("", "NA"), quote = "", progress = FALSE, show_col_types = FALSE
+  )
+}
+
 #' Parse genemap2.txt file from OMIM
 #'
 #' Reads and parses the genemap2.txt file, extracting disease names, MIM numbers,
@@ -66,13 +86,7 @@ require(readr)
 #'
 #' @export
 parse_genemap2 <- function(genemap2_path) {
-  # Read genemap2.txt (skip comment lines)
-  raw_data <- readr::read_tsv(
-    genemap2_path,
-    col_names = FALSE,
-    comment = "#",
-    show_col_types = FALSE
-  )
+  raw_data <- read_omim_table(genemap2_path, col_names = FALSE)
 
   # Defensive column count check
   if (ncol(raw_data) != 14) {
@@ -205,24 +219,12 @@ parse_genemap2 <- function(genemap2_path) {
 #'
 #' @export
 parse_mim2gene <- function(file_path, include_moved_removed = TRUE) {
-  # Read tab-delimited file, skipping comment lines
-  mim_data <- readr::read_delim(
+  mim_data <- read_omim_table(
     file_path,
-    delim = "\t",
-    comment = "#",
     col_names = c(
       "mim_number", "mim_entry_type", "entrez_gene_id",
       "gene_symbol", "ensembl_gene_id"
-    ),
-    col_types = readr::cols(
-      mim_number = readr::col_character(),
-      mim_entry_type = readr::col_character(),
-      entrez_gene_id = readr::col_character(),
-      gene_symbol = readr::col_character(),
-      ensembl_gene_id = readr::col_character()
-    ),
-    na = c("", "NA"),
-    show_col_types = FALSE
+    )
   )
 
   # Filter for phenotype entries (and optionally moved/removed)

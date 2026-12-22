@@ -345,7 +345,8 @@ test_that("parse_ndd_genehub_csv drops rows with blank gene symbol", {
   fixture <- file.path(api_dir, "tests/testthat/fixtures/ndd_genehub_test.csv")
   skip_if_not(file.exists(fixture), "geisinger DBD fixture not found")
 
-  result <- parse_ndd_genehub_csv(fixture)
+  tiers <- tibble::tibble(gene_symbol = "ADNP", category = "Tier 1")
+  result <- parse_ndd_genehub_csv(fixture, category_lookup = tiers)
   expect_false(any(is.na(result$gene_symbol) | result$gene_symbol == ""))
 })
 
@@ -393,26 +394,6 @@ test_that("parse_gene2phenotype_csv extracts correct columns", {
   # expect_true("gene_symbol" %in% colnames(result))
   # expect_true("list" %in% colnames(result))
   # expect_equal(unique(result$list), "gene2phenotype")
-})
-
-# ============================================================================
-# parse_sfari_csv() Tests
-# ============================================================================
-
-test_that("parse_sfari_csv sets list name correctly", {
-  skip("Requires SFARI test fixture file")
-
-  # This test would validate list = "sfari" is set
-})
-
-# ============================================================================
-# parse_panelapp_tsv() Tests
-# ============================================================================
-
-test_that("parse_panelapp_tsv filters for gene entities only", {
-  skip("Requires PanelApp test fixture file")
-
-  # This test would validate Entity type == "gene" filter
 })
 
 # ============================================================================

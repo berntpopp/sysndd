@@ -3,8 +3,8 @@
 # OMIM/HPO acquisition: credentials + downloads for genemap2.txt, mim2gene.txt,
 # phenotype.hpoa, and phenotype_to_genes.txt. Extracted from omim-functions.R
 # (WP #346, Wave 4 Task 10) to keep both files under the 600-line soft
-# ceiling; behavior, TTL caching, retry/timeout, and OMIM_DOWNLOAD_KEY
-# secrecy are unchanged.
+# ceiling; files are
+# validated before they replace a cached one (import-guards.R).
 #
 # Provides:
 # - get_omim_download_key(): reads OMIM_DOWNLOAD_KEY from the environment
@@ -71,28 +71,13 @@ download_mim2gene <- function(output_path = "data/", force = FALSE, max_age_days
   current_date <- format(Sys.Date(), "%Y-%m-%d")
   output_file <- paste0(output_path, "mim2gene.", current_date, ".txt")
 
-  # Ensure output directory exists
-  if (!dir_exists(output_path)) {
-    dir_create(output_path)
-  }
-
-  response <- request(url) %>%
-    req_retry(
-      max_tries = 3,
-      max_seconds = 60,
-      backoff = ~ 2^.x
-    ) %>%
-    req_timeout(30) %>%
-    req_perform()
-
-  if (resp_status(response) != 200) {
-    stop(sprintf("Failed to download mim2gene.txt: HTTP %d", resp_status(response)))
-  }
-
-  # Write to file
-  writeBin(resp_body_raw(response), output_file)
-
-  message(sprintf("[OMIM] Downloaded mim2gene.txt to %s", output_file))
+  import_download_file(
+    url, output_file,
+    label = "mim2gene.txt", provider = "omim",
+    validate_fn = function(path) {
+      import_validate_table_file(path, "mim2gene", min_columns = 5L, pattern = "^# ?MIM Number")
+    }
+  )
 
   return(output_file)
 }
@@ -192,28 +177,13 @@ download_genemap2 <- function(output_path = "data/", force = FALSE, max_age_days
   current_date <- format(Sys.Date(), "%Y-%m-%d")
   output_file <- paste0(output_path, "genemap2.", current_date, ".txt")
 
-  # Ensure output directory exists
-  if (!dir_exists(output_path)) {
-    dir_create(output_path)
-  }
-
-  response <- request(url) %>%
-    req_retry(
-      max_tries = 3,
-      max_seconds = 60,
-      backoff = ~ 2^.x
-    ) %>%
-    req_timeout(30) %>%
-    req_perform()
-
-  if (resp_status(response) != 200) {
-    stop(sprintf("Failed to download genemap2.txt: HTTP %d", resp_status(response)))
-  }
-
-  # Write to file
-  writeBin(resp_body_raw(response), output_file)
-
-  message(sprintf("[OMIM] Downloaded genemap2.txt to %s", output_file))
+  import_download_file(
+    url, output_file,
+    label = "genemap2.txt", provider = "omim",
+    validate_fn = function(path) {
+      import_validate_table_file(path, "genemap2", min_columns = 13L)
+    }
+  )
 
   return(output_file)
 }
@@ -271,28 +241,13 @@ download_hpoa <- function(url, output_path = "data/", force = FALSE, max_age_day
   current_date <- format(Sys.Date(), "%Y-%m-%d")
   output_file <- paste0(output_path, "phenotype_hpoa.", current_date, ".txt")
 
-  # Ensure output directory exists
-  if (!dir_exists(output_path)) {
-    dir_create(output_path)
-  }
-
-  response <- request(url) %>%
-    req_retry(
-      max_tries = 3,
-      max_seconds = 60,
-      backoff = ~ 2^.x
-    ) %>%
-    req_timeout(30) %>%
-    req_perform()
-
-  if (resp_status(response) != 200) {
-    stop(sprintf("Failed to download phenotype.hpoa: HTTP %d", resp_status(response)))
-  }
-
-  # Write to file
-  writeBin(resp_body_raw(response), output_file)
-
-  message(sprintf("[HPO] Downloaded phenotype.hpoa to %s", output_file))
+  import_download_file(
+    url, output_file,
+    label = "phenotype.hpoa", provider = "hpo",
+    validate_fn = function(path) {
+      import_validate_table_file(path, "phenotype_hpoa", min_columns = 10L)
+    }
+  )
 
   return(output_file)
 }
@@ -353,31 +308,13 @@ download_phenotype_to_genes <- function(
   current_date <- format(Sys.Date(), "%Y-%m-%d")
   output_file <- paste0(output_path, "phenotype_to_genes.", current_date, ".txt")
 
-  # Ensure output directory exists
-  if (!dir_exists(output_path)) {
-    dir_create(output_path)
-  }
-
-  response <- request(url) %>%
-    req_retry(
-      max_tries = 3,
-      max_seconds = 60,
-      backoff = ~ 2^.x
-    ) %>%
-    req_timeout(30) %>%
-    req_perform()
-
-  if (resp_status(response) != 200) {
-    stop(sprintf(
-      "Failed to download phenotype_to_genes.txt: HTTP %d",
-      resp_status(response)
-    ))
-  }
-
-  # Write to file
-  writeBin(resp_body_raw(response), output_file)
-
-  message(sprintf("[HPO] Downloaded phenotype_to_genes.txt to %s", output_file))
+  import_download_file(
+    url, output_file,
+    label = "phenotype_to_genes.txt", provider = "hpo",
+    validate_fn = function(path) {
+      import_validate_table_file(path, "phenotype_to_genes", min_columns = 5L)
+    }
+  )
 
   return(output_file)
 }

@@ -36,6 +36,18 @@ for (.omim_i in seq_len(sys.nframe())) {
   }
 }
 
+if (!exists("import_download_file", mode = "function")) {
+  for (.omim_guards_path in c(
+    if (!is.null(.omim_self_dir)) file.path(.omim_self_dir, "import-guards.R"),
+    "functions/import-guards.R",
+    "/app/functions/import-guards.R")) {
+    if (file.exists(.omim_guards_path)) {
+      source(.omim_guards_path, local = FALSE)
+      break
+    }
+  }
+}
+
 if (!exists("download_genemap2", mode = "function")) {
   for (.omim_download_path in c(
     if (!is.null(.omim_self_dir)) file.path(.omim_self_dir, "omim-download-functions.R"),
