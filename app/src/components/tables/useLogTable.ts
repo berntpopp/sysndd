@@ -5,7 +5,7 @@
 // LogFilterToolbar.vue). Loading, cursor pagination, filters and URL sync come
 // from useCursorTable.
 
-import { computed, onMounted, ref } from 'vue';
+import { computed, ref } from 'vue';
 // Import composables from the barrel so view specs that mock '@/composables'
 // (e.g. TablesLogs.spec.ts) intercept these the same way the SFC did.
 import { useToast, useColorAndSymbols, useText } from '@/composables';
@@ -27,7 +27,6 @@ import {
   deleteLogs as deleteLogsApi,
   type LogListResponse,
 } from '@/api/logging';
-import { listUsersByRole } from '@/api/user';
 import { createTableRequestCoordinator } from '@/utils/tableRequestCoordinator';
 import {
   LOG_TABLE_FIELDS,
@@ -56,7 +55,6 @@ export function createEmptyLogFilter(): LogFilter {
     address: { content: null, join_char: null, operator: 'contains' },
     agent: { content: null, join_char: null, operator: 'contains' },
     host: { content: null, join_char: null, operator: 'contains' },
-    user: { content: null, join_char: null, operator: 'contains' },
     request_method: { content: null, join_char: ',', operator: 'contains' },
     path: { content: null, join_char: ',', operator: 'contains' },
     query: { content: null, join_char: null, operator: 'contains' },
@@ -87,7 +85,6 @@ export function useLogTable(props: UseLogTableProps) {
   const text = useText();
 
   // ── Local state (was data()) ─────────────────────────────────────────────
-  const user_options = ref<Array<{ value: string; text: string }>>([]);
   const method_options = LOG_METHOD_OPTIONS;
   const showLogDetail = ref(false);
   const selectedLog = ref<LogRow | null>(null);
@@ -99,9 +96,9 @@ export function useLogTable(props: UseLogTableProps) {
   const showDeleteModal = ref(false);
   const deleteMode = ref('all'); // 'all', '3', '7', '14', '30' (days)
   const isDeleting = ref(false);
-  // Large exports are gated behind a confirmation modal (replaces window.confirm).
+  // The API writes at most this many rows; the user confirms a shortened export.
+  const MAX_EXPORT_ROWS = 10000;
   const showExportModal = ref(false);
-  const LARGE_EXPORT_THRESHOLD = 30000;
 
   const table = useCursorTable<LogFilter, LogListResponse>({
     inputs: props,
@@ -127,7 +124,11 @@ export function useLogTable(props: UseLogTableProps) {
         listLogsXlsx({ page_after: 0, page_size: 'all', filter: filterString, sort: sortString }),
       filename: () => `sysndd_audit_logs_${new Date().toISOString().split('T')[0]}.xlsx`,
       onSuccess: () =>
-        makeToast(`Exported ${totalRows.value} log entries`, 'Export Complete', 'success'),
+        makeToast(
+          `Exported ${Math.min(totalRows.value, MAX_EXPORT_ROWS).toLocaleString()} log entries`,
+          'Export Complete',
+          'success'
+        ),
       errorTitle: 'Export failed',
     },
   });
@@ -155,9 +156,6 @@ export function useLogTable(props: UseLogTableProps) {
     const filters: Array<{ key: string; label: string; value: string }> = [];
     if (filter.value.any.content) {
       filters.push({ key: 'any', label: 'Search', value: filter.value.any.content });
-    }
-    if (filter.value.user.content) {
-      filters.push({ key: 'user', label: 'User', value: filter.value.user.content });
     }
     if (filter.value.request_method.content) {
       filters.push({
@@ -200,30 +198,17 @@ export function useLogTable(props: UseLogTableProps) {
     }
   }
 
-  async function loadUserList(): Promise<void> {
-    try {
-      const data = await listUsersByRole();
-      user_options.value = data.map((item: { user_name: string; user_role: string }) => ({
-        value: item.user_name,
-        text: `${item.user_name} (${item.user_role})`,
-      }));
-    } catch (_e) {
-      makeToast('Failed to load user list', 'Error', 'danger');
-    }
-  }
-
-  // Entry point bound to the toolbar's export button. Large exports open a
-  // confirmation modal (the app's modal language) before downloading; smaller
-  // exports proceed directly.
+  // Entry point bound to the toolbar's export button. An export that cannot hold
+  // every matching row opens a confirmation modal first.
   function requestExcel(): void | Promise<void> {
-    if (totalRows.value > LARGE_EXPORT_THRESHOLD) {
+    if (totalRows.value > MAX_EXPORT_ROWS) {
       showExportModal.value = true;
       return undefined;
     }
     return doExportExcel();
   }
 
-  // Confirmed by the export modal (or reached directly for small exports).
+  // Confirmed by the export modal (or reached directly for complete exports).
   function doExportExcel(): Promise<void> {
     showExportModal.value = false;
     return table.requestExcel();
@@ -279,17 +264,12 @@ export function useLogTable(props: UseLogTableProps) {
     }
   }
 
-  onMounted(() => {
-    void loadUserList();
-  });
-
   return {
     // composable passthroughs (spread for template/vm access parity)
     ...colorAndSymbols,
     ...text,
     ...table,
     // local state
-    user_options,
     method_options,
     status_options,
     mobileSortOptions,
@@ -302,6 +282,7 @@ export function useLogTable(props: UseLogTableProps) {
     deleteMode,
     isDeleting,
     showExportModal,
+    MAX_EXPORT_ROWS,
     // computed
     mobileSortValue,
     canNavigatePrev,
@@ -314,7 +295,6 @@ export function useLogTable(props: UseLogTableProps) {
     handleRowClick,
     navigateToPreviousLog,
     navigateToNextLog,
-    loadUserList,
     requestExcel,
     doExportExcel,
     truncate,

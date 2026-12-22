@@ -31,6 +31,11 @@ describe('tableRouteProps', () => {
     });
   });
 
+  it.each(['0', '-5', '2.5', '1e9', 'all'])('ignores the unusable page size %s', (value) => {
+    const { pageSizeInput } = tableRouteProps(router.resolve(`/Table?page_size=${value}`));
+    expect(pageSizeInput).toBeUndefined();
+  });
+
   it('takes the first of a repeated parameter', () => {
     expect(tableRouteProps(router.resolve('/Table?sort=a&sort=b')).sortInput).toBe('a');
   });

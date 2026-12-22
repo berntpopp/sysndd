@@ -4,7 +4,6 @@
  *
  * Four authed endpoints now route through `apiClient.raw.*`:
  *
- *   - GET    /api/user/list   (`loadUserList`)
  *   - GET    /api/logs/       (`doLoadData` — main table)
  *   - GET    /api/logs/       (`requestExcel` — blob response)
  *   - DELETE /api/logs/       (`deleteLogs`)
@@ -65,13 +64,12 @@ vi.mock('@/composables', async () => {
 });
 
 interface LogsVm {
-  loadUserList: () => Promise<void>;
   doLoadData: () => Promise<void>;
   requestExcel: () => Promise<void>;
   deleteLogs: () => Promise<void>;
   deleteMode: string;
   totalRows: number;
-  user_options: unknown[];
+  showExportModal: boolean;
   isBusy: boolean;
   isInitializing: boolean;
   sort: string;
@@ -139,31 +137,10 @@ afterEach(() => {
 });
 
 describe('TablesLogs — v11.0 closeout F2b apiClient migration', () => {
-  it('loadUserList issues GET /api/user/list with the Bearer header', async () => {
-    primeAuth('logs-users-token');
-
-    server.use(
-      http.get('/api/user/list', ({ request }) => {
-        expectBearerHeader(request, 'logs-users-token');
-        return HttpResponse.json([{ user_name: 'alice', user_role: 'Administrator' }]);
-      }),
-      http.get('/api/logs/', () =>
-        HttpResponse.json({ data: [], meta: [{ totalItems: 0, currentPage: 1, totalPages: 1 }] })
-      )
-    );
-
-    const wrapper = await mountTable();
-    const vm = wrapper.vm as unknown as LogsVm;
-    await vm.loadUserList();
-    await flushPromises();
-    expect(vm.user_options).toEqual([{ value: 'alice', text: 'alice (Administrator)' }]);
-  });
-
   it('doLoadData issues GET /api/logs/ with the Bearer header', async () => {
     primeAuth('logs-data-token');
 
     server.use(
-      http.get('/api/user/list', () => HttpResponse.json([])),
       http.get('/api/logs/', ({ request }) => {
         expectBearerHeader(request, 'logs-data-token');
         return HttpResponse.json({
@@ -193,7 +170,6 @@ describe('TablesLogs — v11.0 closeout F2b apiClient migration', () => {
     primeAuth('logs-loading-token');
 
     server.use(
-      http.get('/api/user/list', () => HttpResponse.json([])),
       http.get('/api/logs/', () =>
         HttpResponse.json({ data: [], meta: [{ totalItems: 0, currentPage: 1, totalPages: 1 }] })
       )
@@ -248,7 +224,6 @@ describe('TablesLogs — v11.0 closeout F2b apiClient migration', () => {
 
     let sawBearer = false;
     server.use(
-      http.get('/api/user/list', () => HttpResponse.json([])),
       http.get('/api/logs/', ({ request }) => {
         const url = new URL(request.url);
         // The excel path passes `format=xlsx`; the data path does not.
@@ -277,14 +252,31 @@ describe('TablesLogs — v11.0 closeout F2b apiClient migration', () => {
     expect(sawBearer).toBe(true);
   });
 
+  it('says when an export cannot hold every matching row', async () => {
+    primeAuth('logs-large-export-token');
+    server.use(
+      http.get('/api/logs/', () => HttpResponse.json({ data: [], meta: [{ totalItems: 0 }] }))
+    );
+    const wrapper = await mountTable();
+    const vm = wrapper.vm as unknown as LogsVm;
+
+    // The API ends an export after 10,000 rows.
+    vm.totalRows = 12345;
+    await vm.requestExcel();
+    expect(vm.showExportModal).toBe(true);
+    await flushPromises();
+    expect(wrapper.html()).toContain('at most 10,000 rows');
+  });
+
   it('deleteLogs issues DELETE /api/logs/ with the Bearer header', async () => {
     primeAuth('logs-delete-token');
 
     let sawBearer = false;
     server.use(
-      http.get('/api/user/list', () => HttpResponse.json([])),
       http.delete('/api/logs/', ({ request }) => {
         expectBearerHeader(request, 'logs-delete-token');
+        // The API refuses a request that does not say which entries to delete.
+        expect(new URL(request.url).searchParams.get('older_than_days')).toBe('0');
         sawBearer = true;
         return HttpResponse.json({ deleted_count: 3 });
       }),
@@ -310,7 +302,6 @@ describe('TablesLogs — v11.0 closeout F2b apiClient migration', () => {
     });
 
     server.use(
-      http.get('/api/user/list', () => HttpResponse.json([])),
       http.get('/api/logs/', async () => {
         await logsReady;
         return HttpResponse.json({
@@ -358,7 +349,6 @@ describe('TablesLogs — v11.0 closeout F2b apiClient migration', () => {
     primeAuth('logs-url-failure-token');
 
     server.use(
-      http.get('/api/user/list', () => HttpResponse.json([])),
       http.get('/api/logs/', () => HttpResponse.json({ error: 'INVALID_FILTER' }, { status: 400 }))
     );
 

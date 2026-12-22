@@ -218,7 +218,6 @@ const mobileFilterFields: Array<{ key: keyof LogFilter & string; label: string }
   { key: 'address', label: 'IP address' },
   { key: 'agent', label: 'Agent' },
   { key: 'host', label: 'Host' },
-  { key: 'user', label: 'User' },
   { key: 'query', label: 'Query' },
   { key: 'post', label: 'POST body' },
   { key: 'duration', label: 'Duration' },
