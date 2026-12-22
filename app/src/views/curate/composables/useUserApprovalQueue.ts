@@ -32,6 +32,8 @@ import {
   getUserTable,
 } from '@/api/user';
 import type { UserTableRow } from '@/api/user';
+import { unwrapScalar } from '@/utils/apiUtils';
+import { approvalMailWarning, mailFailed } from '@/utils/mailNotice';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -256,16 +258,23 @@ export function useUserApprovalQueue(options: UseUserApprovalQueueOptions = {}) 
 
   /** Resolves true when the decision was saved; a failure is reported here. */
   async function handleUserApproval(userId: number, approved: boolean): Promise<boolean> {
+    let result;
     try {
-      await apiApproveUser(userId, { status_approval: approved });
+      result = await apiApproveUser(userId, { status_approval: approved });
     } catch (e) {
       onToast?.(e, 'Error', 'danger');
       onAnnounce?.('Error approving user', 'assertive');
       return false;
     }
-    const message = approved ? 'User approved successfully.' : 'User application rejected.';
-    onToast?.(message, 'Success', approved ? 'success' : 'info');
-    onAnnounce?.(message);
+    if (mailFailed(result)) {
+      const message = approvalMailWarning([unwrapScalar(result.user_name) ?? 'the user']);
+      onToast?.(message, 'Approved, but email not sent', 'warning', false);
+      onAnnounce?.(message, 'assertive');
+    } else {
+      const message = approved ? 'User approved successfully.' : 'User application rejected.';
+      onToast?.(message, 'Success', approved ? 'success' : 'info');
+      onAnnounce?.(message);
+    }
     // The modal closes at once instead of waiting for the table reload.
     void loadUserTableData();
     return true;
@@ -300,7 +309,8 @@ export function useUserApprovalQueue(options: UseUserApprovalQueueOptions = {}) 
     }
   }
 
-  const confirmApprove = () => decide(showApproveModal, (_user, id) => handleUserApproval(id, true));
+  const confirmApprove = () =>
+    decide(showApproveModal, (_user, id) => handleUserApproval(id, true));
   const confirmReject = () => decide(showRejectModal, (_user, id) => handleUserApproval(id, false));
 
   // Role assignment MUST be persisted before the approval call: approving
