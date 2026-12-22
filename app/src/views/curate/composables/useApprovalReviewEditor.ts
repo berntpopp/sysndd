@@ -17,6 +17,7 @@ import {
   sanitizePMID as sanitizeInput,
 } from '@/composables/review/useReviewHelpers';
 import Review from '@/assets/js/classes/submission/submissionReview';
+import { isOutdatedRecordError } from '@/utils/api-errors';
 import {
   hasReviewSnapshotChanges,
   type ReviewLoadedSnapshot,
@@ -120,6 +121,8 @@ export function useApprovalReviewEditor(options: ApprovalEditorOptions) {
     } catch (e) {
       makeToast(e, 'Error', 'danger');
       announce('Error submitting review', 'assertive');
+      // The editor keeps the text; the queue behind it shows the current state.
+      if (isOutdatedRecordError(e)) void onSaved();
       return;
     }
     const message = 'The new review for this entity has been submitted successfully.';

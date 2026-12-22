@@ -14,6 +14,7 @@ import { server } from '@/test-utils/mocks/server';
 import { primeAuth } from '@/test-utils/primeAuth';
 import { buttonIn, dialog, flowStubs, recordWrites } from '@/test-utils/curationFlow';
 import { useAuth } from '@/composables/useAuth';
+import { extractApiErrorMessage } from '@/utils/api-errors';
 import Review from './Review.vue';
 
 const makeToast = vi.fn();
@@ -307,6 +308,61 @@ describe('re-review page flows', () => {
       expect(toasts('success')).toHaveLength(1);
     }
   );
+
+  /** The queue answers once, then fails. */
+  function serveQueueOnce() {
+    let calls = 0;
+    serveReads([], () => {
+      calls += 1;
+      return calls === 1
+        ? HttpResponse.json([row(1), row(2)])
+        : HttpResponse.json({} as never, { status: 503 });
+    });
+    return () => calls;
+  }
+  const listed = () =>
+    (wrapper.vm as unknown as { items: ReturnType<typeof row>[] }).items.map(
+      (item) => item.re_review_entity_id
+    );
+
+  it.each([
+    ['info-submit', 'submit-modal'],
+    ['info-refuse', 'refuse-modal'],
+    ['info-approve', 'approve-modal'],
+  ])('%s takes the finished row off the list even when it cannot reload', async (event, id) => {
+    serveQueueOnce();
+    recordWrites();
+    wrapper = await mountPage();
+    queue(wrapper).$emit(event, row(1));
+    await flushRequests();
+    if (id === 'approve-modal') {
+      await dialog(wrapper, id)!.find('#approveReviewSwitch').setValue(true);
+    }
+    await dialog(wrapper, id)!.find('[data-role="ok"]').trigger('click');
+    await flushRequests();
+
+    expect(dialog(wrapper, id)).toBeUndefined();
+    expect(listed()).toEqual([702]);
+  });
+
+  it('explains a refused approval, closes the dialog and reloads, but keeps the row', async () => {
+    // The re-review itself may still be open: only the reload can tell.
+    const reason = 'The review (101) was already dismissed.';
+    const calls = serveQueueOnce();
+    recordWrites(() => ({ status: 409, json: { title: 'Conflict', detail: reason } }));
+    wrapper = await mountPage();
+    queue(wrapper).$emit('info-approve', row(1));
+    await flushRequests();
+    await dialog(wrapper, 'approve-modal')!.find('#approveReviewSwitch').setValue(true);
+    await dialog(wrapper, 'approve-modal')!.find('[data-role="ok"]').trigger('click');
+    await flushRequests();
+
+    expect(extractApiErrorMessage(toasts('danger')[0][0], '')).toBe(reason);
+    expect(toasts('success')).toHaveLength(0);
+    expect(dialog(wrapper, 'approve-modal')).toBeUndefined();
+    expect(calls()).toBe(2);
+    expect(listed()).toEqual([701, 702]);
+  });
 
   it('does not say the batch application was sent when it failed', async () => {
     serveReads();

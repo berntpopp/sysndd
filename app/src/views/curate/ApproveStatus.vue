@@ -79,6 +79,7 @@ import AriaLiveRegion from '@/components/accessibility/AriaLiveRegion.vue';
 import ConfirmDiscardDialog from '@/components/ui/ConfirmDiscardDialog.vue';
 import ApprovalTableView from '@/components/ApprovalTableView.vue';
 import type { ModalHideEvent } from '@/utils/modalEvents';
+import { createFormLoadOwner } from './composables/formLoadOwnership';
 import { useApprovalConfirm } from './composables/useApprovalConfirm';
 import { useApprovalStatusEditor } from './composables/useApprovalStatusEditor';
 import { useEditorDiscardGuard } from './composables/useEditorDiscardGuard';
@@ -114,6 +115,7 @@ const approveModal = reactive({
   title: '',
   hasDuplicates: false,
   statusId: null as number | null,
+  entityId: null as number | null,
 });
 const dismissModal = reactive({ id: 'dismiss-modal', title: '', statusId: null as number | null });
 const statusModal = reactive({ id: 'status-modal', title: '' });
@@ -168,26 +170,38 @@ async function loadStatusList(): Promise<void> {
     makeToast(e, 'Error', 'danger');
   }
 }
+const queueRequest = createFormLoadOwner();
 async function loadStatusTableData(): Promise<void> {
+  const request = queueRequest.begin();
   isBusy.value = true;
   try {
     const r = await ax().get(`${apiBase()}/api/status`);
+    if (!request.isCurrent()) return;
     items_StatusTable.value = r.data;
     totalRows.value = r.data.length;
   } catch (e) {
-    makeToast(e, 'Error', 'danger');
+    if (request.isCurrent()) makeToast(e, 'Error', 'danger');
   } finally {
-    uiStore.requestScrollbarUpdate();
-    isBusy.value = false;
-    loading_status_approve.value = false;
+    if (request.isCurrent()) {
+      uiStore.requestScrollbarUpdate();
+      isBusy.value = false;
+      loading_status_approve.value = false;
+      queueRequest.finish(request);
+    }
   }
 }
+function removeRows(isDecided: (row: Record<string, unknown>) => boolean): void {
+  items_StatusTable.value = items_StatusTable.value.filter((row) => !isDecided(row));
+  totalRows.value = items_StatusTable.value.length;
+}
+const removeRow = (statusId: number) => removeRows((row) => row.status_id === statusId);
 // Modal openers. Each one captures its row; the answer never depends on another
 // request or on what the table shows by then.
 function infoApproveStatus(item: Record<string, unknown>, _i: number, _b: unknown): void {
   approveModal.title = `sysndd:${item.entity_id}`;
   approveModal.hasDuplicates = item.duplicate === 'yes';
   approveModal.statusId = (item.status_id as number) ?? null;
+  approveModal.entityId = (item.entity_id as number) ?? null;
   showModal(approveModal.id);
 }
 function infoDismissStatus(item: Record<string, unknown>, _i: number, _b: unknown): void {
@@ -205,11 +219,14 @@ const decide = (statusId: number, ok: boolean) =>
   ax().put(`${apiBase()}/api/status/approve/${statusId}?status_ok=${ok}`, {});
 
 async function handleStatusOk(_evt: unknown): Promise<void> {
-  const statusId = approveModal.statusId;
+  const { statusId, entityId } = approveModal;
   if (statusId === null) return;
   await confirm(approveModal.id, () => decide(statusId, true), {
     success: 'Status approved successfully',
     failure: 'Error approving status',
+    // Approving a status decides every pending status of its entity.
+    removeDecided: () => removeRows((row) => row.entity_id === entityId),
+    removeRefused: () => removeRow(statusId),
   });
 }
 async function handleDismissOk(_evt: unknown): Promise<void> {
@@ -218,6 +235,8 @@ async function handleDismissOk(_evt: unknown): Promise<void> {
   await confirm(dismissModal.id, () => decide(statusId, false), {
     success: 'Status dismissed successfully',
     failure: 'Error dismissing status',
+    removeDecided: () => removeRow(statusId),
+    removeRefused: () => removeRow(statusId),
   });
 }
 async function handleAllStatusOk(): Promise<void> {
@@ -225,7 +244,11 @@ async function handleAllStatusOk(): Promise<void> {
   await confirmAll(
     'approveAllModal',
     () => ax().put(`${apiBase()}/api/status/approve/all?status_ok=true`, {}),
-    { fallback: 'All pending statuses were approved.', failure: 'Error approving statuses' }
+    {
+      fallback: 'All pending statuses were approved.',
+      failure: 'Error approving statuses',
+      removeDecided: () => removeRows(() => true),
+    }
   );
 }
 function checkAllApprove(): void {

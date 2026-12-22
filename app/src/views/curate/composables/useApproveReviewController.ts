@@ -35,9 +35,10 @@ import {
   reviewTableFields,
   reviewLegendItems,
 } from '@/composables/review/useReviewHelpers';
-import { extractApiErrorMessage } from '@/utils/api-errors';
+import { extractApiErrorMessage, isOutdatedRecordError } from '@/utils/api-errors';
 import type { ModalHideEvent } from '@/utils/modalEvents';
 import { transformModifierTree, type ModifierTreeNode } from '@/utils/modifierTree';
+import { createFormLoadOwner } from './formLoadOwnership';
 import { useApprovalConfirm } from './useApprovalConfirm';
 import { useApprovalReviewEditor } from './useApprovalReviewEditor';
 import { useApprovalStatusEditor } from './useApprovalStatusEditor';
@@ -172,7 +173,9 @@ export function useApproveReviewController() {
       variation_ontology_options.value = [];
     }
   }
+  const queueRequest = createFormLoadOwner();
   async function loadReviewTableData(): Promise<void> {
+    const request = queueRequest.begin();
     isBusy.value = true;
     try {
       // v11.0 closeout F2a: the inline Authorization header construction
@@ -182,16 +185,24 @@ export function useApproveReviewController() {
       // singleton. `getAxios()` resolves to either the `this.axios` test
       // proxy or the singleton, both of which flow through the interceptor.
       const r = await getAxios().get(`${import.meta.env.VITE_API_URL}/api/review`);
+      if (!request.isCurrent()) return;
       items_ReviewTable.value = r.data;
       totalRows.value = r.data.length;
     } catch (e) {
-      makeToast(e, 'Error', 'danger');
+      if (request.isCurrent()) makeToast(e, 'Error', 'danger');
     } finally {
-      uiStore.requestScrollbarUpdate();
-      isBusy.value = false;
-      loadingReviewApprove.value = false;
+      if (request.isCurrent()) {
+        uiStore.requestScrollbarUpdate();
+        isBusy.value = false;
+        loadingReviewApprove.value = false;
+        queueRequest.finish(request);
+      }
     }
   }
+  function removeRows(isDecided: (row: Record<string, unknown>) => boolean): void {
+    items_ReviewTable.value = items_ReviewTable.value.filter((row) => !isDecided(row));
+  }
+  const removeRow = (reviewId: number) => removeRows((row) => row.review_id === reviewId);
 
   // Modal openers. Each one captures its row; nothing is read back from the
   // table when the dialog is answered.
@@ -248,6 +259,8 @@ export function useApproveReviewController() {
     await confirm(dismissModal.id, () => dismissReview(getAxios(), reviewId), {
       success: 'Review dismissed successfully',
       failure: 'Error dismissing review',
+      removeDecided: () => removeRow(reviewId),
+      removeRefused: () => removeRow(reviewId),
     });
   }
 
@@ -257,12 +270,16 @@ export function useApproveReviewController() {
   async function handleApproveOk(): Promise<void> {
     const row = entity.value as {
       review_id?: number;
+      entity_id?: number;
       status_change?: number;
       newest_status?: number;
     };
     const reviewId = row.review_id;
     if (reviewId == null) return;
     const withStatus = status_approved.value && Number(row.status_change) === 1;
+
+    // Approving a review decides every pending review of its entity.
+    const removeDecided = () => removeRows((item) => item.entity_id === row.entity_id);
 
     await confirm(
       approveModal.id,
@@ -271,22 +288,27 @@ export function useApproveReviewController() {
           await approveReview(getAxios(), reviewId);
           approvedReviewId = reviewId;
           announce('Review approved successfully');
+          removeDecided();
         }
         // The status goes live only together with an approved review.
         if (!withStatus) return;
         try {
           await approveStatus(getAxios(), row.newest_status);
         } catch (e) {
-          void loadReviewTableData();
           const reason = extractApiErrorMessage(e, 'Unknown error');
-          throw new Error(
-            `The review was approved, but the status was not: ${reason} Approve again to retry the status.`,
-            { cause: e }
-          );
+          const outcome = `The review was approved, but the status was not: ${reason}`;
+          // `confirm` closes the dialog and reloads: there is nothing to retry.
+          if (isOutdatedRecordError(e)) throw new Error(outcome, { cause: e });
+          void loadReviewTableData();
+          throw new Error(`${outcome} Approve again to retry the status.`, { cause: e });
         }
         announce('Status also approved');
       },
-      { failure: 'Error approving review' }
+      {
+        failure: 'Error approving review',
+        removeDecided,
+        removeRefused: () => removeRow(reviewId),
+      }
     );
   }
 
@@ -295,6 +317,7 @@ export function useApproveReviewController() {
     await confirmAll('approveAllModal', () => approveAllReviews(getAxios()), {
       fallback: 'All pending reviews were approved.',
       failure: 'Error approving reviews',
+      removeDecided: () => removeRows(() => true),
     });
   }
 

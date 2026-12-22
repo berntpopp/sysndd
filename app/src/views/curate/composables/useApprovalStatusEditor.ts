@@ -14,6 +14,7 @@ import {
   submitStatusUpdate,
 } from '@/composables/review/useReviewApprovalActions';
 import Status from '@/assets/js/classes/submission/submissionStatus';
+import { isOutdatedRecordError } from '@/utils/api-errors';
 import {
   hasStatusSnapshotChanges,
   type StatusLoadedSnapshot,
@@ -82,6 +83,8 @@ export function useApprovalStatusEditor(options: ApprovalEditorOptions) {
     } catch (e) {
       makeToast(e, 'Error', 'danger');
       announce('Error submitting status', 'assertive');
+      // The editor keeps the text; the queue behind it shows the current state.
+      if (isOutdatedRecordError(e)) void onSaved();
       return;
     }
     const message = 'The new status for this entity has been submitted successfully.';

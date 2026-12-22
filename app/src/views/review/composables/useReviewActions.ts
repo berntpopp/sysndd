@@ -20,6 +20,7 @@
 // success message.
 
 import { ref, type Ref } from 'vue';
+import { isOutdatedRecordError } from '@/utils/api-errors';
 import {
   applyForReReviewBatch,
   approveReReview,
@@ -46,6 +47,9 @@ export interface UseReviewActionsOptions {
 export interface UseReviewActions {
   /** True while any mutation is in flight. */
   mutating: Ref<boolean>;
+
+  /** True when the last mutation failed because the row changed on the server. */
+  outdated: Ref<boolean>;
 
   /** PUT /api/re_review/submit with submit_json. */
   submitReReviewEntity: (re_review_entity_id: number | string) => Promise<boolean>;
@@ -76,6 +80,7 @@ export interface UseReviewActions {
 export function useReviewActions(options: UseReviewActionsOptions = {}): UseReviewActions {
   const { onError } = options;
   const mutating = ref(false);
+  const outdated = ref(false);
 
   function reportError(err: unknown): void {
     if (onError) onError(err);
@@ -83,10 +88,12 @@ export function useReviewActions(options: UseReviewActionsOptions = {}): UseRevi
 
   async function run(mutation: () => Promise<unknown>): Promise<boolean> {
     mutating.value = true;
+    outdated.value = false;
     try {
       await mutation();
       return true;
     } catch (err) {
+      outdated.value = isOutdatedRecordError(err);
       reportError(err);
       return false;
     } finally {
@@ -123,6 +130,7 @@ export function useReviewActions(options: UseReviewActionsOptions = {}): UseRevi
 
   return {
     mutating,
+    outdated,
     submitReReviewEntity,
     approveEntity,
     unsubmitEntity,
