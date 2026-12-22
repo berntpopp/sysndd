@@ -27,23 +27,40 @@ test_that("a first run walks from page 1 and stops at the last page", {
   expect_equal(requested_pages(fake), 1:3)
 })
 
-test_that("a run with nothing new only looks at the first pages", {
-  fake <- local_fake_pubtator(1000:501)
-  result <- pubtator_collect_incremental("q", max_pages = 50, cached_pages = 50L, known_keys = keys(1000:501))
-  expect_equal(nrow(result$data), 0)
-  expect_equal(result$complete_pages, 50L)
-  expect_equal(requested_pages(fake), 1:3)
-})
-
-test_that("late additions below a fully known page are still found", {
-  pmids <- 1000:901
+test_that("papers indexed late are found below any number of known pages", {
+  pmids <- 1000:501
   fake <- local_fake_pubtator(pmids)
-  # Everything is cached except one publication on page 2 and one on page 4.
-  missing <- pmids[c(15, 35)]
+  # Everything is cached except one publication on page 2 and one on page 41.
+  missing <- pmids[c(15, 405)]
   result <- pubtator_collect_incremental(
-    "q", max_pages = 10, cached_pages = 10L, known_keys = keys(setdiff(pmids, missing))
+    "q", max_pages = 50, cached_pages = 50L, known_keys = keys(setdiff(pmids, missing))
   )
   expect_setequal(result$data$pmid, missing)
+  expect_equal(requested_pages(fake), 1:50)
+  expect_equal(result$complete_pages, 50L)
+})
+
+test_that("a run over fewer pages than before keeps the higher page count", {
+  local_fake_pubtator(1000:501)
+  result <- pubtator_collect_incremental("q", max_pages = 5, cached_pages = 20L, known_keys = keys(1000:801))
+  expect_equal(result$complete_pages, 20L)
+  # ... but not more pages than the result still has.
+  local_fake_pubtator(1000:981)
+  expect_equal(pubtator_collect_incremental("q", 5, 20L, character())$complete_pages, 2L)
+})
+
+test_that("a page that fails below the cached ones ends the page count in front of it", {
+  fake <- local_fake_pubtator(1000:801)
+  fake$fail_pages <- 8L
+  result <- pubtator_collect_incremental("q", max_pages = 20, cached_pages = 5L, known_keys = keys(1000:951))
+  expect_equal(result$failed_page, 8L)
+  expect_equal(result$complete_pages, 7L)
+  expect_equal(result$data$pmid, 950:931)
+
+  fake$fail_pages <- integer()
+  resumed <- pubtator_collect_incremental("q", max_pages = 20, cached_pages = 7L, known_keys = keys(1000:931))
+  expect_equal(resumed$data$pmid, 930:801)
+  expect_equal(resumed$complete_pages, 20L)
 })
 
 test_that("a failed page ends the walk in front of it", {

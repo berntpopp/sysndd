@@ -246,16 +246,16 @@ The `logging` table, the terminal `async_jobs` history (which cascades to `async
 
 The `pubtatornidd-cron` Compose service keeps the PubtatorNDD analysis current automatically. It is a *dumb scheduler*: once per night it enqueues a single durable `pubtatornidd_nightly` async job (via `api/scripts/pubtatornidd_nightly_enqueue.R`) and exits the run. The `worker-maintenance` service in production (the combined `worker` in dev), which has the PubTator/PubMed egress, claims and runs the actual refresh (orchestrator in `api/functions/pubtatornidd-nightly.R`), so all retries, single-flight locking, and history live there. Like `log-cleanup` it reuses the API image and connects over the internal `backend` network only (it needs the database to enqueue, not egress).
 
-Each run, the worker-side orchestrator: single-flights via a non-blocking MySQL advisory lock (`GET_LOCK('pubtatornidd_nightly', 0)`) so overlapping runs skip cleanly; resolves the standing query (job payload → `PUBTATORNDD_NIGHTLY_QUERY` → most-recent cached query); incrementally fetches new publications (from the newest result page until it reaches known ones, ≤3 req/s); refreshes the per-gene enrichment snapshot; and refreshes the precomputed gene-summary table when present. The structured run summary is persisted in the job `result_json` for observability; a failed refresh step marks the job failed.
+Each run, the worker-side orchestrator: single-flights via a non-blocking MySQL advisory lock (`GET_LOCK('pubtatornidd_nightly', 0)`) so overlapping runs skip cleanly; resolves the standing query (job payload → `PUBTATORNDD_NIGHTLY_QUERY` → most-recent cached query); checks the first `PUBTATORNDD_NIGHTLY_MAX_PAGES` result pages for publications that are not cached yet (≤3 req/s); refreshes the per-gene enrichment snapshot; and refreshes the precomputed gene-summary table when present. The structured run summary is persisted in the job `result_json` for observability; a failed refresh step marks the job failed.
 
 Configuration (environment variables, with defaults):
 
 - `PUBTATORNDD_NIGHTLY_AT=02:30` — daily enqueue time, `HH:MM` in container (UTC) time.
 - `PUBTATORNDD_NIGHTLY_QUERY=` — optional PubTator query override for the standing corpus. When empty, the worker refreshes the most-recently-cached query in `pubtator_query_cache`.
-- `PUBTATORNDD_NIGHTLY_MAX_PAGES=` — optional page cap for the incremental fetch (defaults to 50 inside the worker).
+- `PUBTATORNDD_NIGHTLY_MAX_PAGES=` — number of result pages (10 publications each) to check and keep complete, defaults to 50 inside the worker. All of them are requested every night, because PubTator lists papers by publication date and late ones appear further down.
 - `PUBTATOR_ENRICHMENT_MIN_COVERAGE=0.95` — share of genes that need a background count before a new enrichment snapshot replaces the current one.
 
-If PubTator fails during a run, the job is marked failed and keeps what it had fetched up to the failed page; the next run continues there. The existing cache and snapshot stay available.
+If PubTator fails during a run, the job is marked failed and keeps what it had fetched up to the failed page; the next run closes the gap. The existing cache and snapshot stay available.
 
 The worker resets the per-request external-time accumulator at the start of every job, and the enrichment batch additionally resets it per external call, so the per-request external ceiling (`EXTERNAL_PROXY_REQUEST_MAX_SECONDS`) — intended for public request paths — does not short-circuit this legitimately external-heavy nightly batch.
 
