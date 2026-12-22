@@ -33,7 +33,7 @@ The memoise key is call-args **plus a call-time `.cache_fingerprint`** (`analysi
 
 ## Precision
 
-Serialize analysis results with `digits = NA`. jsonlite's default of four decimals stores an FDR of 4e-5 as `0`. This applies to stored rows, canonical JSON (hashes, release files), the public routes and the MCP copies; the UI does the rounding.
+Serialize analysis results with `digits = NA`. jsonlite's default of four decimals stores an FDR of 4e-5 as `0`. This applies to stored rows, canonical JSON (hashes, release files), every route that serves p-values or FDRs (also job results, cluster summaries and the PubTator gene list) and both MCP copies (`content` text and `structuredContent`); the UI does the rounding. Correlations are rounded to two decimals on purpose when they are computed. `test-endpoint-full-precision.R` calls the real routes; add a new one there.
 
 ## The Coherence Gate — Do Not Bypass
 

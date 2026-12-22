@@ -31,13 +31,14 @@
 -- left out on purpose: no analysis reads it, the row's own key already covers an
 -- insert, and converting ~40,000 timestamps doubled the cost of the largest scan.
 --
--- Measured on 5,000 entities with 40,000 annotations: about 0.2 s, the same as the
--- 044 definition.
+-- The cost is comparable to the 044 definition: about 0.2 s on 5,000 entities with
+-- 40,000 annotations, and up to 1.7 times the 044 time in the slowest measurement.
 --
 -- EFFECT ON DEPLOYMENT
 -- --------------------
 -- The value changes once for every installation. Existing snapshots then read as
--- `source_version_mismatch` and are rebuilt by the startup bootstrap.
+-- `source_version_mismatch`: the public analysis pages answer 503 until the worker
+-- has rebuilt them. The rebuild is enqueued by the startup bootstrap.
 --
 -- The column and the set of tables the view reads are unchanged, so the MCP
 -- grants stay as they are. The canonical hash in
