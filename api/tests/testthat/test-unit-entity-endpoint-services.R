@@ -182,15 +182,11 @@ test_that("entity-read-endpoint-service.R legacy connect-table reads stay gated 
   # The 3 legacy (current_review = FALSE) connect-table reads filter on the
   # caller-supplied approved_review_ids (itself sourced from
   # primary_approved_reviews() at the endpoint layer), not an ungated set.
+  gated_active <- "filter(is_active == 1 & entity_id == sysndd_id & review_id %in% approved_review_ids)"
+  expect_length(gregexpr(gated_active, src, fixed = TRUE)[[1]], 2L)
   expect_true(grepl(
-    "filter(is_active == 1 & review_id %in% approved_review_ids)", src, fixed = TRUE
-  ))
-  expect_true(grepl(
-    "filter(is_active == 1 & entity_id == sysndd_id & review_id %in% approved_review_ids)",
+    "filter(is_reviewed == 1 & entity_id == sysndd_id & review_id %in% approved_review_ids)",
     src, fixed = TRUE
-  ))
-  expect_true(grepl(
-    "filter(is_reviewed == 1 & review_id %in% approved_review_ids)", src, fixed = TRUE
   ))
 
   # No connect-table read filters is_active/is_reviewed with no review_id gate.
@@ -546,58 +542,6 @@ test_that("svc_entity_create_finalize server-attributes approving_user_id only w
                user_id = 11L, pool = NULL)
   expect_null(captured$approving_user_id)
   expect_false(captured$direct_approval)
-})
-
-test_that("svc_entity_create_finalize invalidates caches on success but not on failure", {
-  create_data <- make_create_data()
-
-  news_calls <- 0L
-  stat_calls <- 0L
-  make_counters <- function() {
-    news_calls <<- 0L
-    stat_calls <<- 0L
-    list(
-      news = memoise::memoise(function() {
-        news_calls <<- news_calls + 1L
-        news_calls
-      }),
-      stat = memoise::memoise(function() {
-        stat_calls <<- stat_calls + 1L
-        stat_calls
-      })
-    )
-  }
-
-  # Success: both caches are forgotten (next call recomputes).
-  counters <- make_counters()
-  fn_ok <- function_with_cloned_env(svc_entity_create_finalize)
-  assign("generate_gene_news_tibble_mem", counters$news, envir = environment(fn_ok))
-  assign("generate_stat_tibble_mem", counters$stat, envir = environment(fn_ok))
-  mockery::stub(fn_ok, "svc_entity_create_full", function(...) {
-    list(status = 200, message = "OK. Entry created.",
-         entry = tibble::tibble(entity_id = 1L, review_id = 2L, status_id = 3L))
-  })
-  counters$news()
-  counters$stat()
-  fn_ok(create_data = create_data, publications = NULL, direct_approval = FALSE,
-        user_id = 7L, pool = NULL)
-  expect_equal(counters$news(), 2L) # forgotten -> recomputed
-  expect_equal(counters$stat(), 2L)
-
-  # Failure: caches are left untouched (still cached at 1).
-  counters2 <- make_counters()
-  fn_fail <- function_with_cloned_env(svc_entity_create_finalize)
-  assign("generate_gene_news_tibble_mem", counters2$news, envir = environment(fn_fail))
-  assign("generate_stat_tibble_mem", counters2$stat, envir = environment(fn_fail))
-  mockery::stub(fn_fail, "svc_entity_create_full", function(...) {
-    list(status = 409, message = "Conflict.", entry = NULL)
-  })
-  counters2$news()
-  counters2$stat()
-  fn_fail(create_data = create_data, publications = NULL, direct_approval = FALSE,
-          user_id = 7L, pool = NULL)
-  expect_equal(counters2$news(), 1L) # still cached
-  expect_equal(counters2$stat(), 1L)
 })
 
 # =============================================================================

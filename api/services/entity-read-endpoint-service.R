@@ -118,10 +118,11 @@ svc_entity_shape_entity_page <- function(sysndd_db_disease_table, ndd_entity_vie
 #' `GET /entity` cursor-paginated entity list — DB-touching orchestrator
 #'
 #' Mirrors the original inline handler: derives the sort/filter allowlist,
-#' pushes a compact-mode text filter to SQL when safe (fast path), otherwise
-#' collects the full view and filters/sorts in R, resolves an optional
-#' vario_id join filter, then delegates shaping to
-#' `svc_entity_shape_entity_page()`.
+#' pushes a compact-mode filter to SQL when safe (fast path), otherwise
+#' collects the full view and filters in R, sorts, then delegates shaping to
+#' `svc_entity_shape_entity_page()`. Clauses on `vario_id` are resolved to
+#' entity ids first (`vario_filter_expression()`), so they combine with other
+#' clauses in and()/or()/not() like any column.
 #'
 #' @param sort,filter,fields,page_after,page_size,fspec,compact Same-named
 #'   query params as the `GET /` endpoint.
@@ -148,14 +149,11 @@ svc_entity_list_query <- function(sort = "entity_id", filter = "", fields = "",
   sort_exprs <- generate_sort_expressions(sort, unique_id = "entity_id",
     allowed_columns = entity_allowed_cols)
 
-  # Extract vario_id filter (handled separately due to join table)
-  vario_filter_result <- extract_vario_filter(filter)
-
-  filter_exprs <- generate_filter_expressions(vario_filter_result$filter_without_vario,
-    allowed_columns = entity_allowed_cols)
-
-  has_text_filter <- length(filter_exprs) > 0 && nzchar(filter_exprs[[1]])
-  has_vario_filter <- isTRUE(vario_filter_result$has_vario_filter)
+  # The variation terms live in a join table, not in the entity view.
+  resolve_vario <- function(clause) vario_filter_expression(clause, pool)
+  filter_exprs <- generate_filter_expressions(filter,
+    allowed_columns = entity_allowed_cols,
+    column_resolvers = list(vario_id = resolve_vario, modifier_variant_id = resolve_vario))
 
   ndd_entity_review <- primary_approved_reviews(pool, cols = c("entity_id", "synopsis"))
 
@@ -163,49 +161,30 @@ svc_entity_list_query <- function(sort = "entity_id", filter = "", fields = "",
     tbl("ndd_entity_view") %>%
     left_join(ndd_entity_review, by = c("entity_id"))
 
-  # Fast path: compact mode + text filter + no vario join -> push the filter
-  # to SQL via dbplyr. Falls back to the in-R filter loop if dbplyr can't
-  # translate the expression.
-  fast_path_filtered <- NULL
-  if (is_compact && has_text_filter && !has_vario_filter) {
-    fast_path_filtered <- tryCatch(
-      ndd_entity_view_lazy %>%
-        dplyr::filter(!!!rlang::parse_exprs(filter_exprs)) %>%
-        collect(),
-      error = function(e) {
-        message(sprintf(
-          "[entity-list] SQL filter pushdown failed (%s); falling back to in-R filter",
-          conditionMessage(e)
-        ))
-        NULL
-      }
-    )
-  }
+  sort_rows <- function(rows) apply_sort_expressions(rows, sort_exprs)
 
-  if (!is.null(fast_path_filtered)) {
-    ndd_entity_view <- fast_path_filtered
-    sysndd_db_disease_table <- fast_path_filtered %>%
-      arrange(!!!rlang::parse_exprs(sort_exprs))
+  if (is_compact && nzchar(filter_exprs)) {
+    # Fast path: only the matching rows are fetched, so they also have to serve
+    # as the source of the column specs.
+    sysndd_db_disease_table <- collect_with_filter_pushdown(
+      ndd_entity_view_lazy, filter_exprs, "entity-list"
+    ) %>%
+      sort_rows()
+    ndd_entity_view <- sysndd_db_disease_table
+    cursor_source <- ndd_entity_view_lazy
   } else {
+    # ndd_entity_view stays global: the column specs are built from it, and an
+    # empty all() match must not empty the table header (#709).
     ndd_entity_view <- ndd_entity_view_lazy %>% collect()
-    sysndd_db_disease_table <- ndd_entity_view
-
-    # Each variant clause narrows the result, like every other filter clause
-    # (AND). ndd_entity_view stays global: the column specs are built from it,
-    # and an empty all() match must not empty the table header (#709).
-    for (clause in vario_filter_result$vario_clauses) {
-      matching_entity_ids <- get_entity_ids_by_vario(
-        clause$vario_ids, pool,
-        match_all = clause$operator == "all"
-      )
-      sysndd_db_disease_table <- sysndd_db_disease_table %>%
-        dplyr::filter(entity_id %in% matching_entity_ids)
-    }
-
-    sysndd_db_disease_table <- sysndd_db_disease_table %>%
-      arrange(!!!rlang::parse_exprs(sort_exprs)) %>%
-      dplyr::filter(!!!rlang::parse_exprs(filter_exprs))
+    sysndd_db_disease_table <- ndd_entity_view %>%
+      apply_filter_expressions(filter_exprs) %>%
+      sort_rows()
+    cursor_source <- ndd_entity_view
   }
+
+  page_after <- resolve_page_after(
+    sysndd_db_disease_table, page_after, "entity_id", cursor_source, sort_rows, page_size
+  )
 
   result <- svc_entity_shape_entity_page(
     sysndd_db_disease_table = sysndd_db_disease_table,
@@ -222,6 +201,24 @@ svc_entity_list_query <- function(sort = "entity_id", filter = "", fields = "",
   )
 
   result
+}
+
+
+#' The entity id as a one-row tibble if the public entity view lists it
+#'
+#' Zero rows for an inactive or unknown entity, so a join against this returns
+#' nothing for it.
+#'
+#' @param sysndd_id Entity id.
+#' @param pool Database connection pool.
+#' @return Tibble with the single column entity_id.
+#' @export
+svc_entity_visible_id <- function(sysndd_id, pool) {
+  pool %>%
+    tbl("ndd_entity_view") %>%
+    dplyr::filter(entity_id == sysndd_id) %>%
+    dplyr::select(entity_id) %>%
+    dplyr::collect()
 }
 
 
@@ -253,7 +250,7 @@ svc_entity_phenotypes <- function(sysndd_id, current_review, approved_review_ids
   } else {
     ndd_review_phenotype_conn_coll <- pool %>%
       tbl("ndd_review_phenotype_connect") %>%
-      dplyr::filter(is_active == 1 & review_id %in% approved_review_ids) %>%
+      dplyr::filter(is_active == 1 & entity_id == sysndd_id & review_id %in% approved_review_ids) %>%
       collect()
   }
 
@@ -261,14 +258,8 @@ svc_entity_phenotypes <- function(sysndd_id, current_review, approved_review_ids
     tbl("phenotype_list") %>%
     collect()
 
-  ndd_entity_active <- pool %>%
-    tbl("ndd_entity_view") %>%
-    dplyr::select(entity_id) %>%
-    collect()
-
-  ndd_entity_active %>%
-    left_join(ndd_review_phenotype_conn_coll, by = c("entity_id")) %>%
-    dplyr::filter(entity_id == sysndd_id) %>%
+  svc_entity_visible_id(sysndd_id, pool) %>%
+    inner_join(ndd_review_phenotype_conn_coll, by = c("entity_id")) %>%
     inner_join(phenotype_list_collected, by = c("phenotype_id")) %>%
     dplyr::select(entity_id, phenotype_id, HPO_term, modifier_id) %>%
     arrange(phenotype_id) %>%
@@ -369,6 +360,7 @@ svc_entity_review <- function(sysndd_id, pool) {
 svc_entity_status <- function(sysndd_id, pool) {
   ndd_entity_status_collected <- pool %>%
     tbl("ndd_entity_status") %>%
+    dplyr::filter(entity_id == sysndd_id & is_active == 1 & status_approved == 1) %>%
     collect()
 
   entity_status_categories_coll <- pool %>%
@@ -376,7 +368,6 @@ svc_entity_status <- function(sysndd_id, pool) {
     collect()
 
   ndd_entity_status_collected %>%
-    dplyr::filter(entity_id == sysndd_id & is_active & status_approved == 1) %>%
     inner_join(entity_status_categories_coll, by = c("category_id")) %>%
     dplyr::select(
       status_id,
@@ -411,18 +402,14 @@ svc_entity_publications <- function(sysndd_id, current_review, approved_review_i
   } else {
     review_publication_join_coll <- pool %>%
       tbl("ndd_review_publication_join") %>%
-      dplyr::filter(is_reviewed == 1 & review_id %in% approved_review_ids) %>%
+      dplyr::filter(is_reviewed == 1 & entity_id == sysndd_id & review_id %in% approved_review_ids) %>%
       collect()
   }
 
-  ndd_entity_active <- pool %>%
-    tbl("ndd_entity_view") %>%
-    dplyr::select(entity_id) %>%
-    collect()
-
-  ndd_entity_active %>%
-    left_join(review_publication_join_coll, by = c("entity_id")) %>%
-    dplyr::filter(entity_id == sysndd_id) %>%
+  # Inner join: an entity without publications yields no rows. A left join
+  # would yield one row of NA, which reads as a publication.
+  svc_entity_visible_id(sysndd_id, pool) %>%
+    inner_join(review_publication_join_coll, by = c("entity_id")) %>%
     dplyr::select(entity_id, publication_id, publication_type, is_reviewed) %>%
     arrange(publication_id) %>%
     unique()

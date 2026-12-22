@@ -1,6 +1,6 @@
 # functions/hash-repository.R
 #
-# Hash domain repository - handles database operations for table hash caching.
+# Hash domain repository - handles database operations for stored identifier lists.
 # Uses db-helpers for parameterized queries and automatic connection cleanup.
 #
 # Key features:
@@ -14,8 +14,9 @@ library(logger)
 
 #' Find hash record by hash value
 #'
-#' Retrieves hash record including JSON text and target endpoint.
-#' Used to retrieve cached API responses by hash.
+#' Retrieves the stored identifier list for a hash and marks it as used, so
+#' that run_table_hash_cleanup() keeps lists that shared links still point to.
+#' Every read of `table_hash` has to go through this function or `hash_touch()`.
 #'
 #' @param hash_value Character SHA-256 hash value
 #' @return Tibble with hash_id, hash_256, json_text, target_endpoint.
@@ -23,9 +24,9 @@ library(logger)
 #'
 #' @examples
 #' \dontrun{
-#' cached <- hash_find_by_value("abc123...")
-#' if (nrow(cached) > 0) {
-#'   json_response <- cached$json_text[1]
+#' stored <- hash_find_by_value("abc123...")
+#' if (nrow(stored) > 0) {
+#'   identifiers <- jsonlite::fromJSON(stored$json_text[1])
 #' }
 #' }
 #'
@@ -34,20 +35,39 @@ hash_find_by_value <- function(hash_value) {
   sql <- "SELECT hash_id, hash_256, json_text, target_endpoint FROM table_hash WHERE hash_256 = ?"
   res <- db_execute_query(sql, list(hash_value))
   if (is.data.frame(res) && nrow(res) > 0) {
-    tryCatch(
-      db_execute_statement(
-        "UPDATE table_hash SET last_used_at = CURRENT_TIMESTAMP WHERE hash_256 = ?",
-        list(hash_value)
-      ),
-      error = function(e) NULL
-    )
+    hash_touch(hash_value)
   }
   res
 }
 
+#' Mark a hash as used today
+#'
+#' Pruning works in days, so a hash is stamped at most once a day and ordinary
+#' reads stay reads. A failed stamp must not fail the request.
+#'
+#' @param hash_value Character SHA-256 hash value
+#' @return Invisibly NULL.
+#' @export
+hash_touch <- function(hash_value) {
+  tryCatch(
+    db_execute_statement(
+      paste(
+        "UPDATE table_hash SET last_used_at = CURRENT_TIMESTAMP WHERE hash_256 = ?",
+        "AND (last_used_at IS NULL OR last_used_at < CURRENT_TIMESTAMP - INTERVAL 1 DAY)"
+      ),
+      list(hash_value)
+    ),
+    error = function(e) {
+      logger::log_warn("Could not mark hash as used: {conditionMessage(e)}")
+    }
+  )
+  invisible(NULL)
+}
+
 #' Check if hash exists
 #'
-#' Efficient existence check without retrieving full hash data.
+#' Existence check without retrieving the stored list. An existing hash is
+#' marked as used: the caller is about to hand out a link to it.
 #'
 #' @param hash_value Character SHA-256 hash value
 #' @return Logical TRUE if hash exists, FALSE otherwise
@@ -55,15 +75,18 @@ hash_find_by_value <- function(hash_value) {
 #' @examples
 #' \dontrun{
 #' if (hash_exists("abc123...")) {
-#'   # Hash already cached
+#'   # Hash already stored
 #' }
 #' }
 #'
 #' @export
 hash_exists <- function(hash_value) {
   sql <- "SELECT 1 FROM table_hash WHERE hash_256 = ? LIMIT 1"
-  result <- db_execute_query(sql, list(hash_value))
-  nrow(result) > 0
+  found <- nrow(db_execute_query(sql, list(hash_value))) > 0
+  if (found) {
+    hash_touch(hash_value)
+  }
+  found
 }
 
 #' Create new hash record

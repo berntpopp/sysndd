@@ -40,6 +40,8 @@ if (!exists("serializers")) {
 # --- dependency sourcing (pure/pagination helpers the services call) --------
 source_api_file("functions/logging-functions.R", local = FALSE)
 source_api_file("functions/pubtator-parser.R", local = FALSE)
+source_api_file("core/errors.R", local = FALSE)
+source_api_file("functions/filter-apply.R", local = FALSE)
 source_api_file("functions/response-helpers.R", local = FALSE)
 source_api_file("functions/response-fields-helpers.R", local = FALSE)
 source_api_file("functions/publication-endpoint-helpers.R", local = FALSE)

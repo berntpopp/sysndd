@@ -49,13 +49,32 @@ test_that("escape_r_string_literal escapes backslash before quote", {
 })
 
 # ---------------------------------------------------------------------------
-# generate_filter_expressions — direct path strips backslash
+# generate_filter_expressions: a value stays inside its string literal
 # ---------------------------------------------------------------------------
 
-test_that("direct-path filter value cannot retain a backslash", {
-  out <- generate_filter_expressions("contains(symbol,'a\\b')", allowed_columns = NULL)
-  expect_false(any(grepl("\\\\", out)),
-    info = "a backslash in a filter value could escape the closing quote")
+test_that("a direct-path filter value parses back to exactly the text the client sent", {
+  for (value in c(
+    "a\\b", "a\\", "\\'", "x\"); system(\"id\"); (\"", "${1}", "{a}", "a\nb", "\\U{41}"
+  )) {
+    out <- generate_filter_expressions(sprintf("contains(symbol,'%s')", value), allowed_columns = NULL)
+    parsed <- rlang::parse_exprs(out)
+    expect_length(parsed, 1L)
+    expect_identical(parsed[[1]], rlang::call2("filter_text_any", quote(symbol), value), info = value)
+  }
+})
+
+test_that("no quoting trick turns a filter value into code", {
+  for (filter in c(
+    "contains(symbol,'x'); system('id'); ('')", "contains(symbol,x'), system('id'), ('y)",
+    "contains(symbol,''''), system('id') #)", "contains(symbol,\\'); system('id') #)"
+  )) {
+    out <- tryCatch(
+      generate_filter_expressions(filter, allowed_columns = NULL),
+      error_400 = function(e) "TRUE"
+    )
+    called <- unlist(lapply(rlang::parse_exprs(out), all.names))
+    expect_true(all(called %in% c("filter_text_any", "symbol", "c", "&")), info = filter)
+  }
 })
 
 # ---------------------------------------------------------------------------

@@ -148,29 +148,8 @@ svc_re_review_table_query <- function(filter, curate, refused, requesting_user_i
     inner_join(review_user_collected, by = c("review_id")) %>%
     inner_join(status_user_collected, by = c("status_id"))
 
-  has_filter <- length(filter_exprs) > 0 && nzchar(filter_exprs[[1]])
-  if (has_filter) {
-    tryCatch(
-      re_review_user_list_lazy %>%
-        dplyr::filter(!!!rlang::parse_exprs(filter_exprs)) %>%
-        collect() %>%
-        arrange(re_review_entity_id),
-      error = function(e) {
-        message(sprintf(
-          "[re-review-table] SQL filter pushdown failed (%s); falling back",
-          conditionMessage(e)
-        ))
-        re_review_user_list_lazy %>%
-          collect() %>%
-          arrange(re_review_entity_id) %>%
-          dplyr::filter(!!!rlang::parse_exprs(filter_exprs))
-      }
-    )
-  } else {
-    re_review_user_list_lazy %>%
-      collect() %>%
-      arrange(re_review_entity_id)
-  }
+  collect_with_filter_pushdown(re_review_user_list_lazy, filter_exprs, "re-review-table") %>%
+    arrange(re_review_entity_id)
 }
 
 #' Wrap a collected re-review overview data frame into the cursor

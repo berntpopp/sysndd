@@ -108,9 +108,14 @@ generate_comparisons_list <- function(
   )
 
   # arrange and apply filters according to input
-  ndd_database_comparison_table <- ndd_database_comparison_table %>%
-    arrange(!!!rlang::parse_exprs(sort_exprs)) %>%
-    dplyr::filter(!!!rlang::parse_exprs(filter_exprs))
+  sort_rows <- function(rows) apply_sort_expressions(rows, sort_exprs)
+  all_comparisons <- ndd_database_comparison_table
+  ndd_database_comparison_table <- all_comparisons %>%
+    apply_filter_expressions(filter_exprs) %>%
+    sort_rows()
+  page_after <- resolve_page_after(
+    ndd_database_comparison_table, page_after, "symbol", all_comparisons, sort_rows, page_size
+  )
 
   # Filtered field spec -> `count_filtered`, so the column-header tooltips
   # report "<filtered>/<total>" consistently with the other table endpoints.
