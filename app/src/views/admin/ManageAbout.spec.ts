@@ -1,17 +1,18 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { http, HttpResponse } from 'msw';
 
 import '@/plugins/axios';
 import '@/api/client';
 import { server } from '@/test-utils/mocks/server';
+import { flushRequests } from '@/test-utils/flushRequests';
 import { primeAuth } from '@/test-utils/primeAuth';
+import { BAlert } from 'bootstrap-vue-next';
 import ManageAbout from './ManageAbout.vue';
 
 const stubs = {
   AuthenticatedPageShell: { template: '<main><slot /></main>' },
   AdminOperationPanel: { template: '<section><slot name="actions" /><slot /></section>' },
-  BAlert: { template: '<div><slot /></div>' },
   BButton: { template: '<button><slot /></button>' },
   BCol: { template: '<div><slot /></div>' },
   BContainer: { template: '<div><slot /></div>' },
@@ -20,7 +21,12 @@ const stubs = {
   BSpinner: { template: '<span />' },
   MarkdownPreview: { template: '<div />' },
   RouterLink: { template: '<a><slot /></a>' },
-  SectionList: { template: '<div data-testid="section-list" />' },
+  SectionList: {
+    name: 'SectionList',
+    props: ['sections'],
+    emits: ['update:sections', 'section-blur'],
+    template: '<div data-testid="section-list" />',
+  },
 };
 
 const sampleSections = [
@@ -33,32 +39,152 @@ const sampleSections = [
   },
 ];
 
+const editedSections = [{ ...sampleSections[0], content: 'Edited content' }];
+
+/** A CMS that records every write; the draft was started from version 3. */
+function useCmsServer(publish: () => Response | Promise<Response>) {
+  const writes: Array<[string, unknown]> = [];
+  server.use(
+    http.get('*/api/about/draft', () =>
+      HttpResponse.json(sampleSections, { headers: { 'X-About-Version': '3' } })
+    ),
+    http.put('*/api/about/draft', async ({ request }) => {
+      writes.push(['draft', await request.json()]);
+      return HttpResponse.json({ message: 'saved' });
+    }),
+    http.post('*/api/about/publish', async ({ request }) => {
+      writes.push(['publish', await request.json()]);
+      return publish();
+    })
+  );
+  return writes;
+}
+
+async function mountPage() {
+  const wrapper = mount(ManageAbout, { global: { stubs, components: { BAlert } } });
+  const list = () => wrapper.getComponent({ name: 'SectionList' });
+  await vi.waitFor(() => list());
+  return {
+    wrapper,
+    list,
+    edit: (sections: unknown) => list().vm.$emit('update:sections', sections),
+    publish: async () => {
+      await (wrapper.vm as unknown as { confirmPublish: () => Promise<void> }).confirmPublish();
+      await flushPromises();
+    },
+  };
+}
+
 describe('ManageAbout CMS load/autosave safety', () => {
+  beforeEach(() => {
+    primeAuth('about-admin-token');
+  });
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it('does not replace a bare-array draft with defaults on unmount', async () => {
-    primeAuth('about-admin-token');
-    let savedBody: unknown = null;
-    server.use(
-      http.get('*/api/about/draft', () => HttpResponse.json(sampleSections)),
-      http.put('*/api/about/draft', async ({ request }) => {
-        savedBody = await request.json();
-        return HttpResponse.json({ message: 'saved' });
-      })
-    );
-
-    const wrapper = mount(ManageAbout, { global: { stubs } });
+  it('does not write a draft when nothing was edited', async () => {
+    const writes = useCmsServer(() => HttpResponse.json({ message: 'ok', version: 4 }));
+    const { wrapper, list } = await mountPage();
+    list().vm.$emit('section-blur');
     await flushPromises();
     wrapper.unmount();
+    await flushRequests();
+
+    expect(writes).toEqual([]);
+  });
+
+  it('saves edited sections once, with the version they are based on', async () => {
+    const writes = useCmsServer(() => HttpResponse.json({ message: 'ok', version: 4 }));
+    const { wrapper, list, edit } = await mountPage();
+    edit(editedSections);
+    list().vm.$emit('section-blur');
+    await flushPromises();
+    wrapper.unmount();
+    await flushRequests();
+
+    expect(writes).toEqual([['draft', { sections: editedSections, base_version: 3 }]]);
+  });
+
+  it('writes no draft after the text was published', async () => {
+    const writes = useCmsServer(() => HttpResponse.json({ message: 'ok', version: 4 }));
+    const { wrapper, edit, publish } = await mountPage();
+    edit(editedSections);
+    await publish();
+    expect(wrapper.text()).toContain('Content published successfully!');
+    wrapper.unmount();
+    await flushRequests();
+
+    expect(writes).toEqual([['publish', { sections: editedSections, base_version: 3 }]]);
+  });
+
+  it('writes no draft when the page is left while the publish request runs', async () => {
+    let answer: () => void = () => {};
+    const writes = useCmsServer(async () => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      return HttpResponse.json({ message: 'ok', version: 4 });
+    });
+    const { wrapper, edit, publish } = await mountPage();
+    edit(editedSections);
+    const published = publish();
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    wrapper.unmount();
+    answer();
+    await published;
+    await flushRequests();
+
+    expect(writes.map(([kind]) => kind)).toEqual(['publish']);
+  });
+
+  it('keeps the text when a newer version exists and can load that version', async () => {
+    const writes = useCmsServer(() =>
+      HttpResponse.json({ error: 'Version 4 was published.', current_version: 4 }, { status: 409 })
+    );
+    const newer = [{ ...sampleSections[0], content: 'From a colleague' }];
+    server.use(
+      http.get('*/api/about/published', () =>
+        HttpResponse.json(newer, { headers: { 'X-About-Version': '4' } })
+      )
+    );
+    const { wrapper, list, edit, publish } = await mountPage();
+    edit(editedSections);
+    await publish();
+
+    expect(wrapper.text()).toContain('Version 4 was published.');
+    expect(wrapper.text()).not.toContain('Content published successfully!');
+    expect(list().props('sections')).toEqual(editedSections);
+
+    await wrapper.get('[data-testid="load-published"]').trigger('click');
+    await flushPromises();
+    expect(list().props('sections')).toEqual(newer);
+    expect(wrapper.text()).not.toContain('Version 4 was published.');
+
+    // The older draft on the server is replaced, otherwise it would return.
+    wrapper.unmount();
+    await flushRequests();
+    expect(writes.at(-1)).toEqual(['draft', { sections: newer, base_version: 4 }]);
+  });
+
+  it('shows why a draft could not be saved', async () => {
+    useCmsServer(() => HttpResponse.json({}));
+    server.use(
+      http.put('*/api/about/draft', () =>
+        HttpResponse.json({ error: 'Failed to save draft: disk full' }, { status: 500 })
+      )
+    );
+    const { wrapper, list, edit } = await mountPage();
+    edit(editedSections);
+    list().vm.$emit('section-blur');
     await flushPromises();
 
-    expect(savedBody).toEqual({ sections: sampleSections });
+    await vi.waitFor(() => expect(wrapper.text()).toContain('disk full'));
+    expect(list().props('sections')).toEqual(editedSections);
+    await wrapper.get('.btn-close').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('disk full');
   });
 
   it('does not autosave default preview sections when the API returns an empty array', async () => {
-    primeAuth('empty-about-admin-token');
     let putCount = 0;
     server.use(
       http.get('*/api/about/draft', () => HttpResponse.json([])),
@@ -69,9 +195,9 @@ describe('ManageAbout CMS load/autosave safety', () => {
     );
 
     const wrapper = mount(ManageAbout, { global: { stubs } });
-    await flushPromises();
+    await flushRequests();
     wrapper.unmount();
-    await flushPromises();
+    await flushRequests();
 
     expect(putCount).toBe(0);
   });
