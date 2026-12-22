@@ -64,7 +64,7 @@
             :functional-regeneration-job="functionalRegenerationJob"
             :phenotype-regeneration-job="phenotypeRegenerationJob"
             @regenerate="handleRegenerate"
-            @open-clear-modal="showClearModal = true"
+            @open-regenerate-modal="showRegenerateModal = true"
           />
         </section>
 
@@ -76,7 +76,12 @@
           aria-labelledby="llm-tab-configuration"
           tabindex="0"
         >
-          <LlmConfigPanel :config="config" :loading="loading" @update-model="handleModelUpdate" />
+          <LlmConfigPanel
+            :config="config"
+            :loading="loading"
+            @update-model="handleModelUpdate"
+            @reset-model="handleModelReset"
+          />
         </section>
 
         <!-- Prompts Tab -->
@@ -118,22 +123,29 @@
         </section>
       </AdminOperationPanel>
 
-      <!-- Clear Cache Confirmation Modal -->
-      <BModal v-model="showClearModal" title="Clear Cache & Regenerate" ok-variant="danger">
+      <!-- Forced regeneration. Nothing is cleared first: a job that cannot start or
+           fails must not leave the site without summaries. -->
+      <BModal v-model="showRegenerateModal" title="Regenerate summaries">
         <template #default>
-          <p>This will:</p>
-          <ol>
-            <li>Delete all cached LLM summaries</li>
-            <li>Trigger regeneration for all clusters</li>
-            <li>This may take several minutes and incur API costs</li>
-          </ol>
-          <BFormGroup label="Clear which clusters?">
-            <BFormRadioGroup v-model="clearType" :options="clearOptions" stacked />
+          <p>
+            Every cluster gets a new summary, also those that already have one. The published
+            summaries stay online until an accepted replacement is ready; the others wait for review
+            in the Cache tab.
+          </p>
+          <p>This may take several minutes and incur API costs.</p>
+          <BFormGroup label="Regenerate which clusters?">
+            <BFormRadioGroup v-model="regenerateType" :options="regenerateOptions" stacked />
           </BFormGroup>
         </template>
         <template #footer>
-          <BButton variant="secondary" @click="showClearModal = false">Cancel</BButton>
-          <BButton variant="danger" @click="handleClearAndRegenerate"> Clear & Regenerate </BButton>
+          <BButton variant="secondary" @click="showRegenerateModal = false">Cancel</BButton>
+          <BButton
+            variant="primary"
+            data-testid="llm-regenerate-confirm"
+            @click="handleForcedRegenerate"
+          >
+            Regenerate
+          </BButton>
         </template>
       </BModal>
     </BContainer>
@@ -147,6 +159,7 @@ import LlmOverviewPanel from './LlmOverviewPanel.vue';
 import { ref, onMounted } from 'vue';
 import { useLlmAdmin } from '@/composables/useLlmAdmin';
 import useToast from '@/composables/useToast';
+import { extractApiErrorMessage } from '@/utils/api-errors';
 import LlmConfigPanel from '@/components/llm/LlmConfigPanel.vue';
 import LlmPromptViewer from '@/components/llm/LlmPromptViewer.vue';
 import LlmCacheManager from '@/components/llm/LlmCacheManager.vue';
@@ -170,6 +183,7 @@ const {
   fetchPrompts,
   fetchCacheStats,
   updateModel,
+  resetModel,
   clearCache,
   triggerRegeneration,
   updateValidationStatus,
@@ -179,8 +193,8 @@ const {
 const showLoading = useDelayedFlag(loading);
 
 // Local state
-const showClearModal = ref(false);
-const clearType = ref<ClusterType | 'all'>('all');
+const showRegenerateModal = ref(false);
+const regenerateType = ref<ClusterType | 'all'>('all');
 const regenerationFeedback = ref('');
 const regenerationFeedbackVariant = ref<'success' | 'danger' | 'info' | 'warning'>('info');
 
@@ -204,7 +218,7 @@ const {
   { regenerationFeedback, regenerationFeedbackVariant }
 );
 
-const clearOptions = [
+const regenerateOptions = [
   { text: 'All clusters', value: 'all' },
   { text: 'Functional clusters only', value: 'functional' },
   { text: 'Phenotype clusters only', value: 'phenotype' },
@@ -234,8 +248,19 @@ async function handleModelUpdate(model: string) {
   try {
     await updateModel(model);
     makeToast(`Model updated to ${model}`, 'Success', 'success');
+    await fetchConfig();
   } catch {
     makeToast('Failed to update model', 'Error', 'danger');
+  }
+}
+
+async function handleModelReset() {
+  try {
+    const result = await resetModel();
+    makeToast(result.message, 'Success', 'success');
+    await fetchConfig();
+  } catch {
+    makeToast('Failed to reset model', 'Error', 'danger');
   }
 }
 
@@ -265,20 +290,20 @@ async function handleRegenerate(type: ClusterType | 'all', force = false) {
   }
 }
 
-async function handleClearAndRegenerate() {
-  showClearModal.value = false;
-  await handleCacheClear(clearType.value);
-  await handleRegenerate(clearType.value, true);
+async function handleForcedRegenerate() {
+  showRegenerateModal.value = false;
+  await handleRegenerate(regenerateType.value, true);
 }
 
 async function handleValidate(cacheId: number, action: 'validate' | 'reject') {
   try {
     await updateValidationStatus(cacheId, action);
-    makeToast(`Summary ${action}d successfully`, 'Success', 'success');
-    await fetchCacheStats();
-  } catch {
-    makeToast(`Failed to ${action} summary`, 'Error', 'danger');
+    makeToast(`Summary ${action === 'validate' ? 'approved' : 'rejected'}`, 'Success', 'success');
+  } catch (err) {
+    makeToast(extractApiErrorMessage(err, `Failed to ${action} summary`), 'Error', 'danger');
   }
+  // Also after a refusal: somebody else may have replaced or decided the entry.
+  await fetchCacheStats().catch(() => undefined);
 }
 </script>
 

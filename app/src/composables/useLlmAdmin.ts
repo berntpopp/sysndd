@@ -22,6 +22,7 @@ import { ref, type Ref } from 'vue';
 import {
   getLlmConfig,
   updateLlmModel,
+  resetLlmModel,
   getLlmPrompts,
   getLlmCacheStats,
   getLlmCacheSummaries,
@@ -92,6 +93,7 @@ export interface UseLlmAdminReturn {
   // Config actions
   fetchConfig: () => Promise<void>;
   updateModel: (model: string) => Promise<ModelUpdateResponse>;
+  resetModel: () => Promise<ModelUpdateResponse>;
 
   // Prompt actions
   fetchPrompts: () => Promise<void>;
@@ -164,9 +166,23 @@ export function useLlmAdmin(): UseLlmAdminReturn {
       if (config.value) {
         config.value.current_model = model;
       }
-      return data as unknown as ModelUpdateResponse;
+      return data;
     } catch (e) {
       error.value = e instanceof Error ? e.message : 'Failed to update model';
+      throw e;
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  /** Remove the stored model; the response names the model that applies now. */
+  async function resetModel(): Promise<ModelUpdateResponse> {
+    loading.value = true;
+    error.value = null;
+    try {
+      return await resetLlmModel();
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : 'Failed to reset model';
       throw e;
     } finally {
       loading.value = false;
@@ -279,6 +295,7 @@ export function useLlmAdmin(): UseLlmAdminReturn {
     // Actions
     fetchConfig,
     updateModel,
+    resetModel,
     fetchPrompts,
     fetchCacheStats,
     fetchCachedSummaries,

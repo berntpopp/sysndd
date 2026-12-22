@@ -36,13 +36,14 @@
           </BButton>
         </div>
         <BButton
-          variant="outline-danger"
+          variant="outline-primary"
           size="sm"
+          data-testid="llm-regenerate-all"
           :disabled="!config?.gemini_configured || isAnyRegenerationLoading"
-          @click="emit('open-clear-modal')"
+          @click="emit('open-regenerate-modal')"
         >
           <BSpinner v-if="isAnyRegenerationLoading" small class="me-1" />
-          Clear Cache & Regenerate
+          Regenerate All…
         </BButton>
       </div>
     </template>
@@ -243,7 +244,7 @@ defineProps<{
 
 const emit = defineEmits<{
   (event: 'regenerate', type: ClusterType): void;
-  (event: 'open-clear-modal'): void;
+  (event: 'open-regenerate-modal'): void;
 }>();
 </script>
 
