@@ -429,6 +429,7 @@ jobs:
     name: Slow Tests (nightly)
     runs-on: ubuntu-24.04  # R jobs: same OS and P3M snapshot as api/Dockerfile (26.04 has no R 4.6.0 binaries; GCC 15 breaks source builds)
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: ./api
@@ -507,6 +508,7 @@ jobs:
       # empty database makes every one of them SKIP -- silently. Apply the
       # project's own migrations so they run against the real schema.
       - name: Load test database schema
+        id: schema
         env:
           MYSQL_HOST: 127.0.0.1
           MYSQL_PORT: 3306
@@ -528,6 +530,38 @@ jobs:
           SMTP_PORT: "1025"
           SMTP_PASSWORD: "test"
         run: Rscript -e "testthat::test_dir('tests/testthat')"
+
+      # The run above has no API, so the tests that need one skip there. They run here
+      # also after a failure above, because that run depends on external services.
+      - name: Start the API with the test database and Mailpit
+        id: api
+        if: ${{ !cancelled() && steps.schema.outcome == 'success' }}
+        env:
+          MYSQL_HOST: 127.0.0.1
+          MYSQL_PORT: 3306
+          MYSQL_DATABASE: sysndd_test
+          MYSQL_USER: test
+          MYSQL_PASSWORD: test
+        run: ../scripts/ci-start-test-api.sh "$RUNNER_TEMP/test-api"
+
+      # REQUIRE_TEST_API turns a missing API or Mailpit into a failure.
+      - name: Run the account and access tests against the API
+        if: ${{ !cancelled() && steps.api.outcome == 'success' }}
+        env:
+          RUN_SLOW_TESTS: "true"
+          REQUIRE_TEST_API: "true"
+          API_URL: http://127.0.0.1:7779
+          MAILPIT_URL: http://127.0.0.1:8025
+          MYSQL_HOST: 127.0.0.1
+          MYSQL_PORT: 3306
+          MYSQL_DATABASE: sysndd_test
+          MYSQL_USER: test
+          MYSQL_PASSWORD: test
+        run: Rscript -e "testthat::test_dir('tests/testthat', filter = '^(e2e-user-lifecycle|integration-(health|llm-endpoints|pubtator-auth))$', stop_on_failure = TRUE)"
+
+      - name: Show the API log on failure
+        if: ${{ failure() && steps.api.outcome != 'skipped' }}
+        run: tail -n 200 "$RUNNER_TEMP/test-api/api.log"
   # =========================================================================
   # End Phase B B3: slow-tests-nightly
   # =========================================================================

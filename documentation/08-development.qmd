@@ -440,15 +440,19 @@ and Mailpit. `test-integration-health.R`, `test-integration-llm-endpoints.R` and
 which turns a missing service into a failure.
 
 ```bash
-# The API must use the test database, the test secret and the Mailpit SMTP port,
-# and AUTH_ENDPOINT_PER_CALLER_MAX=1000 (the tests send more than five account
-# requests per minute).
+# Needs MySQL with the test schema (make test-db-schema) and Mailpit on 1025/8025.
+# MYSQL_* name the test database for the API and for the tests.
+export MYSQL_HOST=127.0.0.1 MYSQL_PORT=7655 MYSQL_DATABASE=sysndd_db_test MYSQL_USER=... MYSQL_PASSWORD=...
+scripts/ci-start-test-api.sh /tmp/test-api      # http://127.0.0.1:7779, log in /tmp/test-api/api.log
 cd api
 RUN_SLOW_TESTS=true REQUIRE_TEST_API=true \
   API_URL=http://127.0.0.1:7779 MAILPIT_URL=http://127.0.0.1:8025 \
   Rscript --no-init-file -e "testthat::test_file('tests/testthat/test-e2e-user-lifecycle.R')"
+kill "$(cat /tmp/test-api/pid)"
 ```
 
+The nightly workflow runs the same script and tests. The script leaves `api/config.yml` alone, and it raises
+`AUTH_ENDPOINT_PER_CALLER_MAX` because the tests send more than five account requests per minute.
 `API_URL` is the origin without `/api`. `TEST_SECRET` must equal `secret` in the config of the API when the test
 settings come from `MYSQL_*` variables. No worker is needed.
 

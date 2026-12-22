@@ -10,7 +10,7 @@ test_that("a stop signal that arrives during startup reaches the worker loop", {
   dir <- withr::local_tempdir()
   dir.create(file.path(dir, "bootstrap"))
   file.copy(file.path(get_api_dir(), "start_async_worker.R"), dir)
-  writeLines(c("default:", "  dbname: none", "sysndd_db_local:", "  dbname: none"), file.path(dir, "config.yml"))
+  writeLines(c("default:", "  sysndd_db_local:", "    dbname: none"), file.path(dir, "config.yml"))
   writeLines('{"version": "0.0.0"}', file.path(dir, "version_spec.json"))
   writeLines(
     "bootstrap_init_libraries <- function() invisible(NULL)",
