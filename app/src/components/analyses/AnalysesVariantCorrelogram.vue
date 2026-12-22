@@ -88,8 +88,8 @@ export default {
       const margin = {
         top: 20,
         right: 50,
-        bottom: 210, // rotated 12 px category names (longest ~29 characters)
-        left: 220,
+        bottom: 240, // rotated 12 px category names (longest 42 characters)
+        left: 240,
       };
       const data = this.itemsMatrix;
 
