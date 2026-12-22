@@ -208,7 +208,8 @@ mcp_readonly_projection_migration_files <- function() {
     "044_mcp_public_read_projections.sql",
     "054_mcp_llm_summary_drop_syndromicity.sql",
     "060_analysis_source_version_row_identity.sql",
-    "063_mcp_public_entity_direct_review_join.sql"
+    "063_mcp_public_entity_direct_review_join.sql",
+    "066_mcp_public_analysis_manifest_schema_1_3.sql"
   )
 }
 
@@ -287,7 +288,7 @@ mcp_readonly_canonical_view_hashes <- function() {
     mcp_public_analysis_cluster = "853a6521dbaf99a7569374644cc7503841d598b92bbee803b0c9a3ff0ca4f56a",
     mcp_public_analysis_cluster_member = "b664babbc5d55d4b12ed0e05d0c1a672ca13eb8d2c9658030998d349c7d9c562",
     mcp_public_analysis_correlation = "6e81875730ffc3062c81f6f45379f998ffb5f32146e9cdb9e049d677523e187e",
-    mcp_public_analysis_manifest = "daf5d311338e979c5970cd547f4cf9615ae45635d6f29e6b99afee2162322e1d",
+    mcp_public_analysis_manifest = "66cbb97ec02e102dde89e617458e7be4eafbd84901279769399c1178c9c4389c",
     mcp_public_analysis_network_edge = "45b2c219da158450bcdff204591cb57b3da712c08a2502c1207c5c8af0d4f640",
     mcp_public_analysis_network_node = "38294db942b51382336302c8aa1d43b5ff5a9434d0f069e348e5bb3fad096c25",
     mcp_public_analysis_source_version = "548987356202dd95d59bce3d061a3b3d1d794703fd0d8175278869446885c087",

@@ -428,7 +428,9 @@ services:
     init: true
     # `wait` returns as soon as the trap has run, so the loop above goes on
     # waiting until the R worker has finished its job. A job that takes longer
-    # than this period is killed and fails when its lease expires.
+    # than this period is killed. When its lease expires, analysis snapshot and
+    # ontology mapping refreshes (3 attempts) and the publication date backfill
+    # (2) run again; every other job fails and must be submitted again.
     stop_grace_period: ${ASYNC_JOB_STOP_GRACE_PERIOD:-60s}
     security_opt:
       - no-new-privileges:true
@@ -552,7 +554,9 @@ services:
     init: true
     # `wait` returns as soon as the trap has run, so the loop above goes on
     # waiting until the R worker has finished its job. A job that takes longer
-    # than this period is killed and fails when its lease expires.
+    # than this period is killed. When its lease expires, analysis snapshot and
+    # ontology mapping refreshes (3 attempts) and the publication date backfill
+    # (2) run again; every other job fails and must be submitted again.
     stop_grace_period: ${ASYNC_JOB_STOP_GRACE_PERIOD:-60s}
     security_opt:
       - no-new-privileges:true
