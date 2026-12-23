@@ -61,10 +61,11 @@ set -eu
 printf '%s\n' "$*" >> "${TEST_STATE_DIR:?}/docker_calls"
 case "$*" in
   *"config --services") printf 'api\nworker\n' ;;
-  *"ps -aq") printf 'id-api\nid-worker\n' ;;
-  inspect*id-api) echo "api running 1" ;;
+  *"ps -aq") printf 'id-1-api\nid-2-api\nid-worker\n' ;;
+  inspect*id-1-api) echo "api running 1" ;;
+  inspect*id-2-api) echo "${TEST_SECOND_API:-api running 0}" ;;
   inspect*id-worker)
-    if [ -f "$TEST_STATE_DIR/slept" ]; then
+    if [ -f "$TEST_STATE_DIR/slept" ] || [ -n "${TEST_WORKER_ALWAYS:-}" ]; then
       echo "$TEST_WORKER_AFTER"
     else
       echo "worker running 0"
@@ -175,9 +176,20 @@ case_unstable_service_fails() {
   done
 }
 
+case_states_that_never_change_fail() {
+  # Nothing differs between the two looks, so only the state itself tells.
+  TEST_SECOND_API="api exited 0" run_smoke "worker running 0"
+  assert_equal 4 "$SMOKE_EXIT" "ci-smoke fails when one of two api containers is down"
+  rm -rf "$SMOKE_DIR"
+  TEST_WORKER_ALWAYS=1 run_smoke ""
+  assert_equal 4 "$SMOKE_EXIT" "ci-smoke fails when a service never had a container"
+  rm -rf "$SMOKE_DIR"
+}
+
 printf 'Running ci-smoke harness tests\n\n'
 case_spa_probe_retries_until_headers_ready
 case_unstable_service_fails
+case_states_that_never_change_fail
 
 printf '\n'
 if [ "$FAIL" -eq 0 ]; then

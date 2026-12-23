@@ -185,7 +185,9 @@ unstable=0
 for service in $SERVICES; do
   before=$(printf '%s\n' "$STATES_BEFORE" | grep "^$service " || true)
   after=$(printf '%s\n' "$STATES_AFTER" | grep "^$service " || true)
-  if [ "$(printf '%s' "$after" | cut -d' ' -f2)" != "running" ] || [ "$before" != "$after" ]; then
+  # A service can have several containers (the api has two), one per line.
+  not_running=$(printf '%s\n' "$after" | grep -v "^$service running " || true)
+  if [ -z "$after" ] || [ -n "$not_running" ] || [ "$before" != "$after" ]; then
     fail "service $service is not stable: before='${before:-missing}' after='${after:-missing}'"
     (cd "$REPO_ROOT" && docker compose -f docker-compose.yml logs --tail=40 "$service" || true) >&2
     unstable=1
