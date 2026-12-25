@@ -1,4 +1,4 @@
-// app/tests/e2e/toast.spec.ts
+// app/tests/e2e/auth.login-error.spec.ts
 import { test, expect } from './fixtures/auth';
 import type { Locator, Page } from '@playwright/test';
 
@@ -13,7 +13,7 @@ const viewports: ViewportCase[] = [
   { name: 'mobile', width: 390, height: 740 },
 ];
 
-async function triggerBadLoginToast(page: Page) {
+async function submitBadLogin(page: Page) {
   await page.goto('/Login');
   await page.getByPlaceholder('User').fill('nopelogin');
   await page.getByPlaceholder('Password').fill('also-nope-pw');
@@ -30,30 +30,26 @@ async function visibleBox(locator: Locator) {
   return box;
 }
 
-test.describe('toast notifications', () => {
+test.describe('sign-in errors', () => {
   for (const viewport of viewports) {
-    test(`bad login renders a visible, chrome-aware toast on ${viewport.name}`, async ({
-      page,
-    }) => {
+    test(`a bad login is explained beside the form on ${viewport.name}`, async ({ page }) => {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
-      await triggerBadLoginToast(page);
+      await submitBadLogin(page);
 
-      const toast = page
-        .locator('.toast')
-        .filter({ hasText: /User or password wrong\.|Authentication failed\./ })
-        .first();
-
-      await expect(toast).toHaveClass(/show/);
-      const toastBox = await visibleBox(toast);
-      await expect(toast).toHaveAttribute('role', 'alert');
+      const alert = page
+        .getByRole('alert')
+        .filter({ hasText: /User or password wrong\.|Authentication failed\./ });
+      const alertBox = await visibleBox(alert);
+      // The message stays with the form and is not repeated as a toast.
+      await expect(page.locator('.toast')).toHaveCount(0);
 
       const navbarBox = await visibleBox(page.locator('.app-navbar__bar').first());
       const footerBox = await visibleBox(page.locator('.app-footer__bar').first());
 
-      expect(toastBox.y).toBeGreaterThanOrEqual(navbarBox.y + navbarBox.height + 4);
-      expect(toastBox.y + toastBox.height).toBeLessThanOrEqual(footerBox.y - 4);
-      expect(toastBox.x).toBeGreaterThanOrEqual(8);
-      expect(toastBox.x + toastBox.width).toBeLessThanOrEqual(viewport.width - 8);
+      expect(alertBox.y).toBeGreaterThanOrEqual(navbarBox.y + navbarBox.height);
+      expect(alertBox.y + alertBox.height).toBeLessThanOrEqual(footerBox.y);
+      expect(alertBox.x).toBeGreaterThanOrEqual(8);
+      expect(alertBox.x + alertBox.width).toBeLessThanOrEqual(viewport.width - 8);
     });
   }
 });

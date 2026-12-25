@@ -10,7 +10,7 @@
 #     etc. from the shell or a .env file. The Playwright Makefile target
 #     exports these for the duration of the up/down command, so the overlay
 #     reads them like the base compose does.
-#   - The API container expects to read its config from `api/config.yml`
+#   - The API container reads `api/config.yml.playwright` as its config
 #     (`sysndd_db` block by default in production mode, see
 #     api/start_sysndd_api.R). The dbname there must match `MYSQL_DATABASE`.
 #   - Traefik Host() rules in the base compose only match
@@ -63,11 +63,10 @@ services:
       # Browser workers share one loopback client; keep the test-only quota high
       # enough for parallel authenticated fixtures while retaining a hard bound.
       AUTH_ENDPOINT_PER_CALLER_MAX: 1000
-    # Note: api/config.yml is bind-mounted by the base compose. The
-    # `make playwright-stack` target writes api/config.yml.playwright into
-    # api/config.yml before bringing the stack up (preserving any existing
-    # dev config to api/config.yml.devbackup) so the running API uses the
-    # Playwright credentials. See Makefile target _playwright-seed-templates.
+    # Takes the place of the api/config.yml mount of the base file, so a
+    # developer's own config stays untouched.
+    volumes:
+      - ./api/config.yml.playwright:/app/config.yml:ro
     depends_on:
       mysql:
         condition: service_healthy
