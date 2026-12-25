@@ -18,9 +18,13 @@
 # The job payload carries NO DB credential (#535 P1-1); the worker resolves it
 # at run time via async_job_worker_db_config().
 
-#' Shared 202 response shaping for the /create and /restore job
-#' submissions, which differ only in the create_job() operation/params.
-.svc_backup_job_response <- function(res, result) {
+#' Shared response shaping for the /create and /restore job submissions, which
+#' differ only in the create_job() operation/params: 202, or 409 when another
+#' request of the same kind was stored first.
+.svc_backup_job_response <- function(res, operation, result) {
+  if (isTRUE(result$duplicate)) {
+    return(.svc_backup_busy_response(res, operation, result$job_id))
+  }
   res$status <- 202
   res$setHeader("Location", paste0("/api/jobs/", result$job_id, "/status"))
   res$setHeader("Retry-After", "5")
@@ -33,12 +37,26 @@
   )
 }
 
+#' 409 body naming the job that is in the way.
+.svc_backup_busy_response <- function(res, operation, job_id) {
+  res$status <- 409
+  list(
+    error = if (operation == "backup_restore") "RESTORE_IN_PROGRESS" else "BACKUP_IN_PROGRESS",
+    message = "A backup or restore operation is already running",
+    existing_job_id = job_id
+  )
+}
+
 #' Active backup or restore job, if any.
 #'
 #' Create and restore share one guard: a dump taken while a restore replays, or
 #' two restores in a row, is never what the operator meant. The lookup is by job
-#' type, not by payload hash: every backup payload carries its own filename, so
-#' two payloads never hash alike.
+#' type, not by payload hash: every backup payload carries its own filename.
+#'
+#' Two requests can pass this lookup at the same moment. So all backups, and all
+#' restores, share one `hash_payload`, and the unique index on active jobs lets
+#' only the first one in. A backup and a restore that meet this way both enter the
+#' maintenance queue, where one worker runs them one after the other.
 .svc_backup_active_job <- function() {
   for (operation in c("backup_restore", "backup_create")) {
     active <- check_active_job_by_type(operation)
@@ -141,12 +159,8 @@ svc_backup_list <- function(req, res, page = 1, sort = "newest", limit = NULL, o
 svc_backup_create <- function(req, res) {
   active <- .svc_backup_active_job()
   if (!is.null(active)) {
-    res$status <- 409
-    return(list(
-      error = "BACKUP_IN_PROGRESS",
-      message = "A backup or restore operation is already running",
-      existing_job_id = active$job_id
-    ))
+    # The page asked for a backup, whatever kind of job is in the way.
+    return(.svc_backup_busy_response(res, "backup_create", active$job_id))
   }
 
   backup_filename <- sprintf("manual_%s.sql", format(Sys.time(), "%Y-%m-%d_%H-%M-%S"))
@@ -160,10 +174,11 @@ svc_backup_create <- function(req, res) {
       backup_dir = "/backup",
       backup_filename = backup_filename
     ),
-    submitted_by = req$user_id
+    submitted_by = req$user_id,
+    hash_payload = list(operation = "backup_create")
   )
 
-  .svc_backup_job_response(res, result)
+  .svc_backup_job_response(res, "backup_create", result)
 }
 
 # ---- Backup Restore: POST /restore ----
@@ -201,12 +216,7 @@ svc_backup_restore <- function(req, res) {
 
   active <- .svc_backup_active_job()
   if (!is.null(active)) {
-    res$status <- 409
-    return(list(
-      error = if (active$operation == "backup_restore") "RESTORE_IN_PROGRESS" else "BACKUP_IN_PROGRESS",
-      message = "A backup or restore operation is already running",
-      existing_job_id = active$job_id
-    ))
+    return(.svc_backup_busy_response(res, active$operation, active$job_id))
   }
 
   # No DB credential in the job payload (#535 P1-1): the durable handler
@@ -219,10 +229,11 @@ svc_backup_restore <- function(req, res) {
       restore_file = backup_path,
       backup_dir = "/backup"
     ),
-    submitted_by = req$user_id
+    submitted_by = req$user_id,
+    hash_payload = list(operation = "backup_restore")
   )
 
-  .svc_backup_job_response(res, result)
+  .svc_backup_job_response(res, "backup_restore", result)
 }
 
 # ---- Backup Download: GET /download/<filename> ----

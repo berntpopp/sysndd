@@ -113,7 +113,6 @@ beforeEach(() => {
   listPubtatorTable.mockReset();
   listPubtatorTableXlsx.mockReset();
   listPubtatorTable.mockResolvedValue(makeResponse([]));
-  vi.stubEnv('VITE_URL', 'https://sysndd.test');
 });
 
 afterEach(() => {

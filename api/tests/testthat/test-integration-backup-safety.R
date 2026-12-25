@@ -103,7 +103,7 @@ test_that("a queued backup or restore blocks every further one", {
   }
   env$file.exists <- function(...) TRUE
   created <- list()
-  env$create_job <- function(operation, params, submitted_by = NULL) {
+  env$create_job <- function(operation, params, submitted_by = NULL, hash_payload = NULL) {
     created[[length(created) + 1L]] <<- list(operation = operation, submitted_by = submitted_by)
     list(job_id = "new")
   }
@@ -145,4 +145,21 @@ test_that("a queued backup or restore blocks every further one", {
   try_both()
   expect_equal(vapply(created, `[[`, "", "operation"), c("backup_create", "backup_restore"))
   expect_equal(created[[1]]$submitted_by, 7L)
+
+  # Two requests at the same moment both see no active job. The first one stored
+  # wins, although the file names differ.
+  withr::defer(DBI::dbExecute(
+    env$pool, "DELETE FROM async_jobs WHERE job_type LIKE 'backup%' AND submitted_by IS NULL AND status = 'queued'"
+  ))
+  env$check_active_job_by_type <- function(operation, params = NULL) list(duplicate = FALSE)
+  env$create_job <- function(operation, params, submitted_by = NULL, hash_payload = NULL) {
+    submitted <- env$async_job_service_submit(operation, params, hash_payload = hash_payload)
+    list(job_id = submitted$job$job_id[[1]], duplicate = submitted$duplicate)
+  }
+  first <- try_both()
+  expect_equal(c(first$create, first$restore), c(202, 202))
+  Sys.sleep(1.1) # the file name of a backup holds the second
+  second <- try_both()
+  expect_equal(second$create, c("409", "BACKUP_IN_PROGRESS"))
+  expect_equal(second$restore, c("409", "RESTORE_IN_PROGRESS"))
 })

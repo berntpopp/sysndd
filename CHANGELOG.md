@@ -10,7 +10,7 @@ Repair release: fixes from a full audit of the API, the frontend, the database a
 
 ### Upgrade steps
 
-1. Make a backup, and stop `worker` and `worker-maintenance` before the upgrade.
+1. Make a backup, and stop `worker` and `worker-maintenance` before the upgrade. Afterwards check that the backup container still writes one: `docker exec sysndd_mysql_backup /backup.sh`.
 2. If a reverse proxy terminates TLS in front of Traefik, set `TRAEFIK_TRUSTED_PROXY_CIDRS`.
 3. After the first start, expect the public analysis pages to answer 503 until the worker has rebuilt the snapshots. The functional clustering needs the STRING service.
 4. Review `curation_uniqueness_repair_log`, which lists duplicate live reviews and statuses that migration 062 repaired.
@@ -168,7 +168,7 @@ See `documentation/09-deployment.qmd` for details.
 - MCP search finds a gene by its synonym more reliably: a synonym match now ranks above a match in the name text. The network context returns the strongest matching edges with `matching_edge_count`, and correlations leave out the comparison of a phenotype or cluster with itself.
 - MCP reads one entity without computing the complete entity list, which made batch requests slow (migration 063).
 - CI tests against the same MySQL version as production, changes under `db/` start the R tests, and the smoke test fails when a worker or cron container stops or restarts.
-- The backup container runs a pinned version, and `renv` and `diptest` come from the same dated package snapshot as all other R packages.
+- The backup container runs a pinned version, and the smoke test fails when it cannot write a backup. It connects with TLS without verifying the certificate, because MySQL signs its own. Also, `renv` and `diptest` come from the same dated package snapshot as all other R packages.
 - The databases of the development stack listen on 127.0.0.1 only.
 
 ### Fixed
@@ -192,6 +192,7 @@ See `documentation/09-deployment.qmd` for details.
 - A Curator who saves in a re-review without naming the entry updates their own entry of that entity, not somebody else's.
 - A GeneReviews reference that a newer approved review dropped can be attached again, and the coverage table no longer counts it as linked.
 - Opening a review reads only that review's phenotypes, variation terms and publications instead of loading whole tables.
+- A draft saved at the moment an entity is renamed stops the rename and is no longer left behind on the old entity.
 
 #### Curation and administration pages
 
@@ -209,6 +210,7 @@ See `documentation/09-deployment.qmd` for details.
 - A user deleted with the row button leaves the bulk selection.
 - The first click on Publish or Save Draft in the About editor is no longer lost.
 - Create entity does not save over a stored draft before you restored or discarded it.
+- Typing over a selected gene, disease or entity keeps the first letter.
 
 #### Search, filters and statistics
 
@@ -238,6 +240,7 @@ See `documentation/09-deployment.qmd` for details.
 - The search page sends each query once and does not redirect you after you left it.
 - The log table no longer offers a filter by user or a sort by path, which the API does not support.
 - Opening `/api/...` or `/sitemap.xml` in a browser that has SysNDD installed shows the server's answer instead of the app.
+- **Copy link** uses the address of the site that is open, also on a test server or another port. The build setting `VITE_URL` is gone.
 
 #### Gene pages and charts
 
@@ -317,6 +320,8 @@ See `documentation/09-deployment.qmd` for details.
 - A mail server that does not answer holds up the API for at most 10 seconds.
 - A failed save or publish of the About page is reported as an error.
 - `GET /api/user/<id>/contributions` without a login gives HTTP 401 instead of 500.
+- The restore in the admin area accepts a dump whose views belong to another database account, and a failed restore names the database error.
+- Two backup requests at the same moment no longer start two backups.
 
 #### Database, MCP and deployment
 
@@ -331,6 +336,7 @@ See `documentation/09-deployment.qmd` for details.
 - The nightly PubTator and ontology jobs refuse an invalid start time instead of queueing jobs without a pause.
 - Links with long table filters no longer fail with an nginx error when they are opened directly.
 - Images and scripts are sent with one `Cache-Control` header instead of two that differ.
+- `make db-restore-latest` keeps the restored views. Before, it replaced two of them with older versions, so the curation comparisons counted inactive entities again and 206 mismatched variation rows became visible.
 
 ### Security
 
@@ -339,6 +345,7 @@ See `documentation/09-deployment.qmd` for details.
 - Reviewers can change only their own drafts and entities assigned to them for re-review, and can submit or refuse only their own assignments. Everything else returns 403. Curators and Administrators are not restricted.
 - A Reviewer without an open re-review of an entity can no longer change the public state of its variation evidence by saving a draft.
 - A review or status body can no longer set approval, live or author fields.
+- Reviewers can no longer add reviews or statuses to entities that are not assigned to them through `POST /api/review/create` and `POST /api/status/create`.
 
 #### Curation and administration pages
 

@@ -15,7 +15,7 @@
 #
 # OWNERSHIP. Curators and Administrators may edit any draft. A Reviewer may edit
 # drafts they wrote themselves and rows linked to an open re-review assigned to
-# them.
+# them. They may start a new row only for such a re-review.
 
 #' Does this role have Curator rights?
 #'
@@ -128,6 +128,24 @@ re_review_find_link <- function(kind, entity_id, row_id, user_id, user_role, con
 curation_is_approved <- function(kind, row_id, conn) {
   row <- .curation_read_row(kind, row_id, conn)
   !is.null(row) && .curation_row_is_approved(row, curation_row_spec(kind))
+}
+
+#' Refuse a Reviewer who starts a new review or status outside their re-reviews
+#'
+#' The author of a draft may keep editing it, so without this check a Reviewer
+#' could put a draft of their own on any entity.
+#'
+#' @param link Row from re_review_find_link(), or NULL outside a re-review.
+#' @param user_role Role of the authenticated user.
+#' @return invisible(TRUE); raises a 403 otherwise.
+#' @export
+curation_require_may_create <- function(link, user_role) {
+  if (is.null(link) && !curation_is_curator(user_role)) {
+    stop_for_forbidden(
+      "Reviewers can only add reviews and statuses to entities assigned to them for re-review."
+    )
+  }
+  invisible(TRUE)
 }
 
 #' Decide where an edit goes: update a draft or fork an approved row

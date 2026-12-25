@@ -257,7 +257,8 @@ function(req, res, status_id_requested) {
 #* PUT updates a pending draft in place. A PUT on an APPROVED status never
 #* changes that status: the edit is stored as a new pending status, and `entry`
 #* in the response is the id to use for every later save. A Reviewer can only PUT
-#* their own drafts and entities assigned to them for re-review.
+#* their own drafts and entities assigned to them for re-review, and only POST for
+#* such a re-review (`re_review=true`).
 #*
 #* Only entity_id, status_id, category_id, problematic and comment are read from
 #* status_json; approval fields in the body are ignored.

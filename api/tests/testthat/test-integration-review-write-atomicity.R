@@ -1192,6 +1192,8 @@ review_write_endpoint_save <- function(conn, fixture, method, review_data,
                                        direct_approval = FALSE) {
   svc_review_write(
     method = method,
+    # Only a Curator may start a review outside a re-review.
+    user_role = if (identical(method, "POST")) "Curator",
     review_data = review_data,
     publications = tibble::tibble(
       publication_id = fixture$publication_id,

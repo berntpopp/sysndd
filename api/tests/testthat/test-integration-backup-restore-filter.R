@@ -6,6 +6,7 @@
 
 library(testthat)
 
+source_api_file("functions/db-helpers.R", local = FALSE)
 source_api_file("functions/backup-restore-filter.R", local = FALSE)
 source_api_file("functions/backup-functions.R", local = FALSE)
 `%||%` <- rlang::`%||%`
@@ -102,6 +103,48 @@ test_that("DEFINER clauses can be replaced or removed without losing SQL SECURIT
     "/*!50013 DEFINER=`root`@`%` SQL SECURITY INVOKER */",
     "CREATE DEFINER=`root`@`%` PROCEDURE `p`()", dump[[3]]
   ))
+})
+
+test_that("a view of an unknown account is restored for the account that restores", {
+  skip_if_no_test_db()
+  skip_if(!nzchar(Sys.which("mysql")), "mysql client not installed")
+  con <- get_test_db_connection()
+  withr::defer(DBI::dbDisconnect(con))
+  drop <- function() DBI::dbExecute(con, "DROP VIEW IF EXISTS zz_restore_view")
+  drop()
+  withr::defer(drop(), priority = "first")
+  dump <- withr::local_tempfile(fileext = ".sql", lines = c(
+    "/*!50001 CREATE ALGORITHM=UNDEFINED */",
+    "/*!50013 DEFINER=`other_server`@`10.0.0.%` SQL SECURITY INVOKER */",
+    "/*!50001 VIEW `zz_restore_view` AS select 1 AS `one` */;",
+    "-- Dump completed"
+  ))
+  result <- execute_restore(get_test_config(), dump)
+  expect_true(result$success, info = result$error)
+  view <- DBI::dbGetQuery(con, "SELECT DEFINER AS definer, SECURITY_TYPE AS security
+    FROM information_schema.VIEWS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'zz_restore_view'")
+  expect_equal(view$security, "INVOKER")
+  expect_equal(view$definer, DBI::dbGetQuery(con, "SELECT CURRENT_USER() AS u")$u)
+})
+
+test_that("a failed restore names the database error but quotes no data", {
+  skip_if_no_test_db()
+  skip_if(!nzchar(Sys.which("mysql")), "mysql client not installed")
+  restore <- function(sql) {
+    dump <- withr::local_tempfile(fileext = ".sql", lines = c(sql, "-- Dump completed"))
+    result <- execute_restore(get_test_config(), dump)
+    expect_false(result$success)
+    result$error
+  }
+  expect_match(restore("INSERT INTO zz_no_such_table VALUES (1);"), "ERROR 1146 .*zz_no_such_table")
+  syntax <- restore("SELEC 'secret@example.org';")
+  expect_match(syntax, "ERROR 1064")
+  duplicate <- restore(c(
+    "CREATE TEMPORARY TABLE zz_mail (mail VARCHAR(50) PRIMARY KEY);",
+    "INSERT INTO zz_mail VALUES ('secret@example.org'), ('secret@example.org');"
+  ))
+  expect_match(duplicate, "ERROR 1062 .*Duplicate entry")
+  expect_no_match(paste(syntax, duplicate), "secret")
 })
 
 test_that("every generated column of the schema survives the filter", {

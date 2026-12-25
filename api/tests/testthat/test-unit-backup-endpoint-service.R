@@ -80,7 +80,7 @@ make_service_sandbox <- function() {
   env$check_active_job_by_type <- function(operation, params = NULL) {
     list(duplicate = FALSE, existing_job_id = NULL)
   }
-  env$create_job <- function(operation, params, submitted_by = NULL) {
+  env$create_job <- function(operation, params, submitted_by = NULL, hash_payload = NULL) {
     list(job_id = "job-fixture-1234", error = NULL)
   }
   env$list_backup_files <- function(dir) {
@@ -291,7 +291,7 @@ test_that("svc_backup_restore returns 202 with job id on success", {
 test_that("svc_backup_create submits NO DB credential in job params (#535 P1-1)", {
   env <- make_service_sandbox()
   captured <- new.env()
-  env$create_job <- function(operation, params, submitted_by = NULL) {
+  env$create_job <- function(operation, params, submitted_by = NULL, hash_payload = NULL) {
     captured$params <- params
     list(job_id = "job-fixture-1234", error = NULL)
   }
@@ -307,7 +307,7 @@ test_that("svc_backup_restore submits NO DB credential in job params (#535 P1-1)
   env <- make_service_sandbox()
   env$file.exists <- function(path) TRUE
   captured <- new.env()
-  env$create_job <- function(operation, params, submitted_by = NULL) {
+  env$create_job <- function(operation, params, submitted_by = NULL, hash_payload = NULL) {
     captured$params <- params
     list(job_id = "job-fixture-1234", error = NULL)
   }

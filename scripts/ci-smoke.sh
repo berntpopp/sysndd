@@ -70,14 +70,14 @@ dump_context() {
   (cd "$REPO_ROOT" && docker compose -f docker-compose.yml logs --tail=80 api || true) >&2
 }
 
-log "step 1/4: start prod stack"
+log "step 1/5: start prod stack"
 if ! (cd "$REPO_ROOT" && docker compose -f docker-compose.yml up -d); then
   dump_context
   exit 1
 fi
 trap '(cd "$REPO_ROOT" && docker compose -f docker-compose.yml down) || true' EXIT
 
-log "step 2/4: curl -f -H 'Host: $HEALTH_HOST_HEADER' $HEALTH_URL (retries=$RETRIES, sleep=${RETRY_SLEEP_SECONDS}s)"
+log "step 2/5: curl -f -H 'Host: $HEALTH_HOST_HEADER' $HEALTH_URL (retries=$RETRIES, sleep=${RETRY_SLEEP_SECONDS}s)"
 i=0
 health_ok=0
 while [ "$i" -lt "$RETRIES" ]; do
@@ -104,7 +104,7 @@ fi
 #      inheritance would silently drop the headers — this is exactly what
 #      #296 was).
 #   2. `server_tokens off` being reverted, leaking the nginx version.
-log "step 3/4: assert SPA security headers"
+log "step 3/5: assert SPA security headers"
 SPA_URL="${SMOKE_SPA_URL:-http://localhost/}"
 SPA_HEADERS=""
 i=0
@@ -159,7 +159,7 @@ log "all security headers present, nginx version not leaked"
 # Step 4: the workers, the enrichment lane and the cron containers have no route
 # that the steps above would notice. All services restart on failure, so a crash
 # loop shows as a growing restart count and not only as a stopped container.
-log "step 4/4: assert that every service stays up for ${SETTLE_SECONDS}s"
+log "step 4/5: assert that every service stays up for ${SETTLE_SECONDS}s"
 
 service_states() {
   # One "<service> <status> <restart count>" line per container.
@@ -200,6 +200,15 @@ if [ "$unstable" -ne 0 ]; then
 fi
 
 log "all services are running and none restarted"
+
+# Step 5: a backup container that cannot log in keeps running and looks healthy.
+log "step 5/5: write a database backup"
+if ! (cd "$REPO_ROOT" && docker compose -f docker-compose.yml exec -T mysql-cron-backup /backup.sh); then
+  fail "the backup container could not dump the database"
+  (cd "$REPO_ROOT" && docker compose -f docker-compose.yml logs --tail=40 mysql-cron-backup || true) >&2
+  dump_context
+  exit 5
+fi
 exit 0
 
 # NOTE (#535): a runtime 404 check for /stats.html and /assets/*.map against the

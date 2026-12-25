@@ -111,6 +111,7 @@ status_write_mutate <- function(prepared, txn_conn, re_review, direct_approval,
   }
 
   if (identical(prepared$method, "POST")) {
+    curation_require_may_create(link, user_role)
     status_id <- create_row(prepared$fields)
     message <- "OK. Status created."
   } else {

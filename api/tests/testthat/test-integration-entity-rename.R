@@ -1102,6 +1102,37 @@ test_that("an entity with a pending draft is not renamed", {
   })
 })
 
+test_that("a draft saved while the rename starts still stops it", {
+  with_entity_rename_fixture({
+    seed <- seed_approved_entity_bundle(conn, SOURCE_ONTOLOGY, with_joins = FALSE)
+    # The other session commits right before the rename locks the entity.
+    target_env <- environment(svc_entity_rename_full)
+    real_lock <- base::get("curation_lock_entities", envir = target_env)
+    raced <- FALSE
+    assign("curation_lock_entities", function(entity_ids, conn) {
+      if (!raced) {
+        raced <<- TRUE
+        other <- get_test_db_connection()
+        on.exit(DBI::dbDisconnect(other))
+        db_execute_params(
+          other, "INSERT INTO ndd_entity_review (entity_id, synopsis, review_user_id, is_primary,
+                  review_approved) VALUES (?, 'Draft.', 1, 0, 0)", list(seed$entity_id)
+        )
+      }
+      real_lock(entity_ids, conn)
+    }, envir = target_env)
+    withr::defer(assign("curation_lock_entities", real_lock, envir = target_env))
+
+    refused <- svc_entity_rename_full(
+      rename_payload(seed$entity_id, DEST_ONTOLOGY), user_id = 1L, pool = pool
+    )
+    expect_true(raced)
+    expect_equal(refused$status, 409)
+    expect_match(refused$message, "a pending review")
+    expect_equal(as.integer(fetch_entity_row(conn, seed$entity_id)$is_active[[1L]]), 1L)
+  })
+})
+
 test_that("svc_entity_rename_full returns 404 when source entity is missing", {
   with_entity_rename_fixture({
     missing_id <- as.integer(db_fetch_params(

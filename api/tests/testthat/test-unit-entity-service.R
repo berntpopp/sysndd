@@ -560,6 +560,7 @@ test_that("svc_entity_rename_full rolls back when source deactivation affects no
   # -- the unstubbed real one would issue SQL against the literal string
   # "txn_conn" this test passes as a connection, abort the transaction before the
   # deactivation statement, and leave `deactivation_sql` NULL.
+  mockery::stub(fn, "svc_entity_rename_pending_drafts", function(entity_id, conn) character())
   mockery::stub(fn, "svc_entity_rename_load_source", function(old_entity_id, conn) {
     list(
       review = tibble::tibble(

@@ -31,9 +31,10 @@ case "$*" in
   "run "*"ls -t "*) echo /data/202601010300.sysndd_db.sql.gz ;;
   "run "*"gzip -dc"*) gzip -dc "$DUMP_FILE" ;;
   "exec "*"SELECT COUNT"*) ;;
-  # The first import is the dump, a later one replays the views.
+  # Only the dump may be imported: anything after it would change restored data.
   "exec "*"mysql -u"*)
-    if [ -e "$RESTORED_SQL" ]; then cat >/dev/null; else cat >"$RESTORED_SQL"; fi ;;
+    if [ -e "$RESTORED_SQL" ]; then echo "second import after the dump" >&2; exit 1; fi
+    cat >"$RESTORED_SQL" ;;
   *) ;;
 esac
 STUB

@@ -196,6 +196,7 @@ review_write_store_row <- function(prepared, link, user_role, review_user_id, tx
   fields <- review_write_creatable_review_fields(prepared$review_data)
 
   if (identical(prepared$method, "POST")) {
+    curation_require_may_create(link, user_role)
     return(list(
       review_id = review_create(fields, conn = txn_conn),
       is_new = TRUE, message = "OK. Review created."

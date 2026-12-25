@@ -94,7 +94,6 @@ async function mountSubject(props = {}) {
 beforeEach(() => {
   makeToastSpy.mockClear();
   exportToExcelSpy.mockClear();
-  vi.stubEnv('VITE_URL', 'https://sysndd.test');
 });
 
 afterEach(() => {

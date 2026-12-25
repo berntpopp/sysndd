@@ -547,12 +547,17 @@ execute_restore <- function(db_config, restore_file, progress_fn = NULL) {
 
   # Execute restore command
   # bash, not system()'s /bin/sh: `pipefail` is not available in every sh.
-  result <- suppressWarnings(system2("bash", args = c("-c", shQuote(restore_cmd))))
+  output <- suppressWarnings(
+    system2("bash", args = c("-c", shQuote(restore_cmd)), stdout = TRUE, stderr = TRUE)
+  )
+  result <- attr(output, "status") %||% 0L
 
   if (result != 0) {
     return(list(
       success = FALSE,
-      error = sprintf("Restore failed with exit code %d", result)
+      error = paste0(
+        sprintf("Restore failed with exit code %d", result), .backup_client_reason(output)
+      )
     ))
   }
 

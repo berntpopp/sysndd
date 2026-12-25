@@ -6,6 +6,7 @@
 library(dplyr)
 
 source_curation_write_stack()
+source_api_file("functions/filter-parser.R", local = FALSE)
 source_api_file("functions/filter-apply.R", local = FALSE)
 source_api_file("services/re-review-query-endpoint-service.R", local = FALSE)
 

@@ -140,34 +140,6 @@ svc_entity_rename_full <- function(rename_data, user_id, pool) {
     ))
   }
 
-  # The rename copies only the live review and status. A draft would stay behind
-  # on the deactivated entity, where nobody works on it any more, so the Curator
-  # decides on it first.
-  pending_review <- pool %>%
-    dplyr::tbl("ndd_entity_review") %>%
-    dplyr::filter(
-      entity_id == !!old_entity_id, review_approved == 0, is.na(approving_user_id),
-      dplyr::coalesce(is_primary, 0L) == 0
-    ) %>%
-    dplyr::collect()
-  pending_status <- pool %>%
-    dplyr::tbl("ndd_entity_status") %>%
-    dplyr::filter(
-      entity_id == !!old_entity_id, status_approved == 0, is.na(approving_user_id),
-      dplyr::coalesce(is_active, 0L) == 0
-    ) %>%
-    dplyr::collect()
-  drafts <- c("review", "status")[c(nrow(pending_review) > 0, nrow(pending_status) > 0)]
-  if (length(drafts) > 0L) {
-    return(list(
-      status = 409,
-      message = paste0(
-        "Conflict. This entity has a pending ", paste(drafts, collapse = " and a pending "),
-        ". Approve or dismiss it before renaming; the rename would leave it behind."
-      )
-    ))
-  }
-
   logger::log_warn(
     "Disease rename bypassing approval workflow",
     old_entity_id = old_entity_id,
@@ -180,6 +152,14 @@ svc_entity_rename_full <- function(rename_data, user_id, pool) {
   tryCatch(
     {
       result <- db_with_transaction(function(txn_conn) {
+        # The rename copies only the live review and status. A draft would stay
+        # behind on the deactivated entity, where nobody works on it any more, so
+        # the Curator decides on it first. Nothing is written yet at this point.
+        drafts <- svc_entity_rename_pending_drafts(old_entity_id, txn_conn)
+        if (length(drafts) > 0L) {
+          return(list(pending = drafts))
+        }
+
         # 0. Read the snapshot we are about to copy forward INSIDE this
         #    transaction, under a row lock (#640). See
         #    svc_entity_rename_load_source() for why reading it beforehand was a
@@ -277,6 +257,16 @@ svc_entity_rename_full <- function(rename_data, user_id, pool) {
 
         list(entity_id = new_entity_id, review_id = new_review_id, status_id = new_status_id)
       }, pool_obj = pool)
+
+      if (!is.null(result$pending)) {
+        return(list(
+          status = 409,
+          message = paste0(
+            "Conflict. This entity has a pending ", paste(result$pending, collapse = " and a pending "),
+            ". Approve or dismiss it before renaming; the rename would leave it behind."
+          )
+        ))
+      }
 
       logger::log_info(
         "Disease rename completed atomically",

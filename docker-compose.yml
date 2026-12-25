@@ -154,6 +154,9 @@ services:
       MYSQL_HOST: mysql
       MYSQL_USER: root
       MYSQL_PASS: ${MYSQL_ROOT_PASSWORD}
+      # The client in this image refuses the certificate that MySQL signs itself,
+      # and then no backup is written. The connection stays encrypted.
+      MYSQL_SSL_OPTS: --skip-ssl-verify-server-cert
       MAX_BACKUPS: 60
       INIT_BACKUP: 1
       # Every day at 03:00

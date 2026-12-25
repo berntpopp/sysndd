@@ -238,6 +238,44 @@ test_that("without a re-review id the save goes to the submitted draft's row, el
   })
 })
 
+test_that("a Reviewer cannot start a review or status outside an assigned re-review", {
+  skip_if_missing_curation_schema()
+  with_test_db_transaction({
+    conn <- getOption(".test_db_con")
+    f <- curation_seed(conn)
+    rows <- function() {
+      DBI::dbGetQuery(conn, "SELECT
+        (SELECT COUNT(*) FROM ndd_entity_review WHERE entity_id = ?) AS reviews,
+        (SELECT COUNT(*) FROM ndd_entity_status WHERE entity_id = ?) AS statuses",
+        params = list(f$entity_id, f$entity_id))
+    }
+    before <- rows()
+    status <- list(entity_id = f$entity_id, category_id = 2L)
+    review <- function(...) curation_save_review(conn, f, "Injected.", method = "POST", ...)
+    status_as <- function(...) curation_save_status(conn, f, status, method = "POST", ...)
+
+    # Not assigned at all, with and without claiming a re-review.
+    for (re_review in c(FALSE, TRUE)) {
+      expect_error(review(user_id = f$other_reviewer, re_review = re_review), class = "error_403")
+      expect_error(status_as(user_id = f$other_reviewer, re_review = re_review), class = "error_403")
+    }
+    # The assignee has to name the re-review, or the draft would not belong to it.
+    expect_error(review(re_review = FALSE), class = "error_403")
+    expect_error(status_as(re_review = FALSE), class = "error_403")
+    # An unknown role has no more rights than a Reviewer.
+    expect_error(review(user_role = NULL, re_review = FALSE), class = "error_403")
+    expect_error(status_as(user_role = NULL, re_review = FALSE), class = "error_403")
+    expect_equal(rows(), before)
+
+    expect_equal(review()$status, 200L)
+    expect_equal(status_as()$status, 200L)
+    for (role in c("Curator", "Administrator")) {
+      expect_equal(review(user_id = f$curator, user_role = role, re_review = FALSE)$status, 200L)
+      expect_equal(status_as(user_id = f$curator, user_role = role, re_review = FALSE)$status, 200L)
+    }
+  })
+})
+
 test_that("a status body cannot publish itself", {
   skip_if_missing_curation_schema()
   with_test_db_transaction({
@@ -247,7 +285,8 @@ test_that("a status body cannot publish itself", {
       entity_id = f$entity_id, category_id = 4L, is_active = 1L, status_approved = 1L,
       approving_user_id = f$curator, status_user_id = f$curator, status_user_name = NULL
     )
-    created <- curation_save_status(conn, f, forged, method = "POST", re_review = FALSE)$entry
+    # From the re-review, the only place where a Reviewer may start a status.
+    created <- curation_save_status(conn, f, forged, method = "POST")$entry
     updated <- curation_save_status(
       conn, f, c(forged, list(status_id = created)), re_review = FALSE
     )$entry
@@ -363,11 +402,9 @@ test_that("provenance: a Reviewer without the assignment changes nothing public"
       )
     }
     # Every term submitted: the first one confirmed, the others as plain terms.
-    save_terms <- function(user_id, user_role, re_review, method = "PUT") {
-      body <- list(entity_id = f$entity_id, synopsis = "Draft.")
-      if (method == "PUT") body$review_id <- f$live_review
+    save_terms <- function(user_id, user_role, re_review, review_id = f$live_review) {
       saved_id(svc_review_write(
-        method, body,
+        "PUT", list(entity_id = f$entity_id, review_id = review_id, synopsis = "Draft."),
         variation_ontology = data.frame(
           vario_id = terms, modifier_id = 1L, provenance_action = c("confirm", NA, NA)
         ),
@@ -376,7 +413,12 @@ test_that("provenance: a Reviewer without the assignment changes nothing public"
     }
     before <- assertions()
 
-    draft <- save_terms(f$other_reviewer, "Reviewer", re_review = FALSE, method = "POST")
+    # A draft of their own that no longer belongs to an open re-review.
+    draft <- curation_insert(
+      conn, "ndd_entity_review", entity_id = f$entity_id, synopsis = "Old draft.",
+      review_user_id = f$other_reviewer, is_primary = 0L, review_approved = 0L
+    )
+    save_terms(f$other_reviewer, "Reviewer", re_review = FALSE, review_id = draft)
     expect_identical(assertions(), before)
     expect_equal(curation_review_content(conn, draft)$variation$vario_id, terms)
 

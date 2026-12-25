@@ -155,7 +155,6 @@ async function mountTable(props: Record<string, unknown> = {}, waitForInitialLoa
 beforeEach(() => {
   makeToastSpy.mockClear();
   vi.stubEnv('VITE_API_URL', '');
-  vi.stubEnv('VITE_URL', 'http://localhost:5173');
 });
 
 afterEach(() => {

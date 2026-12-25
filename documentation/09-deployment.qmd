@@ -201,13 +201,24 @@ The curator GeneReviews coverage feature (`/api/genereviews`, Curator+) resolves
   (`BACKUP_IN_PROGRESS` or `RESTORE_IN_PROGRESS`).
 - A `.sql.gz` file is checked with `gzip -t` before the restore touches the database. A damaged file fails the
   job with "Backup file is damaged, nothing was restored". The pre-restore backup is still taken first.
+- The backup container connects with TLS but does not verify the certificate (`MYSQL_SSL_OPTS` in `docker-compose.yml`),
+  because MySQL signs its own. Without the option its client refuses the connection and **no backup is written**,
+  although the container keeps running. After an upgrade, check that a backup works:
+
+  ```bash
+  docker exec sysndd_mysql_backup /backup.sh   # ends with "Backup process finished"
+  ```
+
 - The backup container writes the values of generated columns into its dumps, and MySQL rejects them (`ERROR 3105`). The
   data is complete, but a plain `mysql < dump` stops at the first such table (`async_jobs` in most cases) and leaves a
   partly restored database. The restore in the admin area and `make db-restore-latest` therefore send the dump through
   `api/functions/backup-restore-filter.awk`. This works for existing backups too, so no new backup is needed. A dump that
   the filter cannot convert, or that is cut off inside a table definition, is refused before the database is touched.
-- For a restore by hand, use the same filter and check the dump first. `definer=strip` lets the importing account own the
-  views; import with the account of the API:
+- The account that restores becomes the owner of the views (`DEFINER` is removed), so a dump from a server with other
+  account names can be restored. The views come from the dump, as the migrations left them. `make db-views-rebuild`
+  is not part of a restore; it only serves a database that lacks the views of `db/C_Rcommands_set-table-connections.R`.
+- For a restore by hand, use the same filter and check the dump first. `definer=strip` removes the owner of the views;
+  import with the account of the API:
 
   ```bash
   restorable() { gzip -dc "$1" | LC_ALL=C awk -v definer=strip -f api/functions/backup-restore-filter.awk; }
@@ -935,7 +946,7 @@ Production builds ship **no source maps and no bundle-analyzer report**:
 - The nginx config `app/docker/nginx/local.conf` (`app/Dockerfile` copies it to `default.conf`) returns `404` for any `*.map` and for `/stats.html`, and the nginx image build strips any residual such files — defense in depth if the build config ever regresses.
 - CI asserts `app/dist` contains no `*.map` and no `stats.html` after the production build.
 
-`make db-restore-latest` (and its chained `db-views-rebuild`) now **fail closed**: a failed `gzip`/`mysql`/view-replay aborts the target (the previous `| grep … || true` masked failures despite the Makefile's global `pipefail`), stderr noise is filtered via process substitution, and a core-table readiness probe gates the success report.
+`make db-restore-latest` and `make db-views-rebuild` **fail closed**: a failed `gzip`/`mysql`/view-replay aborts the target (the previous `| grep … || true` masked failures despite the Makefile's global `pipefail`), stderr noise is filtered via process substitution, and a core-table readiness probe gates the success report.
 
 ### Open browser tabs during a frontend deployment
 

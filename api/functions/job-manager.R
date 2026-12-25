@@ -32,11 +32,12 @@
 #'   params = list(genes = c("BRCA1", "TP53"))
 #' )
 #' }
-create_job <- function(operation, params, submitted_by = NULL) {
+create_job <- function(operation, params, submitted_by = NULL, hash_payload = NULL) {
   submitted <- async_job_service_submit(
     job_type = operation,
     request_payload = params,
-    submitted_by = submitted_by
+    submitted_by = submitted_by,
+    hash_payload = hash_payload
   )
 
   job_id <- if (nrow(submitted$job) > 0) submitted$job$job_id[[1]] else NULL
@@ -44,7 +45,8 @@ create_job <- function(operation, params, submitted_by = NULL) {
   list(
     job_id = job_id,
     status = "accepted",
-    estimated_seconds = 30
+    estimated_seconds = 30,
+    duplicate = isTRUE(submitted$duplicate)
   )
 }
 

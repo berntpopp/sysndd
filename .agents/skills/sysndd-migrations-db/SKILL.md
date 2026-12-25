@@ -32,7 +32,7 @@ The core read views (`ndd_entity_view`, `users_view`, `search_non_alt_loci_view`
 
 - Never pipe a dump straight into `mysql`. Use the admin restore, `make db-restore-latest`, or the filter by hand (`documentation/09-deployment.qmd`, "Backup and restore safety").
 - Metadata refreshes needing rollback must **not** use `TRUNCATE` (DDL auto-commits, breaking the transaction). Use `refresh_disease_ontology_set()` / `metadata_with_foreign_key_checks_disabled()` from `metadata-refresh.R`; enforced by `test-unit-metadata-refresh-patterns.R`.
-- A `dbWriteTable`-style DB restore silently drifts schema (narrow auto-sized VARCHARs, `comparison_id` recreated as `DOUBLE` PK without `AUTO_INCREMENT`, dropped columns). Use `make db-restore-latest` then `make db-views-rebuild` to recreate the DEFINER views; the idempotent re-assert migrations (`039`) repair the drift.
+- A `dbWriteTable`-style DB restore silently drifts schema (narrow auto-sized VARCHARs, `comparison_id` recreated as `DOUBLE` PK without `AUTO_INCREMENT`, dropped columns). Use `make db-restore-latest`; the dump brings the current views. `make db-views-rebuild` replays the copies in `db/C_Rcommands_set-table-connections.R` and is only for a database that lacks them, so a migration that changes a copied view must change the copy too (`test-integration-scripted-views.R`). The idempotent re-assert migrations (`039`) repair the drift.
 
 ## Related
 

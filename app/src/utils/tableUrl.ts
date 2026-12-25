@@ -50,12 +50,12 @@ export function replaceBrowserUrl(url: string): void {
   window.history.replaceState({ ...window.history.state, current }, '', url);
 }
 
-/** Absolute link that reopens the table in this state. */
+/** Absolute link that reopens the table in this state, on the site being used. */
 export function buildTableShareUrl(
   state: TableUrlState,
   path: string = window.location.pathname
 ): string {
-  return `${import.meta.env.VITE_URL ?? ''}${path}?${buildTableQuery(state)}`;
+  return `${window.location.origin}${path}?${buildTableQuery(state)}`;
 }
 
 /** Resolves to false when the browser has no clipboard access or refuses it. */

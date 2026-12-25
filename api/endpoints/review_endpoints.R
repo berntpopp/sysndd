@@ -168,7 +168,7 @@ function(req, res, filter_review_approved = FALSE) {
 #* changes that review: the edit is stored as a new pending review, and
 #* `entry.review_id` in the response is the id to use for every later save.
 #* A Reviewer can only PUT their own drafts and entities assigned to them for
-#* re-review.
+#* re-review, and only POST for such a re-review (`re_review=true`).
 #*
 #* @param re_review Boolean: links the saved draft to the entity's open re-review.
 #* @param direct_approval Boolean for Curator+ direct approval. Defaults to FALSE.

@@ -37,6 +37,33 @@
 # backfill. A rename is a rare, interactive Curator action touching a handful of
 # rows for a single entity.
 
+#' Kinds of undecided drafts of an entity: "review", "status", both or none.
+#'
+#' Locks the entity, so no draft can appear before the transaction ends. Call it
+#' first in the transaction, see curation_lock_entities().
+#'
+#' @param entity_id Entity id.
+#' @param conn The rename's open transaction connection.
+#' @return Character vector.
+#' @export
+svc_entity_rename_pending_drafts <- function(entity_id, conn) {
+  curation_lock_entities(entity_id, conn)
+  pending <- function(table, approved, live) {
+    nrow(db_execute_query(
+      sprintf(
+        "SELECT 1 FROM %s WHERE entity_id = ? AND %s = 0 AND approving_user_id IS NULL
+         AND COALESCE(%s, 0) = 0 LIMIT 1", table, approved, live
+      ),
+      list(entity_id),
+      conn = conn
+    )) > 0L
+  }
+  c("review", "status")[c(
+    pending("ndd_entity_review", "review_approved", "is_primary"),
+    pending("ndd_entity_status", "status_approved", "is_active")
+  )]
+}
+
 #' Read and lock everything a rename copies forward.
 #'
 #' MUST be called with `conn` = the rename's transaction connection. Passing a

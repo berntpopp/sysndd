@@ -9,9 +9,12 @@ import {
 } from './tableUrl';
 
 describe('normalizeCursor', () => {
-  it.each([null, undefined, '', '0', 0, 'null', NaN, {}])('treats %s as the first page', (value) => {
-    expect(normalizeCursor(value)).toBe(0);
-  });
+  it.each([null, undefined, '', '0', 0, 'null', NaN, {}])(
+    'treats %s as the first page',
+    (value) => {
+      expect(normalizeCursor(value)).toBe(0);
+    }
+  );
 
   it('keeps numeric and text cursors as they are', () => {
     expect(normalizeCursor(42)).toBe(42);
@@ -43,7 +46,7 @@ describe('buildTableQuery', () => {
   it('builds an absolute link', () => {
     expect(
       buildTableShareUrl({ sort: '-id', filter: '', pageAfter: 0, pageSize: 10 }, '/Genes')
-    ).toBe(`${import.meta.env.VITE_URL ?? ''}/Genes?sort=-id&page_size=10`);
+    ).toBe(`${window.location.origin}/Genes?sort=-id&page_size=10`);
   });
 });
 

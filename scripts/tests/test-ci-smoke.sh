@@ -62,6 +62,7 @@ printf '%s\n' "$*" >> "${TEST_STATE_DIR:?}/docker_calls"
 case "$*" in
   *"config --services") printf 'api\nworker\n' ;;
   *"ps -aq") printf 'id-1-api\nid-2-api\nid-worker\n' ;;
+  *"exec -T mysql-cron-backup /backup.sh") exit "${TEST_BACKUP_EXIT:-0}" ;;
   inspect*id-1-api) echo "api running 1" ;;
   inspect*id-2-api) echo "${TEST_SECOND_API:-api running 0}" ;;
   inspect*id-worker)
@@ -186,10 +187,19 @@ case_states_that_never_change_fail() {
   rm -rf "$SMOKE_DIR"
 }
 
+case_failing_backup_fails() {
+  TEST_BACKUP_EXIT=1 run_smoke "worker running 0"
+  assert_equal 5 "$SMOKE_EXIT" "ci-smoke fails when no backup can be written"
+  assert_equal 1 "$(grep -c '^compose -f docker-compose.yml down$' "$SMOKE_STATE/docker_calls")" \
+    "ci-smoke tears compose down after the failed backup"
+  rm -rf "$SMOKE_DIR"
+}
+
 printf 'Running ci-smoke harness tests\n\n'
 case_spa_probe_retries_until_headers_ready
 case_unstable_service_fails
 case_states_that_never_change_fail
+case_failing_backup_fails
 
 printf '\n'
 if [ "$FAIL" -eq 0 ]; then
