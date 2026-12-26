@@ -133,6 +133,9 @@ the review connect tables by `entity_id`, and turns two `DOUBLE` keys into `INT`
 `066_mcp_public_analysis_manifest_schema_1_3.sql` moves the snapshot schema version
 that `mcp_public_analysis_manifest` accepts to 1.3, together with
 `ANALYSIS_SNAPSHOT_SCHEMA_VERSION`.
+`067_mcp_public_entity_retired_diseases.sql` lets `mcp_public_entity` and
+`mcp_public_comparison` include approved entities whose disease row is inactive, as
+`ndd_entity_view` does.
 
 ## 4. Adding a new migration
 

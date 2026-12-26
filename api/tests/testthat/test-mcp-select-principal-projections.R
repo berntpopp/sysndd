@@ -192,7 +192,7 @@ test_that("llm summary hash matches the MySQL 8.4 render of migration 054", {
 
 test_that("entity view hash matches the MySQL 8.4 render of migration 063", {
   source(contract_path, local = FALSE)
-  # VIEW_DEFINITION as MySQL 8.4.8 stores it after migration 063.
+  # VIEW_DEFINITION as MySQL 8.4.8 stores it after migration 067.
   stored <- paste0(
     "select `e`.`entity_id` AS `entity_id`,`e`.`hgnc_id` AS `hgnc_id`,`nal`.`symbol` AS ",
     "`symbol`,`e`.`disease_ontology_id_version` AS ",
@@ -217,18 +217,18 @@ test_that("entity view hash matches the MySQL 8.4 render of migration 063", {
     "`e`.`ndd_phenotype`))) left join `sysndd_db`.`ndd_entity_review` `r` ",
     "on(((`r`.`entity_id` = `e`.`entity_id`) and (`r`.`is_primary` = 1) and ",
     "(`r`.`review_approved` = 1)))) where ((`e`.`is_active` = 1) and (`nal`.`status` = ",
-    "'Approved') and (`d`.`is_active` = 1) and (`moi`.`is_active` = 1) and ",
+    "'Approved') and (`moi`.`is_active` = 1) and ",
     "(`sc`.`is_active` = 1))"
   )
   migration <- file.path(
-    get_api_dir(), "..", "db", "migrations", "063_mcp_public_entity_direct_review_join.sql"
+    get_api_dir(), "..", "db", "migrations", "067_mcp_public_entity_retired_diseases.sql"
   )
   # Tie the captured render to the migration that owns the view.
-  m063 <- paste(readLines(migration, warn = FALSE), collapse = "\n")
-  m063 <- sub("(?s).*VIEW `mcp_public_entity` AS\\s+(.*?);.*", "\\1", m063, perl = TRUE)
+  m067 <- paste(readLines(migration, warn = FALSE), collapse = "\n")
+  m067 <- sub("(?s).*VIEW `mcp_public_entity` AS\\s+(.*?);.*", "\\1", m067, perl = TRUE)
   expect_identical(
     mcp_readonly_normalize_view_sql(stored, schema = "sysndd_db"),
-    mcp_readonly_normalize_view_sql(m063)
+    mcp_readonly_normalize_view_sql(m067)
   )
   expect_identical(
     as.character(unclass(mcp_readonly_canonical_view_hash(stored, schema = "sysndd_db"))),
@@ -314,6 +314,6 @@ test_that("source version formula and derived-content allowlists are frozen", {
 })
 
 test_that("manifest advances contiguously to the latest migration", {
-  expect_identical(EXPECTED_LATEST_MIGRATION, "066_mcp_public_analysis_manifest_schema_1_3.sql")
-  expect_identical(EXPECTED_MIGRATION_COUNT, 63L)
+  expect_identical(EXPECTED_LATEST_MIGRATION, "067_mcp_public_entity_retired_diseases.sql")
+  expect_identical(EXPECTED_MIGRATION_COUNT, 64L)
 })

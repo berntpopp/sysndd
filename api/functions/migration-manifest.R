@@ -2,8 +2,8 @@
 #
 # Strict migration manifest validation for startup/readiness.
 
-EXPECTED_LATEST_MIGRATION <- "066_mcp_public_analysis_manifest_schema_1_3.sql"
-EXPECTED_MIGRATION_COUNT <- 63L
+EXPECTED_LATEST_MIGRATION <- "067_mcp_public_entity_retired_diseases.sql"
+EXPECTED_MIGRATION_COUNT <- 64L
 
 #' Validate the migration manifest for strict startup/readiness checks
 #'

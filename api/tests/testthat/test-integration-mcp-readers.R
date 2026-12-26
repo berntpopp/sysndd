@@ -158,6 +158,49 @@ test_that("every search type runs on the real projections", {
   })
 })
 
+test_that("an approved entity stays visible when its disease entry becomes inactive", {
+  with_mcp_test_reader(function(con) {
+    seed_mcp_gene(con, "HGNC:99901", "GARY", "test receptor")
+    insert <- function(table, values) {
+      DBI::dbExecute(con, sprintf(
+        "INSERT INTO %s (%s) VALUES (%s)", table, toString(names(values)), toString(rep("?", length(values)))
+      ), params = unname(values))
+    }
+    insert("disease_ontology_set", list(
+      disease_ontology_id_version = "OMIM:999001", disease_ontology_id = "OMIM:999001",
+      disease_ontology_name = "Zorbling syndrome", is_active = 0L
+    ))
+    # A fresh database has no inheritance terms.
+    DBI::dbExecute(con, "INSERT IGNORE INTO mode_of_inheritance_list
+      (hpo_mode_of_inheritance_term, hpo_mode_of_inheritance_term_name, is_active)
+      VALUES ('HP:0000006', 'Autosomal dominant inheritance', 1), ('HP:0000007', 'Autosomal recessive inheritance', 1)")
+    # Entity 2 has no approved status, so it must stay hidden.
+    for (i in 1:2) {
+      insert("ndd_entity", list(
+        entity_id = 990000L + i, hgnc_id = "HGNC:99901", disease_ontology_id_version = "OMIM:999001",
+        hpo_mode_of_inheritance_term = c("HP:0000006", "HP:0000007")[[i]], ndd_phenotype = 1L,
+        entry_user_id = 1L, is_active = 1L
+      ))
+      insert("ndd_entity_status", list(
+        entity_id = 990000L + i, category_id = 1L, status_user_id = 1L, is_active = 2L - i, status_approved = 2L - i
+      ))
+      insert("ndd_entity_review", list(
+        entity_id = 990000L + i, synopsis = "Text.", review_user_id = 1L, is_primary = 1L, review_approved = 1L
+      ))
+    }
+    website <- DBI::dbGetQuery(con, "SELECT entity_id FROM ndd_entity_view WHERE hgnc_id = 'HGNC:99901'")
+    expect_equal(as.integer(website$entity_id), 990001L)
+
+    expect_equal(as.integer(mcp_repo_get_gene_entities("HGNC:99901")$entity_id), 990001L)
+    expect_equal(as.integer(mcp_repo_find_entities_by_disease("Zorbling")$entity_id), 990001L)
+    expect_equal(nrow(mcp_repo_get_entity_context(990001L)), 1L)
+    comparison <- mcp_repo_get_gene_comparisons("HGNC:99901")
+    expect_equal(comparison$list, "SysNDD")
+    # The disease search lists the current vocabulary only.
+    expect_equal(nrow(mcp_repo_search("Zorbling", types = "disease", limit = 5L)), 0L)
+  })
+})
+
 test_that("phenotype correlations fill the limit with real pairs", {
   with_mcp_test_reader(function(con) {
     snapshot_id <- seed_mcp_snapshot(con, "phenotype_correlations")

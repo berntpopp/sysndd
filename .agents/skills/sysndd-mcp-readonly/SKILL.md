@@ -20,7 +20,7 @@ When a product ask conflicts with these (e.g. "include the latest review even if
 
 Repository queries must return only approved public data:
 
-- Active records from `ndd_entity_view`.
+- Active records from `ndd_entity_view`. `mcp_public_entity` lists an approved entity also when its disease entry is inactive (retired by an ontology update, re-review pending), as the website does.
 - Review-derived synopsis / phenotype / variation / publication data **only from primary approved reviews**: `is_primary = 1 AND review_approved = 1`. Do not drop these gates to serve "fresher" content.
 
 ## Cache Access Is Read-Only
