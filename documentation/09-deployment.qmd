@@ -235,6 +235,27 @@ The curator GeneReviews coverage feature (`/api/genereviews`, Curator+) resolves
 - A backup contains the job list of its day. After a restore, jobs that were waiting or running then are marked as
   failed (`RESTORED_FROM_BACKUP`), so they neither block a new backup nor start. Start them again if you still need them.
 
+### Entities hidden by a rejected status or review
+
+Up to release 0.39, approving only one part of a re-review rejected the other part, even when that part was the published record. A rejected status takes the entity off the website; a rejected review removes its synopsis, phenotypes, variation terms and publications. The upgrade does not repair such entities. List them with:
+
+```bash
+docker exec sysndd-api-1 Rscript /app/scripts/report-rejected-live-entries.R --report=/tmp/rejected.csv
+```
+
+The script only reads. A deliberate rejection looks the same, so a Curator decides on every row:
+
+- **Review:** open the entity in **Curation › Modify entity**, enter the content again (the report has the old synopsis) and approve the new review. `GET /api/review/<row_id>/phenotypes`, `/variation` and `/publications` return the old terms and references.
+- **Status:** **Modify entity** cannot find the entity, because it is not public. Save the rejected status again through the API with a Curator's token. It then waits in **Approve status**, where a Curator approves it:
+
+  ```bash
+  curl -X PUT https://<host>/api/status/update \
+    -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+    -d '{"status_json": {"status_id": <row_id>, "category_id": <category_id>}}'
+  ```
+
+  The category ids are 1 Definitive, 2 Moderate, 3 Limited, 4 Refuted and 5 not applicable.
+
 ### API logs
 
 The API writes its log to standard output, so `docker compose logs api` shows it, and also to a file in

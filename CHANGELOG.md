@@ -15,6 +15,7 @@ Repair release: fixes from a full audit of the API, the frontend, the database a
 3. After the first start, expect the public analysis pages to answer 503 until the worker has rebuilt the snapshots. The functional clustering needs the STRING service.
 4. Review `curation_uniqueness_repair_log`, which lists duplicate live reviews and statuses that migration 062 repaired.
 5. Run `db/updates/repair_synopsis_apostrophes.R` and `api/scripts/repair-entity-disease-versions.R`. Both only report until called with `--apply`. If analysis releases are published, also run `api/scripts/repair-analysis-release-bundles.R`.
+6. Run `api/scripts/report-rejected-live-entries.R`. It lists entities that an earlier re-review approval may have taken off the website by mistake. A Curator decides on each one.
 
 See `documentation/09-deployment.qmd` for details.
 
@@ -25,6 +26,7 @@ See `documentation/09-deployment.qmd` for details.
 - Re-review batches keep the name a Curator gives them. `GET /api/re_review/assignment_table` returns it as `batch_name` (migration `058_re_review_batch_info.sql`).
 - Operators can repair synopses whose apostrophes were doubled (`Patient''s`) with `db/updates/repair_synopsis_apostrophes.R`. It reports before and after for every row and writes only with `--apply`. Run it once after deploying this release; see the deployment guide.
 - Review and status saves accept an optional `re_review_entity_id` that names the re-review entry the save belongs to.
+- Operator script `api/scripts/report-rejected-live-entries.R` lists active entities whose published status or review was rejected and never replaced. It only reads.
 
 #### Curation and administration pages
 
@@ -337,6 +339,7 @@ See `documentation/09-deployment.qmd` for details.
 - Links with long table filters no longer fail with an nginx error when they are opened directly.
 - Images and scripts are sent with one `Cache-Control` header instead of two that differ.
 - `make db-restore-latest` keeps the restored views. Before, it replaced two of them with older versions, so the curation comparisons counted inactive entities again and 206 mismatched variation rows became visible.
+- MCP lists approved entities whose disease entry became inactive in an ontology update, as the website does. Before, it reported such genes as having no entity (migration 067).
 
 ### Security
 
