@@ -110,7 +110,7 @@ test_that("real client AUTHENTICATES with a special-character password from the 
   auth <- suppressWarnings(system2(
     client,
     c(paste0("--defaults-extra-file=", path),
-      "-h", tcfg$host, "-P", as.character(tcfg$port), "-u", uname, "-e", "SELECT 1"),
+      "-h", tcfg$host, "-P", as.character(tcfg$port), "-u", uname, "-e", shQuote("SELECT 1")),
     stdout = TRUE, stderr = TRUE
   ))
   # Exact-password auth must succeed: the option file's decoded password is correct.
@@ -122,7 +122,7 @@ test_that("real client AUTHENTICATES with a special-character password from the 
   auth_bad <- suppressWarnings(system2(
     client,
     c(paste0("--defaults-extra-file=", bad),
-      "-h", tcfg$host, "-P", as.character(tcfg$port), "-u", uname, "-e", "SELECT 1"),
+      "-h", tcfg$host, "-P", as.character(tcfg$port), "-u", uname, "-e", shQuote("SELECT 1")),
     stdout = TRUE, stderr = TRUE
   ))
   expect_false(identical(attr(auth_bad, "status") %||% 0, 0L))
