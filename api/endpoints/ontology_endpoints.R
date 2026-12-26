@@ -42,19 +42,15 @@ function(ontology_input, input_type = "ontology_id") {
     ) %>%
     collect()
 
+  # Match the id or the name in SQL. MySQL ignores case and accents there, so
+  # the exact comparison is repeated on the few rows it returns.
   disease_ontology_set <- pool %>%
     tbl("disease_ontology_set") %>%
+    dplyr::filter(disease_ontology_id == !!ontology_input | disease_ontology_name == !!ontology_input) %>%
     collect()
 
   disease_ontology_set_collected <- disease_ontology_set %>%
-    mutate(disease_ontology_id_search = disease_ontology_id) %>%
-    mutate(disease_ontology_name_search = disease_ontology_name) %>%
-    pivot_longer(
-      cols = disease_ontology_id_search:disease_ontology_name_search,
-      names_to = "type",
-      values_to = "search"
-    ) %>%
-    dplyr::filter(search == ontology_input) %>%
+    dplyr::filter(disease_ontology_id == ontology_input | disease_ontology_name == ontology_input) %>%
     dplyr::select(
       disease_ontology_id_version,
       disease_ontology_id,
@@ -97,7 +93,7 @@ function(ontology_input, input_type = "ontology_id") {
 #*
 #* @tag ontology
 #* @serializer json list(na="string")
-#* @param filter Filter string (e.g., "is_active:equals:1")
+#* @param filter Filter string (e.g., "equals(is_active,1)")
 #* @param sort Sort string (e.g., "+vario_name" or "-update_date")
 #* @param page_after Cursor after which entries are shown (default: 0)
 #* @param page_size Page size in cursor pagination (default: "all")
@@ -131,18 +127,12 @@ function(req, res, filter = "", sort = "+vario_id", page_after = 0,
     ) %>%
     collect()
 
-  # Apply filtering (if filter expression is not empty)
-  if (filter_exprs != "") {
-    ontology_table <- ontology_table %>%
-      dplyr::filter(!!!rlang::parse_exprs(filter_exprs))
-  }
-
-  # Store total count before pagination
-  total_items <- nrow(ontology_table)
-
-  # Apply sorting
-  ontology_table <- ontology_table %>%
-    arrange(!!!rlang::parse_exprs(sort_exprs))
+  sort_rows <- function(rows) apply_sort_expressions(rows, sort_exprs)
+  all_terms <- ontology_table
+  ontology_table <- all_terms %>%
+    apply_filter_expressions(filter_exprs) %>%
+    sort_rows()
+  page_after <- resolve_page_after(ontology_table, page_after, "vario_id", all_terms, sort_rows, page_size)
 
   # Apply pagination
   pagination_info <- generate_cursor_pag_inf_safe(

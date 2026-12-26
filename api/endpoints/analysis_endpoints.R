@@ -62,15 +62,30 @@ analysis_paginate_snapshot_clusters <- function(body, page_after_clean, page_siz
     ))
   }
 
+  # Cluster ids are stored as strings; order by their number so 2 precedes 10.
   clusters_sorted <- clusters %>%
-    dplyr::arrange(cluster) %>%
+    dplyr::arrange(suppressWarnings(as.numeric(as.character(cluster))), as.character(cluster)) %>%
     dplyr::mutate(row_num = dplyr::row_number())
 
   if (page_after_clean == "") {
     start_idx <- 1L
   } else {
     cursor_pos <- which(clusters_sorted$hash_filter == page_after_clean)
-    start_idx <- if (length(cursor_pos) > 0L) cursor_pos[[1]] + 1L else 1L
+    if (length(cursor_pos) == 0L) {
+      # The cursor names a cluster of another snapshot (a refresh can land between
+      # two pages). Restarting at page one would hand the client duplicates.
+      if (!is.null(res)) {
+        res$status <- 400L
+      }
+      return(list(
+        code = "invalid_page_cursor",
+        message = paste(
+          "Unknown `page_after` cursor. The clustering may have been refreshed since",
+          "the previous page; start again from the first page."
+        )
+      ))
+    }
+    start_idx <- cursor_pos[[1]] + 1L
   }
 
   if (start_idx > nrow(clusters_sorted)) {
@@ -124,12 +139,14 @@ analysis_paginate_snapshot_clusters <- function(body, page_after_clean, page_siz
 #* - First page: omit `page_after` or pass empty string
 #* - Next page: use `next_cursor` from previous response as `page_after`
 #* - Last page: `has_more` will be `false` and `next_cursor` will be `null`
+#* - A cursor from an earlier clustering is rejected with 400
+#*   (`invalid_page_cursor`); start again from the first page
 #*
 #* # `Return`
 #* Returns categories, paginated clusters, and pagination metadata.
 #*
 #* @tag analysis
-#* @serializer json list(na="string")
+#* @serializer json list(na="string", digits=NA)
 #* @param page_after:str Cursor for pagination (hash_filter of last item, empty for first page)
 #* @param page_size:str Number of clusters per page (default "10", max "50")
 #* @param algorithm:str Supported public preset algorithm: "leiden" (default)
@@ -139,6 +156,7 @@ analysis_paginate_snapshot_clusters <- function(body, page_after_clean, page_siz
 #*   - clusters: Array of cluster objects (paginated)
 #*   - pagination: {page_size, page_after, next_cursor, total_count, has_more}
 #*   - meta: {algorithm, cache_hit}
+#* @response 400 Bad Request. Unknown `page_after` cursor.
 #*
 #* @get functional_clustering
 function(page_after = "", page_size = "10", algorithm = "leiden", res) {
@@ -180,7 +198,7 @@ function(page_after = "", page_size = "10", algorithm = "leiden", res) {
 #* Returns a list of entities grouped by phenotype clusters.
 #*
 #* @tag analysis
-#* @serializer json list(na="string")
+#* @serializer json list(na="string", digits=NA)
 #*
 #* @response 200 OK. Returns phenotype clustering data.
 #*
@@ -203,7 +221,7 @@ function(res) {
 #*   - "correlation_melted": the melted version (x, y, value)
 #*
 #* @tag analysis
-#* @serializer json list(na="string")
+#* @serializer json list(na="string", digits=NA)
 #*
 #* @response 200 OK. Returns correlation data among clusters.
 #*
@@ -232,7 +250,7 @@ function(res) {
 #* - max_edges: "10000" fixed public preset
 #*
 #* @tag analysis
-#* @serializer json list(na="string", auto_unbox=TRUE)
+#* @serializer json list(na="string", auto_unbox=TRUE, digits=NA)
 #* @param cluster_type:str Fixed public preset cluster type: "clusters"
 #* @param min_confidence:str Fixed public preset STRING confidence: "400"
 #* @param max_edges:str Fixed public preset maximum edges: "10000"
@@ -269,7 +287,7 @@ function(cluster_type = "clusters", min_confidence = "400", max_edges = "10000",
 #* - Returns summary_json with structured content (summary, key_themes, pathways, etc.)
 #*
 #* @tag analysis
-#* @serializer json list(na="string", null="null")
+#* @serializer json list(na="string", null="null", digits=NA)
 #* @param cluster_hash:str SHA256 hash of cluster composition (or equals(hash,...) format)
 #* @param cluster_number:str Cluster number (integer as string)
 #*
@@ -299,7 +317,7 @@ function(cluster_hash = NULL, cluster_number = NULL, req, res) {
 #* - Returns summary_json with structured content (summary, key_themes, pathways, etc.)
 #*
 #* @tag analysis
-#* @serializer json list(na="string", null="null")
+#* @serializer json list(na="string", null="null", digits=NA)
 #* @param cluster_hash:str SHA256 hash of cluster composition (or equals(hash,...) format)
 #* @param cluster_number:str Cluster number (integer as string)
 #*
@@ -327,7 +345,9 @@ function(cluster_hash = NULL, cluster_number = NULL, req, res) {
 #* # `Details`
 #* - DB-only read from the current public snapshot's reproducibility row.
 #* - Approved-public data only (the snapshot is built from approved public data).
-#* - The `bundle` is the decompressed, parsed JSON of the stored gzip blob.
+#* - The `bundle` is the stored canonical JSON, copied verbatim at full precision.
+#* - `format=raw` returns only those bytes: their SHA-256 equals the
+#*   `reproducibility_hash`, which is also sent as `X-Reproducibility-Hash`.
 #*
 #* NOTE: These reproducibility routes live in this file (not a separate mounted
 #* sub-router) on purpose. Plumber cannot mount a second router at `/api/analysis`
@@ -338,14 +358,17 @@ function(cluster_hash = NULL, cluster_number = NULL, req, res) {
 #* `analysis_reproducibility_endpoint()` in functions/analysis-reproducibility.R).
 #*
 #* @tag analysis
-#* @serializer json list(na="string", auto_unbox=TRUE)
+#* @serializer json list(na="string", auto_unbox=TRUE, digits=NA)
+#*
+#* @param format:str "envelope" (default) or "raw"
 #*
 #* @response 200 OK. Returns { reproducibility_hash, kind, byte_size, snapshot_id, bundle }.
+#* @response 400 Bad Request. Unknown `format`.
 #* @response 404 Not Found. No public snapshot or no reproducibility bundle yet.
 #*
 #* @get functional_clustering/reproducibility
-function(res) {
-  analysis_reproducibility_endpoint("functional_clusters", res)
+function(res, format = "envelope") {
+  analysis_reproducibility_endpoint("functional_clusters", res, format = format)
 }
 
 
@@ -362,14 +385,17 @@ function(res) {
 #* - See the functional sibling above for why these routes live in this file.
 #*
 #* @tag analysis
-#* @serializer json list(na="string", auto_unbox=TRUE)
+#* @serializer json list(na="string", auto_unbox=TRUE, digits=NA)
+#*
+#* @param format:str "envelope" (default) or "raw"
 #*
 #* @response 200 OK. Returns { reproducibility_hash, kind, byte_size, snapshot_id, bundle }.
+#* @response 400 Bad Request. Unknown `format`.
 #* @response 404 Not Found. No public snapshot or no reproducibility bundle yet.
 #*
 #* @get phenotype_clustering/reproducibility
-function(res) {
-  analysis_reproducibility_endpoint("phenotype_clusters", res)
+function(res, format = "envelope") {
+  analysis_reproducibility_endpoint("phenotype_clusters", res, format = format)
 }
 
 

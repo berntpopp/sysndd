@@ -20,6 +20,7 @@ review_write_service_path <- file.path(
   get_api_dir(), "services", "review-write-service.R"
 )
 if (file.exists(review_write_service_path)) {
+  source_api_file("functions/review-write-payload.R", local = FALSE)
   source_api_file("services/review-write-service.R", local = FALSE)
 }
 
@@ -182,4 +183,3 @@ test_that("rows with an unusable identity are dropped rather than raising", {
   expect_equal(nrow(out), 1L)
   expect_equal(out$vario_id, "VariO:0017")
 })
-

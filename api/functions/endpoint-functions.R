@@ -125,7 +125,7 @@ generate_stat_tibble <- function(
     group_by(category, category_id, inheritance) %>%
     tally() %>%
     ungroup() %>%
-    arrange(!!!rlang::parse_exprs(sort_exprs)) %>%
+    apply_sort_expressions(sort_exprs) %>%
     mutate(category_group = category) %>%
     group_by(category_group) %>%
     nest() %>%
@@ -138,7 +138,7 @@ generate_stat_tibble <- function(
     group_by(category, category_id) %>%
     tally() %>%
     ungroup() %>%
-    arrange(!!!rlang::parse_exprs(sort_exprs)) %>%
+    apply_sort_expressions(sort_exprs) %>%
     group_by(category) %>%
     mutate(inheritance = "All")
 
@@ -228,7 +228,6 @@ generate_variant_entities_list <- function(sort = "entity_id",
                                            page_size = "all",
                                            fspec = "entity_id,symbol,disease_ontology_name,hpo_mode_of_inheritance_term_name,category,ndd_phenotype_word,modifier_variant_id,details") { # nolint: line_length_linter
   start_time <- Sys.time()
-  filter <- URLdecode(filter)
 
   # 1) Sort and Filter expressions
   sort_exprs <- generate_sort_expressions(sort, unique_id = "entity_id")
@@ -255,9 +254,13 @@ generate_variant_entities_list <- function(sort = "entity_id",
     dplyr::filter(!is.na(modifier_variant_id))
 
   # 4) Apply user filter/sort
+  sort_rows <- function(rows) apply_sort_expressions(rows, sort_exprs)
   sysndd_db_entity_variant_table <- entity_variant_table %>%
-    dplyr::filter(!!!rlang::parse_exprs(filter_exprs)) %>%
-    arrange(!!!rlang::parse_exprs(sort_exprs))
+    apply_filter_expressions(filter_exprs) %>%
+    sort_rows()
+  page_after <- resolve_page_after(
+    sysndd_db_entity_variant_table, page_after, "entity_id", entity_variant_table, sort_rows, page_size
+  )
 
   # 5) Generate field specs
   entity_variant_table_fspec <- generate_tibble_fspec_mem(entity_variant_table, fspec)

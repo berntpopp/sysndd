@@ -17,6 +17,7 @@
           :model-value="modelValue as any"
           :results="searchResults"
           :loading="loading"
+          :disabled="disabled"
           label="Entity"
           input-id="entity-select"
           placeholder="Search by ID, gene symbol, or disease name..."
@@ -53,6 +54,10 @@ export default defineComponent({
       default: () => [],
     },
     loading: {
+      type: Boolean,
+      default: false,
+    },
+    disabled: {
       type: Boolean,
       default: false,
     },

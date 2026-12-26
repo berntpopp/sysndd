@@ -3,7 +3,7 @@
 //
 // HTTP transport is delegated to the typed resource helpers in
 // `@/api/llm_admin` (getLlmConfig / updateLlmModel / getLlmPrompts /
-// updateLlmPrompt / getLlmCacheStats / getLlmCacheSummaries / clearLlmCache /
+// getLlmCacheStats / getLlmCacheSummaries / clearLlmCache /
 // validateLlmCacheEntry / regenerateLlm / getLlmLogs) rather than reaching for
 // raw `apiClient.get/post` URLs here. This composable owns the reactive state
 // (config / prompts / cacheStats / loading / error) and exposes the
@@ -22,8 +22,8 @@ import { ref, type Ref } from 'vue';
 import {
   getLlmConfig,
   updateLlmModel,
+  resetLlmModel,
   getLlmPrompts,
-  updateLlmPrompt,
   getLlmCacheStats,
   getLlmCacheSummaries,
   clearLlmCache,
@@ -34,7 +34,6 @@ import {
 import type {
   LlmConfig,
   PromptTemplates,
-  PromptType,
   CacheStats,
   PaginatedCacheSummaries,
   PaginatedLogs,
@@ -42,7 +41,6 @@ import type {
   RegenerationJobResponse,
   ValidationUpdateResponse,
   ModelUpdateResponse,
-  PromptUpdateResponse,
   ClusterType,
   ValidationStatus,
   LogStatus,
@@ -95,15 +93,10 @@ export interface UseLlmAdminReturn {
   // Config actions
   fetchConfig: () => Promise<void>;
   updateModel: (model: string) => Promise<ModelUpdateResponse>;
+  resetModel: () => Promise<ModelUpdateResponse>;
 
   // Prompt actions
   fetchPrompts: () => Promise<void>;
-  updatePrompt: (
-    type: PromptType,
-    template: string,
-    version: string,
-    description?: string
-  ) => Promise<PromptUpdateResponse>;
 
   // Cache actions
   fetchCacheStats: () => Promise<void>;
@@ -173,9 +166,23 @@ export function useLlmAdmin(): UseLlmAdminReturn {
       if (config.value) {
         config.value.current_model = model;
       }
-      return data as unknown as ModelUpdateResponse;
+      return data;
     } catch (e) {
       error.value = e instanceof Error ? e.message : 'Failed to update model';
+      throw e;
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  /** Remove the stored model; the response names the model that applies now. */
+  async function resetModel(): Promise<ModelUpdateResponse> {
+    loading.value = true;
+    error.value = null;
+    try {
+      return await resetLlmModel();
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : 'Failed to reset model';
       throw e;
     } finally {
       loading.value = false;
@@ -194,25 +201,6 @@ export function useLlmAdmin(): UseLlmAdminReturn {
       prompts.value = data as unknown as PromptTemplates;
     } catch (e) {
       error.value = e instanceof Error ? e.message : 'Failed to fetch prompts';
-      throw e;
-    } finally {
-      loading.value = false;
-    }
-  }
-
-  async function updatePrompt(
-    type: PromptType,
-    template: string,
-    version: string,
-    description?: string
-  ): Promise<PromptUpdateResponse> {
-    loading.value = true;
-    error.value = null;
-    try {
-      const data = await updateLlmPrompt(type, { template, version, description });
-      return data as unknown as PromptUpdateResponse;
-    } catch (e) {
-      error.value = e instanceof Error ? e.message : 'Failed to update prompt';
       throw e;
     } finally {
       loading.value = false;
@@ -307,8 +295,8 @@ export function useLlmAdmin(): UseLlmAdminReturn {
     // Actions
     fetchConfig,
     updateModel,
+    resetModel,
     fetchPrompts,
-    updatePrompt,
     fetchCacheStats,
     fetchCachedSummaries,
     clearCache,

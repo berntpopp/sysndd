@@ -8,9 +8,11 @@
 // NDDScore labelling/wording lives here (that stays owned by the component
 // template and the column/formatter modules).
 
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { fetchGenePredictions, fetchHpoTerms, type NddScoreGenePrediction } from '@/api/nddscore';
 import { useExcelExport } from '@/composables/useExcelExport';
+import useToast from '@/composables/useToast';
+import { copyTextToClipboard, replaceBrowserUrl } from '@/utils/tableUrl';
 import { withReturnTo } from '@/utils/returnNavigation';
 import {
   buildNddScoreGeneApiFilters,
@@ -68,6 +70,10 @@ export type RangeFilterState = {
   value: string;
   valueMax: string;
 };
+
+/** Largest page `/api/nddscore/genes` returns; it reduces anything above. */
+const EXPORT_PAGE_SIZE = 200;
+
 type UrlFilterClause = {
   operator: string;
   key: string;
@@ -88,7 +94,10 @@ export function useNddScoreGeneTable() {
   const hpoTermOptions = ref<NddScoreSelectOption[]>([]);
   const hpoTermSearch = ref('');
   let requestSerial = 0;
-  const { isExporting, exportToExcel } = useExcelExport();
+  const { exportToExcel } = useExcelExport();
+  const { makeToast } = useToast();
+  const isExporting = ref(false);
+  let unmounted = false;
 
   const rangeOperatorOptions = nddScoreRangeOperatorOptions;
   const fields: FieldDefinition[] = nddScoreGeneFields;
@@ -242,15 +251,64 @@ export function useNddScoreGeneTable() {
     handleColumnFilterChange();
   }
 
+  /** The query of the current filters and sort, without a page. */
+  function currentQuery() {
+    return {
+      sort: normalizedSortForApi(),
+      ...buildNddScoreGeneApiFilters({
+        search: search.value,
+        columnFilters,
+        rangeFilters,
+        hpoTerms: hpoTermFilter.value,
+      }),
+      hgncId: undefined,
+    };
+  }
+
+  /** Every gene that matches the current filters, read page by page. */
+  async function fetchAllRows(): Promise<GenePredictionRow[]> {
+    // Taken once: the user may change the filters while the pages load.
+    const query = currentQuery();
+    // By gene, because rows with the same sort value may move between two pages.
+    const genes = new Map<string, GenePredictionRow>();
+    for (let exportPage = 1; !unmounted; exportPage += 1) {
+      const result = await fetchGenePredictions({
+        ...query,
+        page: exportPage,
+        pageSize: EXPORT_PAGE_SIZE,
+      });
+      const pageRows = normalizeRows(result.data);
+      pageRows.forEach((row) => genes.set(String(row.hgnc_id ?? row.gene_symbol), row));
+      const pages = Math.ceil(result.total / (result.page_size || EXPORT_PAGE_SIZE));
+      if (pageRows.length === 0 || exportPage >= pages) break;
+    }
+    return [...genes.values()];
+  }
+
+  /** Excel export of every matching gene, not only the page on screen. */
   async function requestExcel() {
-    await exportToExcel(rows.value, {
-      filename: 'nddscore_gene_predictions',
-      sheetName: 'NDDScore genes',
-    });
+    if (isExporting.value) return;
+    isExporting.value = true;
+    try {
+      const allRows = await fetchAllRows();
+      if (unmounted) return;
+      await exportToExcel(allRows, {
+        filename: 'nddscore_gene_predictions',
+        sheetName: 'NDDScore genes',
+      });
+    } catch (error) {
+      makeToast(error, 'Error downloading Excel', 'danger');
+    } finally {
+      isExporting.value = false;
+    }
   }
 
   async function copyLinkToClipboard() {
-    await navigator.clipboard?.writeText(window.location.href);
+    if (await copyTextToClipboard(window.location.href)) {
+      makeToast('Link copied to clipboard', 'Info', 'info');
+    } else {
+      makeToast('The link could not be copied to the clipboard.', 'Copy link', 'warning');
+    }
   }
 
   /** Reset every filter (search, column, range, HPO) and reload page 1. */
@@ -306,8 +364,7 @@ export function useNddScoreGeneTable() {
     params.set('page_size', String(pageSize.value));
 
     const query = params.toString();
-    const nextUrl = query ? `${window.location.pathname}?${query}` : window.location.pathname;
-    window.history.replaceState({ ...window.history.state }, '', nextUrl);
+    replaceBrowserUrl(query ? `${window.location.pathname}?${query}` : window.location.pathname);
   }
 
   function parseFilterClauses(filterString: string | null): UrlFilterClause[] {
@@ -377,19 +434,10 @@ export function useNddScoreGeneTable() {
     loadError.value = '';
 
     try {
-      const apiFilters = buildNddScoreGeneApiFilters({
-        search: search.value,
-        columnFilters,
-        rangeFilters,
-        hpoTerms: hpoTermFilter.value,
-      });
-
       const result = await fetchGenePredictions({
-        sort: normalizedSortForApi(),
-        ...apiFilters,
+        ...currentQuery(),
         page: page.value,
         pageSize: pageSize.value,
-        hgncId: undefined,
       });
 
       if (serial !== requestSerial) {
@@ -455,6 +503,10 @@ export function useNddScoreGeneTable() {
     applyInitialQuery();
     void loadHpoTermOptions();
     void loadRows();
+  });
+
+  onBeforeUnmount(() => {
+    unmounted = true;
   });
 
   return {

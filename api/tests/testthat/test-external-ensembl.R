@@ -197,106 +197,6 @@ test_that("gene_coordinates_from_ensembl accepts tibble input", {
 })
 
 # ============================================================================
-# gene_id_version_from_ensembl() Tests
-# ============================================================================
-
-test_that("gene_id_version_from_ensembl returns versioned ID for valid Ensembl ID", {
-  skip_if_no_fixtures_or_network(test_path("fixtures", "rest.ensembl.org"))
-
-  result <- tryCatch({
-    ensembl_id <- c("ENSG00000203782")
-    gene_id_version_from_ensembl(ensembl_id, reference = "hg19")
-  }, error = function(e) {
-    skip(paste("Ensembl API error:", e$message))
-  })
-
-  expect_s3_class(result, "tbl_df")
-  expect_true("ensembl_gene_id" %in% names(result))
-  expect_true("ensembl_gene_id_version" %in% names(result))
-  expect_equal(nrow(result), 1)
-
-  # Versioned ID should have format ENSG00000123456.1
-  if (!is.na(result$ensembl_gene_id_version[1])) {
-    expect_match(result$ensembl_gene_id_version[1], "^ENSG[0-9]+\\.[0-9]+$")
-  }
-})
-
-test_that("gene_id_version_from_ensembl handles multiple Ensembl IDs", {
-  skip_if_no_fixtures_or_network(test_path("fixtures", "rest.ensembl.org"))
-
-  result <- tryCatch({
-    ensembl_id <- c("ENSG00000203782", "ENSG00000008710")
-    gene_id_version_from_ensembl(ensembl_id, reference = "hg19")
-  }, error = function(e) {
-    skip(paste("Ensembl API error:", e$message))
-  })
-
-  expect_s3_class(result, "tbl_df")
-  expect_equal(nrow(result), 2)
-  expect_true("ensembl_gene_id" %in% names(result))
-  expect_true("ensembl_gene_id_version" %in% names(result))
-})
-
-test_that("gene_id_version_from_ensembl supports hg38 reference", {
-  skip_if_no_fixtures_or_network(test_path("fixtures", "rest.ensembl.org"))
-
-  result <- tryCatch({
-    ensembl_id <- c("ENSG00000203782")
-    gene_id_version_from_ensembl(ensembl_id, reference = "hg38")
-  }, error = function(e) {
-    skip(paste("Ensembl API error:", e$message))
-  })
-
-  expect_s3_class(result, "tbl_df")
-  expect_true("ensembl_gene_id_version" %in% names(result))
-})
-
-test_that("gene_id_version_from_ensembl handles invalid IDs gracefully", {
-  skip_if_no_fixtures_or_network(test_path("fixtures", "rest.ensembl.org"))
-
-  result <- tryCatch({
-    ensembl_id <- c("ENSG00000999999")
-    gene_id_version_from_ensembl(ensembl_id, reference = "hg19")
-  }, error = function(e) {
-    skip(paste("Ensembl API error:", e$message))
-  })
-
-  expect_s3_class(result, "tbl_df")
-  expect_equal(nrow(result), 1)
-  # Invalid IDs should have NA for versioned ID
-  expect_true(is.na(result$ensembl_gene_id_version[1]))
-})
-
-# ============================================================================
-# check_ensembl_connectivity() Tests
-# ============================================================================
-
-test_that("check_ensembl_connectivity returns proper structure", {
-  result <- tryCatch({
-    check_ensembl_connectivity(reference = "hg38")
-  }, error = function(e) {
-    skip(paste("Ensembl API error:", e$message))
-  })
-
-  expect_type(result, "list")
-  expect_true("connected" %in% names(result))
-  expect_true("mirror" %in% names(result))
-  expect_true("error" %in% names(result))
-  expect_type(result$connected, "logical")
-})
-
-test_that("check_ensembl_connectivity works for hg19 reference", {
-  result <- tryCatch({
-    check_ensembl_connectivity(reference = "hg19")
-  }, error = function(e) {
-    skip(paste("Ensembl API error:", e$message))
-  })
-
-  expect_type(result, "list")
-  expect_true("connected" %in% names(result))
-})
-
-# ============================================================================
 # Graceful degradation Tests
 # ============================================================================
 
@@ -316,15 +216,6 @@ test_that("gene_coordinates_from_ensembl handles empty input", {
   expect_equal(nrow(result), 0)
   expect_true("ensembl_gene_id" %in% names(result))
   expect_true("bed_format" %in% names(result))
-})
-
-test_that("gene_id_version_from_ensembl handles empty input", {
-  result <- gene_id_version_from_ensembl(character(0), reference = "hg19")
-
-  expect_s3_class(result, "tbl_df")
-  expect_equal(nrow(result), 0)
-  expect_true("ensembl_gene_id" %in% names(result))
-  expect_true("ensembl_gene_id_version" %in% names(result))
 })
 
 # ============================================================================

@@ -242,10 +242,10 @@ mcp_build_analysis_tool_entries <- function(output_mode = Sys.getenv("MCP_OUTPUT
       arguments = list(
         mode = ellmer::type_string("correlations, clusters, or phenotype_functional_correlations."),
         gene = ellmer::type_string("Optional gene identifier.", required = FALSE),
-        phenotype = ellmer::type_string("Optional HPO ID or phenotype search.", required = FALSE),
+        phenotype = ellmer::type_string("Optional HPO ID, or part of a term name.", required = FALSE),
         min_abs_correlation = ellmer::type_number("Correlation threshold from 0 to 1; default 0.3.", required = FALSE),
-        drop_diagonal = ellmer::type_boolean("For correlation mode, omit self-correlations; default true.", required = FALSE),
-        triangle_only = ellmer::type_boolean("For correlation mode, return one matrix triangle only; default false.", required = FALSE),
+        drop_diagonal = ellmer::type_boolean("For the correlation modes, omit self-correlations; default true.", required = FALSE),
+        triangle_only = ellmer::type_boolean("For the correlation modes, return one matrix triangle only; default false.", required = FALSE),
         cluster_id = ellmer::type_integer("Optional cluster identifier.", required = FALSE),
         limit = ellmer::type_integer("Record cap, default 25, max 50.", required = FALSE),
         include_cached_llm_summaries = ellmer::type_boolean(

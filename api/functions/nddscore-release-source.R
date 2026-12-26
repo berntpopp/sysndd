@@ -82,15 +82,24 @@ nddscore_default_zenodo_record_id <- function(config = NULL) {
   )
 }
 
+# Batch job against Zenodo; tune with EXTERNAL_PROXY_ZENODO_*.
+.nddscore_request <- function(url, default_timeout, default_max) {
+  budget <- external_proxy_budget(
+    "zenodo", default_timeout = default_timeout, default_max = default_max, default_tries = 4L
+  )
+  httr2::request(url) |>
+    httr2::req_retry(
+      max_tries = budget$max_tries,
+      max_seconds = budget$max_seconds,
+      is_transient = ~ httr2::resp_status(.x) %in% c(429, 503, 504)
+    ) |>
+    httr2::req_timeout(budget$timeout_seconds)
+}
+
 #' Default HTTP JSON GET used by nddscore_fetch_zenodo_metadata.
 #' Separated out so tests inject a stub instead.
 .nddscore_http_get_json <- function(url) {
-  resp <- httr2::request(url) |>
-    httr2::req_retry(
-      max_tries = 4,
-      is_transient = ~ httr2::resp_status(.x) %in% c(429, 503, 504)
-    ) |>
-    httr2::req_timeout(30) |>
+  resp <- .nddscore_request(url, default_timeout = 30, default_max = 120) |>
     httr2::req_perform()
   httr2::resp_body_json(resp, simplifyVector = FALSE)
 }
@@ -163,9 +172,7 @@ nddscore_verify_archive_checksum <- function(path, expected_md5) {
 
 #' Default binary downloader; tests inject a stub.
 .nddscore_http_download <- function(url, destfile) {
-  resp <- httr2::request(url) |>
-    httr2::req_retry(max_tries = 4) |>
-    httr2::req_timeout(300) |>
+  .nddscore_request(url, default_timeout = 300, default_max = 900) |>
     httr2::req_perform(path = destfile)
   invisible(destfile)
 }
@@ -265,24 +272,42 @@ nddscore_parse_release_json <- function(dir) {
 #' @param dir Path to the extracted sysndd_prediction_release directory.
 #' @return Named list of tibbles: gene, hpo, and term.
 nddscore_load_tsvs <- function(dir) {
+  read_frame <- function(file) {
+    path <- file.path(dir, file)
+    columns <- names(readr::read_tsv(path, n_max = 0, col_types = readr::cols(), progress = FALSE))
+    col_types <- rep("c", length(columns))
+    col_types[columns %in% .nddscore_numeric_columns] <- "d"
+    frame <- readr::read_tsv(path, col_types = paste(col_types, collapse = ""), progress = FALSE)
+    # A value that does not fit its column is an error, not NA.
+    readr::stop_for_problems(frame)
+    for (column in intersect(columns, .nddscore_flag_columns)) {
+      flag <- match(tolower(frame[[column]]), c("0", "1", "false", "true"))
+      if (any(is.na(flag) & !is.na(frame[[column]]))) {
+        stop(sprintf("%s: column %s holds values other than 0/1", file, column), call. = FALSE)
+      }
+      frame[[column]] <- as.integer(flag %% 2 == 0)
+    }
+    frame
+  }
   list(
-    gene = readr::read_tsv(
-      file.path(dir, "nddscore_gene_predictions.tsv"),
-      show_col_types = FALSE,
-      progress = FALSE
-    ),
-    hpo = readr::read_tsv(
-      file.path(dir, "nddscore_hpo_predictions.tsv"),
-      show_col_types = FALSE,
-      progress = FALSE
-    ),
-    term = readr::read_tsv(
-      file.path(dir, "nddscore_hpo_terms.tsv"),
-      show_col_types = FALSE,
-      progress = FALSE
-    )
+    gene = read_frame("nddscore_gene_predictions.tsv"),
+    hpo = read_frame("nddscore_hpo_predictions.tsv"),
+    term = read_frame("nddscore_hpo_terms.tsv")
   )
 }
+
+# Column types follow the target tables. Everything not named here is text:
+# types guessed from the first rows turn a column that is empty there into
+# logical and lose its later values.
+.nddscore_numeric_columns <- c(
+  "ndd_score", "ndd_score_std", "ndd_score_iqr", "bag_agreement", "rank", "percentile",
+  "inheritance_ad_probability", "inheritance_ar_probability",
+  "inheritance_xld_probability", "inheritance_xlr_probability", "n_predicted_hpo",
+  "shap_clinical", "shap_constraint", "shap_expression", "shap_network",
+  "shap_conservation", "shap_other",
+  "probability", "rank_for_gene", "term_auc_roc", "term_auc_pr", "term_training_support"
+)
+.nddscore_flag_columns <- c("known_sysndd_gene", "passes_default_threshold", "is_in_ndd_subtree")
 
 .nddscore_required_columns <- list(
   gene = c(

@@ -8,7 +8,7 @@
 # this orchestrator, which:
 #   1. single-flights via a MySQL advisory lock (GET_LOCK, non-blocking),
 #   2. incrementally fetches new publications for the standing NDD query
-#      (reusing pubtator_db_update_async; soft page-watermark, <=3 req/s),
+#      (reusing pubtator_db_update_async; whole page window, <=3 req/s),
 #   3. refreshes the per-gene enrichment snapshot,
 #   4. refreshes the precomputed gene-summary table when that layer exists
 #      (Sprint D extension point; guarded so this file works without it),
@@ -181,8 +181,8 @@ pubtatornidd_nightly_run <- function(pool_obj, progress_fn = NULL, payload = lis
     max_pages <- 50L
   }
 
-  # Step 1: incremental publication update (soft page-watermark; reuses the
-  # existing fetch path which only fetches pages not already cached).
+  # Step 1: incremental publication update: page 1 onwards until the cached
+  # publications are met, then deeper pages the cache does not hold yet.
   report("update", sprintf("Updating publications for query '%s'...", query),
          current = 0, total = 1)
   # pubtator_db_update_async resolves DB creds at run time (#535 S2b); no
@@ -232,6 +232,7 @@ pubtatornidd_nightly_run <- function(pool_obj, progress_fn = NULL, payload = lis
     update = list(
       success = update_ok,
       publications_count = .pubtatornidd_payload_scalar(update_res, "publications_count"),
+      publications_added = .pubtatornidd_payload_scalar(update_res, "publications_added"),
       pages_cached = .pubtatornidd_payload_scalar(update_res, "pages_cached"),
       message = .pubtatornidd_payload_scalar(update_res, "message")
     ),

@@ -1,20 +1,14 @@
 # functions/logging-repository.R
 #
-# Database repository for logging table operations.
-# Provides the database-side query functions (get_logs_filtered,
-# get_logs_first_page) for filtered, cursor-paginated log retrieval.
+# Database repository for logging table operations: one page of filtered log
+# entries, with cursor-based pagination done in SQL.
 #
 # The pure SQL-construction layer (column whitelists, validate_logging_column,
 # validate_sort_direction, build_logging_where_clause, build_logging_order_clause,
-# parse_logging_filter) was extracted into logging-query-builders.R in WP8
-# (#401, part of #346). endpoints/logging_endpoints.R sources that builders file
-# BEFORE this one because the query functions below call those builders.
+# parse_logging_filter) lives in logging-query-builders.R.
 #
-# Key features:
-# - Column whitelist validation to prevent SQL injection
-# - Parameterized queries via db_execute_query()
-# - Database-side filtering (fixes #152 memory issue)
-# - Compatible with existing cursor-based pagination (generate_cursor_pag_inf)
+# The table grows by one row per request, so no page may load the matching rows
+# into R: every query below returns one page, one row or one count.
 #
 # Security model:
 # - Column names cannot use parameterized queries (? placeholders)
@@ -22,216 +16,181 @@
 # - All filter VALUES use parameterized queries (? placeholders)
 # - This two-layer approach prevents SQL injection via both columns and values
 
-require(rlang)
-require(logger)
-
-log_threshold(INFO)
-
-# Load database helper functions for repository layer access (if not already loaded)
-if (!exists("db_execute_query", mode = "function")) {
-  if (file.exists("functions/db-helpers.R")) {
-    source("functions/db-helpers.R", local = TRUE)
-  }
-}
-
-
-#------------------------------------------------------------------------------
-# Database Query Functions (LOG-01, LOG-05, LOG-06)
-#------------------------------------------------------------------------------
-#
-# NOTE: This API uses CURSOR-BASED PAGINATION (page_after, page_size) not
-# offset-based pagination (page, per_page). The existing generate_cursor_pag_inf()
-# function handles pagination formatting. These repository functions provide
-# database-side filtering to avoid loading all rows into memory.
-
-#' Get filtered log entries for cursor pagination
+#' Get one page of filtered log entries
 #'
-#' Fetches log entries from database with filtering. The result is a tibble
-#' that can be passed to generate_cursor_pag_inf() for cursor-based pagination.
+#' The cursor (`page_after`) is the id of the last row of the previous page, as
+#' in `generate_cursor_pag_inf()`, whose links/meta shape is kept.
 #'
-#' This function performs database-side filtering (WHERE clause) instead of
-#' loading all rows with collect(). This is the key fix for issue #152.
-#'
-#' @param filters Named list of filter criteria (from parse_filter_to_list)
+#' @param filters Named list of filter criteria (from parse_logging_filter)
 #' @param sort_column Character, column to sort by. Default: "id"
 #' @param sort_direction Character, ASC or DESC. Default: "DESC"
-#' @param max_rows Integer, maximum rows to return. Default: 100000 (safety limit)
-#'
-#' @return Tibble with filtered log entries, ready for generate_cursor_pag_inf()
-#'
-#' @details
-#' The function:
-#' 1. Validates sort column against LOGGING_ALLOWED_SORT_COLUMNS
-#' 2. Validates sort direction (ASC/DESC only)
-#' 3. Builds WHERE clause with parameterized values
-#' 4. Executes query with ORDER BY for consistent pagination
-#' 5. Returns tibble compatible with generate_cursor_pag_inf()
-#'
-#' Unlike the old collect() approach, this filters at the database level.
-#' The max_rows parameter provides a safety limit to prevent memory issues
-#' even with very broad filters.
-#'
-#' @examples
-#' \dontrun{
-#' # Get all logs (up to max_rows)
-#' logs <- get_logs_filtered()
-#'
-#' # Get logs with status filter
-#' logs <- get_logs_filtered(list(status = 200))
-#'
-#' # Get logs with path prefix
-#' logs <- get_logs_filtered(list(path_prefix = "/api/entity"))
-#'
-#' # Then use with cursor pagination:
-#' result <- generate_cursor_pag_inf(logs, page_size = 50, page_after = 0, "id")
-#' }
-#'
-#' @export
-get_logs_filtered <- function(
-  filters = list(),
-  sort_column = "id",
-  sort_direction = "DESC",
-  max_rows = 100000L
-) {
-  log_info("Fetching filtered logs: sort={sort_column} {sort_direction}")
-
-  # Validate sort parameters (throws invalid_filter_error if invalid)
-  validate_logging_column(sort_column, LOGGING_ALLOWED_SORT_COLUMNS, "sort")
-  sort_direction <- validate_sort_direction(sort_direction)
-
-  # Build WHERE clause with parameterized values
-  where_result <- build_logging_where_clause(filters)
-  where_clause <- where_result$clause
-  params <- where_result$params
-
-  # Build ORDER BY clause. Non-unique sort columns need id as a stable
-  # tiebreaker so cursor IDs point to the same row across page requests.
-  order_clause <- build_logging_order_clause(sort_column, sort_direction)
-
-  # Execute query with LIMIT for safety (LOG-01)
-  # The LIMIT prevents memory issues even with very broad filters
-  data_sql <- paste(
-    "SELECT id, timestamp, address, agent, host, request_method, path,",
-    "query, post, status, duration, file, modified",
-    "FROM logging WHERE", where_clause,
-    order_clause,
-    "LIMIT ?"
-  )
-  data_params <- append(params, list(as.integer(max_rows)))
-  data_result <- db_execute_query(data_sql, data_params)
-
-  log_info("Fetched {nrow(data_result)} rows from database")
-
-  # Return as tibble for compatibility with generate_cursor_pag_inf
-  tibble::as_tibble(data_result)
-}
-
-#' Get the first logs page using SQL count and limit
-#'
-#' Fetches only the requested first page plus one lookahead row. This avoids
-#' loading the repository safety cap into R before pagination.
-#'
-#' @param filters Named list of filter criteria
-#' @param sort_column Character, column to sort by. Default: "id"
-#' @param sort_direction Character, ASC or DESC. Default: "DESC"
-#' @param page_size Integer, number of rows to return
+#' @param page_size Rows per page (at most 500), or "all" for one page of up to
+#'   EXPORT_MAX_ROWS rows, used by the export.
+#' @param page_after Id of the row after which the page starts; 0 for the first
+#'   page. A row that no longer exists also gives the first page.
 #'
 #' @return Cursor pagination list with links, meta, and data
 #' @export
-get_logs_first_page <- function(
+get_logs_page <- function(
   filters = list(),
   sort_column = "id",
   sort_direction = "DESC",
-  page_size = 10L
+  page_size = 10L,
+  page_after = 0L
 ) {
-  log_info("Fetching first logs page: sort={sort_column} {sort_direction}, page_size={page_size}")
-
   validate_logging_column(sort_column, LOGGING_ALLOWED_SORT_COLUMNS, "sort")
   sort_direction <- validate_sort_direction(sort_direction)
-  page_size_all <- identical(tolower(as.character(page_size)), "all")
-  requested_page_size <- suppressWarnings(as.integer(page_size))
-
-  where_result <- build_logging_where_clause(filters)
-  where_clause <- where_result$clause
-  params <- where_result$params
+  reverse_direction <- if (sort_direction == "ASC") "DESC" else "ASC"
   order_clause <- build_logging_order_clause(sort_column, sort_direction)
+  reverse_order_clause <- build_logging_order_clause(sort_column, reverse_direction)
+  where <- build_logging_where_clause(filters)
 
-  count_sql <- paste(
-    "SELECT COUNT(*) AS total",
-    "FROM logging WHERE", where_clause
-  )
-  count_result <- db_execute_query(count_sql, params)
-  total_items <- as.integer(count_result$total[[1]] %||% 0L)
-  page_size <- if (page_size_all) {
-    total_items
-  } else if (is.na(requested_page_size) || requested_page_size < 1L) {
-    10L
+  total_items <- .logs_count("logging", where$clause, where$params)
+
+  if (identical(tolower(as.character(page_size)), "all")) {
+    max_export <- if (exists("EXPORT_MAX_ROWS")) EXPORT_MAX_ROWS else 10000L
+    page_size <- max(min(total_items, as.integer(max_export)), 1L)
+    page_after <- 0L
   } else {
-    min(requested_page_size, 500L)
+    page_size <- suppressWarnings(as.integer(page_size))
+    page_size <- if (is.na(page_size) || page_size < 1L) 10L else min(page_size, 500L)
   }
-  total_pages <- if (total_items == 0L) 0L else ceiling(total_items / page_size)
+  total_pages <- as.integer(ceiling(total_items / page_size))
 
-  data_sql <- paste(
-    "SELECT id, timestamp, address, agent, host, request_method, path,",
-    "query, post, status, duration, file, modified",
-    "FROM logging WHERE", where_clause,
-    order_clause,
-    "LIMIT ?"
-  )
-  lookahead_limit <- if (page_size_all) page_size else page_size + 1L
-  data_result <- tibble::as_tibble(db_execute_query(data_sql, append(params, list(lookahead_limit))))
-  has_next <- !page_size_all && nrow(data_result) > page_size
-  page_data <- utils::head(data_result, page_size)
-
-  current_page_last_id <- if (nrow(page_data) > 0L) {
-    page_data$id[[nrow(page_data)]]
+  # Rows up to and including the cursor row; the page starts after them.
+  page_after <- suppressWarnings(as.integer(page_after))
+  cursor <- NULL
+  rows_before_page <- 0L
+  if (!is.na(page_after) && page_after > 0L) {
+    cursor <- .logs_cursor(sort_column, page_after)
+  }
+  if (!is.null(cursor)) {
+    rows_after_cursor <- .logs_count(
+      cursor$from,
+      paste(where$clause, "AND", cursor$after(sort_direction)),
+      c(cursor$from_params, where$params, cursor$params)
+    )
+    rows_before_page <- total_items - rows_after_cursor
   } else {
-    "null"
+    page_after <- 0L
   }
 
-  last_cursor_id <- "null"
-  if (!page_size_all && total_pages > 1L) {
-    last_cursor_offset <- as.integer(page_size * (total_pages - 1L) - 1L)
-    last_cursor_sql <- paste(
-      "SELECT id",
-      "FROM logging WHERE", where_clause,
+  page_data <- if (is.null(cursor)) {
+    .logs_rows("logging", where$clause, order_clause, c(where$params, list(page_size)))
+  } else {
+    .logs_rows(
+      cursor$from,
+      paste(where$clause, "AND", cursor$after(sort_direction)),
       order_clause,
-      "LIMIT 1 OFFSET ?"
+      c(cursor$from_params, where$params, cursor$params, list(page_size))
     )
-    last_cursor_result <- db_execute_query(
-      last_cursor_sql,
-      append(params, list(last_cursor_offset))
-    )
-    if (nrow(last_cursor_result) > 0L) {
-      last_cursor_id <- last_cursor_result$id[[1]]
-    }
   }
 
-  links <- tibble::as_tibble(list(
-    "prev" = "null",
-    "self" = paste0("&page_after=0&page_size=", page_size),
-    "next" = if (has_next) {
-      paste0("&page_after=", current_page_last_id, "&page_size=", page_size)
-    } else {
-      "null"
-    },
-    "last" = if (identical(last_cursor_id, "null")) {
-      "null"
-    } else {
-      paste0("&page_after=", last_cursor_id, "&page_size=", page_size)
+  # The previous page starts after the row `page_size` places before the cursor.
+  prev_id <- if (rows_before_page > page_size) {
+    .logs_id_at(
+      cursor$from,
+      paste(where$clause, "AND", cursor$after(reverse_direction)),
+      reverse_order_clause,
+      c(cursor$from_params, where$params, cursor$params, list(page_size - 1L))
+    )
+  }
+  next_id <- if (rows_before_page + page_size < total_items && nrow(page_data) > 0L) {
+    page_data$id[[nrow(page_data)]]
+  }
+  # Counted from the end, so the database skips at most one page of rows.
+  last_id <- if (total_pages > 1L) {
+    .logs_id_at(
+      "logging", where$clause, reverse_order_clause,
+      c(where$params, list(total_items - page_size * (total_pages - 1L)))
+    )
+  }
+
+  link <- function(id) {
+    if (is.null(id)) "null" else paste0("&page_after=", id, "&page_size=", page_size)
+  }
+  list(
+    links = tibble::tibble(
+      prev = link(prev_id),
+      self = link(page_after),
+      `next` = link(next_id),
+      last = link(last_id)
+    ),
+    meta = tibble::tibble(
+      perPage = page_size,
+      currentPage = as.integer(rows_before_page %/% page_size) + 1L,
+      totalPages = total_pages,
+      prevItemID = prev_id %||% "null",
+      currentItemID = page_after,
+      nextItemID = next_id %||% "null",
+      lastItemID = last_id %||% "null",
+      totalItems = total_items
+    ),
+    data = page_data
+  )
+}
+
+# How to select the rows on one side of the cursor row. `id` needs no lookup.
+# Every other sort column is not unique and may be NULL, so rows are compared by
+# value and then by id, in MySQL's own order (NULL sorts lowest). The value stays
+# in the database: a FLOAT sent back as a parameter would not compare equal.
+.logs_cursor <- function(sort_column, page_after) {
+  if (sort_column == "id") {
+    return(list(
+      from = "logging",
+      from_params = list(),
+      params = list(page_after),
+      after = function(direction) if (direction == "ASC") "id > ?" else "id < ?"
+    ))
+  }
+
+  exists_row <- db_execute_query("SELECT id FROM logging WHERE id = ?", list(page_after))
+  if (nrow(exists_row) == 0L) {
+    return(NULL)
+  }
+  list(
+    from = sprintf(
+      "logging CROSS JOIN (SELECT %s AS cursor_value FROM logging WHERE id = ?) AS cursor_row",
+      sort_column
+    ),
+    from_params = list(page_after),
+    params = list(page_after),
+    after = function(direction) {
+      sprintf(
+        if (direction == "ASC") {
+          "(%1$s > cursor_value OR (cursor_value IS NULL AND %1$s IS NOT NULL) OR (%1$s <=> cursor_value AND id > ?))"
+        } else {
+          "(%1$s < cursor_value OR (cursor_value IS NOT NULL AND %1$s IS NULL) OR (%1$s <=> cursor_value AND id < ?))"
+        },
+        sort_column
+      )
     }
-  ))
+  )
+}
 
-  meta <- tibble::as_tibble(list(
-    "perPage" = page_size,
-    "currentPage" = 1L,
-    "totalPages" = total_pages,
-    "prevItemID" = "null",
-    "currentItemID" = 0L,
-    "nextItemID" = if (has_next) current_page_last_id else "null",
-    "lastItemID" = last_cursor_id,
-    "totalItems" = total_items
-  ))
+.logs_count <- function(from, clause, params) {
+  result <- db_execute_query(
+    paste("SELECT COUNT(*) AS total FROM", from, "WHERE", clause),
+    params
+  )
+  as.integer(result$total[[1]] %||% 0L)
+}
 
-  list(links = links, meta = meta, data = page_data)
+.logs_rows <- function(from, clause, order_clause, params) {
+  tibble::as_tibble(db_execute_query(
+    paste(
+      "SELECT id, timestamp, address, agent, host, request_method, path,",
+      "query, post, status, duration, file, modified",
+      "FROM", from, "WHERE", clause, order_clause, "LIMIT ?"
+    ),
+    params
+  ))
+}
+
+.logs_id_at <- function(from, clause, order_clause, params) {
+  result <- db_execute_query(
+    paste("SELECT id FROM", from, "WHERE", clause, order_clause, "LIMIT 1 OFFSET ?"),
+    params
+  )
+  if (nrow(result) > 0L) result$id[[1]]
 }

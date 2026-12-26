@@ -1,9 +1,13 @@
 # Public SEO payload assembly for static prerendering.
+#
+# `lastModified` is the view's `last_update`: the latest approved status or
+# review, or the entry date if there is none. `entry_date` alone never changes,
+# so crawlers would not learn that a page was updated.
 
 svc_seo_routes <- function(conn = NULL) {
   gene_rows <- db_execute_query(
     "
-    SELECT symbol, hgnc_id, DATE_FORMAT(MAX(entry_date), '%Y-%m-%d') AS last_modified
+    SELECT symbol, hgnc_id, DATE_FORMAT(MAX(last_update), '%Y-%m-%d') AS last_modified
     FROM ndd_entity_view
     GROUP BY hgnc_id, symbol
     ORDER BY symbol
@@ -13,7 +17,7 @@ svc_seo_routes <- function(conn = NULL) {
 
   entity_rows <- db_execute_query(
     "
-    SELECT entity_id, DATE_FORMAT(MAX(entry_date), '%Y-%m-%d') AS last_modified
+    SELECT entity_id, DATE_FORMAT(MAX(last_update), '%Y-%m-%d') AS last_modified
     FROM ndd_entity_view
     GROUP BY entity_id
     ORDER BY entity_id
@@ -80,7 +84,8 @@ svc_seo_entity <- function(entity_id, conn = NULL) {
   entity <- db_execute_query(
     "
     SELECT entity_id, symbol, hgnc_id, disease_ontology_name, disease_ontology_id_version,
-           hpo_mode_of_inheritance_term_name, category, ndd_phenotype_word
+           hpo_mode_of_inheritance_term_name, category, ndd_phenotype_word,
+           DATE_FORMAT(last_update, '%Y-%m-%d') AS last_modified
     FROM ndd_entity_view
     WHERE entity_id = ?
     LIMIT 1
@@ -114,7 +119,7 @@ svc_seo_entity <- function(entity_id, conn = NULL) {
       c(id = "id", label = "label")
     ),
     pmids = query_vector("pmid", entity_pmids_sql(), list(entity_id), conn),
-    lastModified = scalar_chr(review$last_modified)
+    lastModified = scalar_chr(entity$last_modified)
   )
 }
 
@@ -138,7 +143,7 @@ rows_to_lists <- function(rows, columns) {
 
 query_one <- function(sql, params, conn) {
   rows <- db_execute_query(sql, params = params, conn = conn)
-  if (nrow(rows) == 0) tibble::tibble() else rows[1, , drop = FALSE]
+  utils::head(rows, 1L)
 }
 
 query_vector <- function(column, sql, params, conn) {
@@ -203,13 +208,13 @@ gene_pmids_sql <- function() "
 "
 
 gene_last_modified_sql <- function() "
-  SELECT DATE_FORMAT(MAX(entry_date), '%Y-%m-%d') AS last_modified
+  SELECT DATE_FORMAT(MAX(last_update), '%Y-%m-%d') AS last_modified
   FROM ndd_entity_view
   WHERE hgnc_id = ?
 "
 
 entity_review_sql <- function() "
-  SELECT synopsis, DATE_FORMAT(MAX(review_date), '%Y-%m-%d') AS last_modified
+  SELECT synopsis
   FROM ndd_entity_review
   WHERE entity_id = ? AND review_approved = 1
   GROUP BY synopsis
@@ -217,6 +222,8 @@ entity_review_sql <- function() "
   LIMIT 1
 "
 
+# Crawlers get the term without its modifier, so only terms that state the
+# feature was observed may appear (see functions/observed-annotations.R).
 entity_hpo_sql <- function() "
   SELECT DISTINCT pc.phenotype_id AS id, pl.HPO_term AS label
   FROM ndd_review_phenotype_connect pc
@@ -224,7 +231,9 @@ entity_hpo_sql <- function() "
     ON pc.review_id = er.review_id
     AND er.is_primary = 1 AND er.review_approved = 1
   JOIN phenotype_list pl ON pc.phenotype_id = pl.phenotype_id
+  JOIN modifier_list ml ON pc.modifier_id = ml.modifier_id
   WHERE pc.entity_id = ? AND pc.is_active = 1
+    AND LOWER(ml.modifier_name) IN ('present', 'variable', 'rare')
   ORDER BY pl.HPO_term
 "
 
@@ -257,7 +266,9 @@ entity_variation_sql <- function() "
     AND er.entity_id = vc.entity_id
     AND er.is_primary = 1 AND er.review_approved = 1
   JOIN variation_ontology_list vl ON vc.vario_id = vl.vario_id
+  JOIN modifier_list ml ON vc.modifier_id = ml.modifier_id
   WHERE vc.entity_id = ? AND vc.is_active = 1
+    AND LOWER(ml.modifier_name) IN ('present', 'variable', 'rare')
   ORDER BY vl.vario_name
 "
 

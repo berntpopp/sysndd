@@ -131,11 +131,14 @@ bootstrap_setup_workers <- function() {
     # Source gnomAD/AlphaFold enrichment functions for HGNC update pipeline
     source("/app/functions/hgnc-enrichment-gnomad.R", local = FALSE)
     # Source HGNC functions (update_process_hgnc_data)
+    source("/app/functions/import-guards.R", local = FALSE)
     source("/app/functions/hgnc-functions.R", local = FALSE)
     # Source Ensembl functions (gene_coordinates_from_ensembl, gene_coordinates_from_symbol)
     source("/app/functions/ensembl-functions.R", local = FALSE)
     # Source db-helpers for parameterized queries
     source("/app/functions/db-helpers.R", local = FALSE)
+    source("/app/functions/db-bulk-insert.R", local = FALSE)
+    source("/app/functions/hgnc-store.R", local = FALSE)
     # Source metadata refresh helpers for rollback-safe table replacement
     source("/app/functions/metadata-refresh.R", local = FALSE)
     # Source durable async-job repository for worker-side lease/progress operations
@@ -144,6 +147,7 @@ bootstrap_setup_workers <- function() {
     # handlers resolve creds from runtime `dw`, never from the job payload.
     source("/app/functions/async-job-db-config.R", local = FALSE)
     source("/app/functions/async-job-payload-scrub.R", local = FALSE)
+    source("/app/functions/async-job-restore-cleanup.R", local = FALSE)
     # Source durable async-job runtime helpers before the compatibility shim
     source("/app/functions/async-job-progress.R", local = FALSE)
     source("/app/functions/async-job-network-layout-handlers.R", local = FALSE)
@@ -170,9 +174,11 @@ bootstrap_setup_workers <- function() {
     source("/app/functions/job-progress.R", local = FALSE)
     # Source PubTator functions for async update jobs (client + parser before orchestrator)
     source("/app/functions/pubtator-client.R", local = FALSE)
+    source("/app/functions/pubtator-page-walk.R", local = FALSE)
     source("/app/functions/pubtator-parser.R", local = FALSE)
+    source("/app/functions/pubtator-store.R", local = FALSE)
     source("/app/functions/pubtator-functions.R", local = FALSE)
-    # Source OMIM functions (download_genemap2, parse_genemap2, download_hpoa) for comparisons
+    # Source OMIM functions (download_genemap2, parse_genemap2) for comparisons
     source("/app/functions/omim-functions.R", local = FALSE)
     # Source comparisons functions for async comparisons update jobs
     source("/app/functions/comparisons-sources.R", local = FALSE)
@@ -182,9 +188,9 @@ bootstrap_setup_workers <- function() {
     # Source LLM-related functions for async LLM batch generation jobs
     source("/app/functions/llm-summary-config.R", local = FALSE)
     source("/app/functions/llm-cache-repository.R", local = FALSE)
-    source("/app/functions/llm-validation.R", local = FALSE)
     source("/app/functions/llm-rate-limiter.R", local = FALSE)
     source("/app/functions/llm-types.R", local = FALSE)
+    source("/app/functions/llm-settings-repository.R", local = FALSE)
     source("/app/functions/llm-model-config.R", local = FALSE)
     source("/app/functions/llm-client.R", local = FALSE)
     source("/app/functions/llm-service.R", local = FALSE)

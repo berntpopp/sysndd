@@ -17,13 +17,14 @@ library(logger)
 # Public endpoints that bypass authentication
 # These endpoints are accessible without Bearer tokens
 AUTH_ALLOWLIST <- c(
-  "/api/gene/hash",
-  "/api/entity/hash",
   "/api/jobs/clustering/submit",
   "/api/jobs/clustering/submit/",
   "/api/jobs/phenotype_clustering/submit",
   "/api/jobs/phenotype_clustering/submit/",
   "/api/user/password/reset/request",
+  # Carries a password-reset token, which the handler checks itself; it is not a
+  # session token and require_auth() would refuse it.
+  "/api/user/password/reset/change",
   "/api/auth/authenticate",
   "/api/auth/authenticate/",
   "/api/auth/signin",
@@ -52,6 +53,18 @@ AUTH_ALLOWLIST <- c(
   "/api/external/rgd/phenotypes",
   "/api/external/gene"
 )
+
+#' Full request path, including the mount prefix.
+#'
+#' A mounted sub-router strips its mount prefix from `req$PATH_INFO` and does not
+#' restore it, so error and logging code that runs after routing must read the
+#' copy saved by request_logging_preroute() (core/request_logging.R).
+#'
+#' @param req Plumber request.
+#' @return Character path as the client sent it, or NULL when unknown.
+request_full_path <- function(req) {
+  req$.full_path %||% req$PATH_INFO
+}
 
 #' Authentication Filter
 #'
@@ -86,7 +99,7 @@ require_auth <- function(req, res) {
 
   # Check if path is in allowlist (public endpoints)
   if (req$PATH_INFO %in% AUTH_ALLOWLIST) {
-    log_debug("require_auth: Path in allowlist, forwarding", path = req$PATH_INFO)
+    log_debug("require_auth: Path in allowlist, forwarding", path = request_full_path(req))
     return(plumber::forward())
   }
 
@@ -100,7 +113,7 @@ require_auth <- function(req, res) {
   if (is.null(req$HTTP_AUTHORIZATION)) {
     log_warn("require_auth: Missing authorization header",
              method = req$REQUEST_METHOD,
-             path = req$PATH_INFO)
+             path = request_full_path(req))
     res$status <- 401
     stop(error_unauthorized("Authorization header missing. Please provide a Bearer token."))
   }
@@ -121,6 +134,10 @@ require_auth <- function(req, res) {
       stop(error_unauthorized("Token expired. Please refresh your authentication."))
     }
 
+    if (!jwt_is_session(user)) {
+      stop(error_unauthorized("This token cannot be used to sign in."))
+    }
+
     # Attach user context to request for downstream use
     req$user_id <- as.integer(user$user_id)
     req$user_role <- user$user_role
@@ -129,7 +146,7 @@ require_auth <- function(req, res) {
     log_debug("require_auth: Authentication successful",
               user_id = req$user_id,
               user_role = req$user_role,
-              path = req$PATH_INFO)
+              path = request_full_path(req))
 
     return(plumber::forward())
 
@@ -137,7 +154,7 @@ require_auth <- function(req, res) {
     # JWT decode failed (invalid signature, malformed token, etc.)
     log_warn("require_auth: JWT decode failed",
              error = conditionMessage(e),
-             path = req$PATH_INFO)
+             path = request_full_path(req))
     res$status <- 401
     stop(error_unauthorized("Invalid or malformed authentication token."))
   })
@@ -189,7 +206,7 @@ require_role <- function(req, res, min_role) {
              user_id = req$user_id %||% "unknown",
              user_role = req$user_role %||% "none",
              required_role = min_role,
-             path = req$PATH_INFO)
+             path = request_full_path(req))
 
     res$status <- 403
     stop(error_forbidden(sprintf(

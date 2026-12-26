@@ -1,37 +1,14 @@
 // app/src/composables/useGeneRGD.ts
-import axios from 'axios';
-import { computed, isRef, type ComputedRef, type Ref } from 'vue';
-import { useResource, type ResourceState } from './useResource';
+import { getRgdPhenotypes } from '@/api/external';
+import type { RGDPhenotypeData } from '@/types/external';
+import { useGeneExternalSource, type GeneSymbolInput } from './useGeneExternalSource';
+import type { ResourceState } from './useResource';
 
-export interface RgdPayload {
-  source: 'rgd';
-  gene_symbol: string;
-  phenotypes: unknown[];
-}
-
-export function useGeneRGD(
-  symbol: string | Ref<string | null> | ComputedRef<string | null>
-): ResourceState<RgdPayload | null> {
-  const symRef = computed<string | null>(() => {
-    if (typeof symbol === 'string') return symbol || null;
-    if (isRef(symbol)) return symbol.value;
-    return null;
-  });
-  const key = computed<string | null>(() => (symRef.value ? `rgd:${symRef.value}` : null));
-  return useResource<RgdPayload | null>(
-    key,
-    async (signal) => {
-      try {
-        const res = await axios.get(`/api/external/rgd/phenotypes/${symRef.value}`, {
-          withCredentials: true,
-          signal,
-        });
-        return res.data ?? null;
-      } catch (err) {
-        if (axios.isAxiosError(err) && err.response?.status === 404) return null;
-        throw err;
-      }
-    },
-    { ttlMs: 5 * 60_000 }
+export function useGeneRGD(symbol: GeneSymbolInput): ResourceState<RGDPhenotypeData | null> {
+  return useGeneExternalSource(
+    'rgd',
+    symbol,
+    (gene, signal) => getRgdPhenotypes(gene, { signal }),
+    (payload) => (Array.isArray(payload.phenotypes) ? payload : undefined)
   );
 }

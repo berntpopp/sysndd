@@ -45,6 +45,13 @@ describe('useUserModals', () => {
     expect(m.bulkApproveUsernames.value).toEqual(['alice', 'bob']);
   });
 
+  it('lists a selected user it has no row for, so the count and the list agree', () => {
+    const m = useUserModals();
+    m.openBulkRole([1, 9], [{ user_id: 1, user_name: 'alice', user_role: 'Curator' } as any]);
+    expect(m.bulkRoleUsernames.value).toEqual(['alice', 'User #9']);
+    expect(m.bulkUserIds.value).toEqual([1, 9]);
+  });
+
   it('openBulkDelete blocks if any selected user is Administrator', () => {
     const m = useUserModals();
     expect(() =>

@@ -6,6 +6,413 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+Repair release: fixes from a full audit of the API, the frontend, the database and the deployment. Migrations `058` to `066` run at the first start.
+
+### Upgrade steps
+
+1. Make a backup, and stop `worker` and `worker-maintenance` before the upgrade. Afterwards check that the backup container still writes one: `docker exec sysndd_mysql_backup /backup.sh`.
+2. If a reverse proxy terminates TLS in front of Traefik, set `TRAEFIK_TRUSTED_PROXY_CIDRS`.
+3. After the first start, expect the public analysis pages to answer 503 until the worker has rebuilt the snapshots. The functional clustering needs the STRING service.
+4. Review `curation_uniqueness_repair_log`, which lists duplicate live reviews and statuses that migration 062 repaired.
+5. Run `db/updates/repair_synopsis_apostrophes.R` and `api/scripts/repair-entity-disease-versions.R`. Both only report until called with `--apply`. If analysis releases are published, also run `api/scripts/repair-analysis-release-bundles.R`.
+6. Run `api/scripts/report-rejected-live-entries.R`. It lists entities that an earlier re-review approval may have taken off the website by mistake. A Curator decides on each one.
+
+See `documentation/09-deployment.qmd` for details.
+
+### Added
+
+#### Curation and re-review
+
+- Re-review batches keep the name a Curator gives them. `GET /api/re_review/assignment_table` returns it as `batch_name` (migration `058_re_review_batch_info.sql`).
+- Operators can repair synopses whose apostrophes were doubled (`Patient''s`) with `db/updates/repair_synopsis_apostrophes.R`. It reports before and after for every row and writes only with `--apply`. Run it once after deploying this release; see the deployment guide.
+- Review and status saves accept an optional `re_review_entity_id` that names the re-review entry the save belongs to.
+- Operator script `api/scripts/report-rejected-live-entries.R` lists active entities whose published status or review was rejected and never replaced. It only reads.
+
+#### Curation and administration pages
+
+- "Approve all" names the entities whose older pending reviews or statuses were dismissed, and the message stays until it is closed.
+- The About editor warns when somebody published a newer version while you were editing, keeps your text, and offers to load the published version instead.
+- End-to-end specs that save, approve, fail and retry through the real curation, user and password screens and check what became public.
+- When the session ends while a review or status is open, the text is kept in the browser and offered again after the same user signs in and opens the same entity. A changed server record is pointed out. The text is removed after seven days.
+- The re-review table lists batches that wait for a user and shows the name of each batch.
+
+#### Search, filters and statistics
+
+- Genes can be sorted and filtered by `entities_count`.
+
+#### Tables, links and sessions
+
+- After a deployment, an open tab recovers when a page's code is gone. Public pages reload once by themselves; signed-in pages show a notice with a reload button, so unsaved form input is kept.
+- After signing in you return to the page that asked for the sign-in.
+
+#### Gene pages and charts
+
+- The **Gene Structure** plot states how many ClinVar positions are estimated from the variant name and how many variants could not be placed. Untranslated and coding parts of an exon are now drawn separately. `GET /api/external/ensembl/structure/<symbol>` returns `canonical_transcript.cds_start` and `cds_end` for this.
+- The gene page shows an error with **Retry** when the gene record, the ClinVar counts or the data of a plot cannot be loaded or the answer is unusable. Before, a provider outage looked like "no data" or "0 variants".
+
+#### Analyses
+
+- `GET /api/analysis/{functional_clustering,phenotype_clustering}/reproducibility?format=raw` returns the stored bundle bytes, whose SHA-256 equals `reproducibility_hash` (also sent as `X-Reproducibility-Hash`).
+- Operator script `api/scripts/repair-analysis-release-bundles.R` converts stored release archives to gzip. It is a dry run unless called with `--apply`. Run it once if the site has published analysis releases.
+
+#### Background jobs and LLM summaries
+
+- Administrators can cancel a background job with `POST /api/jobs/<job_id>/cancel`. Queued jobs stop at once; a running job stops within seconds if its type allows it, otherwise the request is refused with 409. Cancelling is only possible through the API; the pages have no button for it, but they show a cancelled job as such and stop following it.
+- Superseded LLM summaries and the LLM generation log are pruned daily after `LLM_RETENTION_DAYS` (default 365). Current summaries are never deleted.
+- The model selected on the LLM administration page can be reset to the server default (`DELETE /api/llm/config/model`). A selected model that Google has shut down no longer stops summary generation: the server default is used and the page shows a warning.
+
+#### Imports and external sources
+
+- Upstream imports (HGNC, OMIM, HPO, MONDO, disease ontology) check each download and stop with "Nothing was replaced" when a source has far fewer rows than expected. `IMPORT_MIN_ROWS_<DATASET>` overrides the limit for one source.
+- `PUBTATOR_ENRICHMENT_MIN_COVERAGE` (default `0.95`): share of genes that need a background count before a new PubtatorNDD enrichment snapshot replaces the current one.
+- ClinVar answers for a gene say with `conditions_status` whether the condition names of all variants could be looked up.
+- An ontology update lists the entities whose own gene or inheritance differs from the disease version they use, with a suggested version. Earlier updates could cause this by renumbering versions. Nothing is corrected automatically; `api/scripts/repair-entity-disease-versions.R` shows the list and moves the entities an administrator chooses.
+
+#### Accounts, mail, logs and backups
+
+- About page: `GET /api/about/draft` and `/published` name the version in the `X-About-Version` header, and `POST /api/about/publish` accepts it as `base_version`. If somebody published a newer version in the meantime, the API answers HTTP 409 and keeps both.
+- The job history records who started a backup, a restore or a forced ontology update.
+- API log lines show named details, such as the user id of a refused request, and appear in `docker compose logs api`. The log file is rotated.
+
+#### Database, MCP and deployment
+
+- The database now rejects a second active approved status or a second primary approved review for the same entity (migration 062). Existing duplicates are repaired: the newest row stays live, older rows keep their content but lose the live flag, and each change is recorded in `curation_uniqueness_repair_log`.
+- `TRAEFIK_TRUSTED_PROXY_CIDRS` names the reverse proxy in front of Traefik once for Traefik and for the sign-in and clustering limits. The default trusts no proxy. **Operators:** if a proxy terminates TLS in front of Traefik, set it, or all users share one sign-in limit (see "Trusted reverse proxy" in the deployment guide).
+- `ASYNC_JOB_STOP_GRACE_PERIOD` sets how long a stopped worker may finish its current job (default 60 seconds).
+- CI proves that every migration can be started again after a crash, checks the start commands of the compose services, and verifies the read-only MCP account and the prerendered SEO pages every night. The nightly run also tests sign-up, approval and password reset against a running API; these tests were skipped before.
+
+### Changed
+
+#### Curation and re-review
+
+- "Approve all" approves only the newest pending review or status of each entity. The older ones are dismissed and listed in the response as `skipped`.
+- `PUT /api/re_review/approve/<id>` approves the parts that are TRUE and leaves the others undecided; before, an unticked part was rejected. It returns 400 when neither part is TRUE and 409 when the re-review is already approved. It also returns 409, and changes nothing, when a ticked part is linked to a draft that a Curator already dismissed; save that draft again to put it back up for a decision.
+- Saving an approved review or status returns the id of the new draft (`entry.review_id` for a review, `entry` for a status). Clients must use that id for further saves.
+- Deciding on a review or status that is no longer pending returns 409 and changes nothing. Before, dismissing a live review or status from an outdated page took it off the public site, and approving an old dismissed one replaced the newer one.
+- `GET /api/re_review/assignment_table` also returns batches that wait without an assignment, with `assignment_id`, `user_id` and `user_name` set to null. Missing values in this response are null instead of the text "NA".
+- Approving a review or status closes the submitted re-reviews of the drafts it dismisses.
+- Renaming an entity with a pending review or status returns 409. The draft used to stay behind on the deactivated entity.
+- Creating or assigning a re-review batch returns 409 instead of a server error when other batches are created at the same moment; one collision is retried without an error.
+- Confirming a variation term takes effect when the review is saved, not when it is approved, for Curators, Administrators and the Reviewer working on an open re-review of that entity.
+- `PUT /api/review/approve/<id>` and `PUT /api/status/approve/<id>` set the HTTP status to match the result, and return 404 for an unknown id.
+
+#### Curation and administration pages
+
+- Approving only the review or only the status of a re-review no longer sends a rejection for the other part. The dialog starts with nothing ticked, and says where the draft of the other part is waiting.
+- After an edit of an approved review or status, the app keeps working with the new draft that the server created.
+- Bulk approve, role change and delete of users act on every selected user, including users on another page or hidden by a filter, and the dialog names them.
+
+#### Search, filters and statistics
+
+- The filter of the list endpoints treats values as plain text, ignores upper and lower case and accents, and answers HTTP 400 with an explanation if it cannot read the filter. Until now it skipped the parts it did not understand and returned too many rows. A quoted value may contain commas, for example `any(disease_ontology_name,'Epilepsy, early onset')`. A search field that contains only spaces does not filter.
+- A filter has a maximum size: 32,768 characters, 100 clauses, about 200 values in a search over all columns and 4000 values in a named column. One value can have 5,000 characters. A larger one gives HTTP 400. Long lists of identifiers can be stored with `/api/hash/create`.
+- A date in a filter stands for the whole day. `equals(entry_date,2020-01-01)` finds every entity of that day, `lessOrEqual` includes the day and `greaterThan` starts with the next one. Times may end in `Z`.
+- An unknown `page_after`, an invalid `page_size` and an unknown filter or sort column give HTTP 400 on all list endpoints instead of a wrong page or HTTP 500.
+- Phenotype and variant counts, and the variation filter of the entity table, include annotations recorded as present, variable or rare. Terms recorded as absent or uncertain are no longer counted. Selecting a bar lists the same entities that the bar counts. Bars can be lower than before. The tables `/api/phenotype/entities/browse` and `/api/variant/browse` still show and find terms recorded as absent or uncertain. The modifier is part of the value there (`5-HP:0001250` means absent), while a search for the bare term finds every modifier.
+- The pages for search engines name only phenotypes and variation terms that were observed. They listed terms recorded as absent as if the entity had them.
+- `lastmod` in the sitemap and the date in the page metadata follow the last approved change of an entity instead of its entry date.
+
+#### Tables, links and sessions
+
+- Table pagination offers the first, previous, next and last page only. These are the moves the API can make; other page numbers led to the wrong rows.
+- Exports of the NDDScore genes, the PubTator genes, the users and the variation ontology contain every matching row, not only the page on screen.
+- Every table says when an export holds only the first 10,000 of the matching rows.
+- An admin job that the page loses sight of is shown as "Job status unknown", and a cancelled job as "Cancelled", not as failed.
+- The browser no longer downloads the code of admin, curation and review pages in advance, which saves background traffic for every public visitor.
+
+#### Gene pages and charts
+
+- The **3D Structure** viewer builds the surface only when it is first selected, and keeps the previous view until the new one is ready. Opening the tab no longer spends seconds on a surface nobody asked for.
+- Filtering, hovering and selecting clusters in the gene network, and filtering the gene structure plot, respond faster.
+
+#### Analyses
+
+- The phenotype clustering card shows the z value as "Label-shuffle z" and no longer shows its p-value: the value is high even for data without clusters. The API explains the reading in `null_model_note`.
+- P-values and FDRs are stored and served unrounded, in the analysis endpoints, full job results, cluster summaries, the PubTator gene list and the MCP tools. Before, values below 0.00005 appeared as 0. Correlations are still rounded to two decimals.
+- Functional clustering counts proteins, not listed genes, for its minimum cluster size, so a community at the limit can appear or disappear.
+- The public analysis pages answer 503 ("being prepared") after the upgrade until the worker has rebuilt every analysis snapshot. The old snapshots are not used as a fallback, because migration 060 computes the public source version differently. The functional clustering rebuild needs the STRING service to be reachable.
+- Stop `worker` and `worker-maintenance` before the upgrade. The analysis snapshot schema is now 1.3 (migration 066), so results that a worker of the previous release finishes late are never served, but they cost another rebuild.
+- The Administrator snapshot status counts `schema_version_mismatch` as a mismatch and names it as its own state.
+- The deployment guide lists the jobs that run again after a worker was killed: analysis snapshot refresh, disease ontology mapping refresh and publication date backfill. Every other job must be submitted again.
+
+#### Background jobs and LLM summaries
+
+- The Gemini model selected on the LLM administration page is stored in the database, applies to the API and all workers, survives restarts and takes precedence over `GEMINI_MODEL`. `GEMINI_MODEL`, `GEMINI_ALLOWED_MODELS_EXTRA` and `ASYNC_JOB_RUN_LEASE_SECONDS` are now passed to the containers by `docker-compose.yml`.
+- The Prompts tab of the LLM administration page shows the prompts that are really sent, filled with example data, and is read-only. Its editor never changed anything.
+- `POST /api/llm/regenerate` checks every requested snapshot before it queues work, returns the id and status URL of a real job, and answers 200 with status `skipped` when no job could be queued.
+- An LLM batch fails with a clear message when Gemini refuses the key or model or is unreachable, instead of trying every cluster several times and reporting success. Its result counts `pending` summaries separately.
+- Clustering jobs store only the request instead of whole lookup tables. Jobs queued by the previous version still run.
+- A clustering request that the cache can answer returns the job that already holds the result instead of storing another copy.
+- "Clear Cache & Regenerate" on the LLM administration page is now "Regenerate All". It deletes nothing: published summaries stay online until an accepted replacement is ready. Before, the summaries were gone when the regeneration could not start.
+
+#### Imports and external sources
+
+- `PUT /api/admin/update_hgnc_data` starts a background job and returns HTTP 202 with the job id, or HTTP 409 if one is running. Before, the request ran for minutes and could time out.
+- A comparison source that delivers an empty table or lacks an expected column counts as failed: its previous rows stay and the status is `partial`.
+- MONDO mappings are rebuilt in seconds instead of minutes, and an unchanged release is skipped unless the mapping rules changed.
+- The list of entities with deprecated OMIM ids takes replacements from the imported MONDO release instead of querying a web service for each id.
+- An ontology update reports `compatibility_rows`, the number of diseases kept only because entities still use them. Diseases accepted with Force Apply are listed as still open and no longer block every later update.
+
+#### Accounts, mail, logs and backups
+
+- `PUT /api/user/approval` needs `status_approval`, and `DELETE /api/logs/` needs `older_than_days` (`0` deletes everything). Without them the API answers HTTP 400; before, it deleted the application or all logs.
+- Approving a user keeps a password they already set, on every approval route, and the e-mail then says so without containing one. Before, single approval replaced the password, and bulk approval sent nothing.
+- `PUT /api/re_review/batch/assign` answers with `user_name`, `email_sent` and, after a failure, `email_error`.
+- `PUT /api/user/approval` refuses to reject (delete) an Administrator account with HTTP 403.
+- A backup must end with `-- Dump completed`; a dump that was cut off is refused, also when it is a valid `.sql.gz` file.
+- Bulk approval returns `email_failed`, the names of approved users whose e-mail could not be sent. A failed e-mail no longer undoes the approval.
+- Sign-up and password-reset e-mails are sent in the background. A mail that runs into its time limit is tried once more. Neither the answer to a reset request nor the next request takes longer for an address that has an account.
+- A log filter that cannot be applied gives HTTP 400 instead of unfiltered rows.
+- Password-reset links sent before this release stop working. People request a new one.
+
+#### Database, MCP and deployment
+
+- MCP search finds a gene by its synonym more reliably: a synonym match now ranks above a match in the name text. The network context returns the strongest matching edges with `matching_edge_count`, and correlations leave out the comparison of a phenotype or cluster with itself.
+- MCP reads one entity without computing the complete entity list, which made batch requests slow (migration 063).
+- CI tests against the same MySQL version as production, changes under `db/` start the R tests, and the smoke test fails when a worker or cron container stops or restarts.
+- The backup container runs a pinned version, and the smoke test fails when it cannot write a backup. It connects with TLS without verifying the certificate, because MySQL signs its own. Also, `renv` and `diptest` come from the same dated package snapshot as all other R packages.
+- The databases of the development stack listen on 127.0.0.1 only.
+
+### Fixed
+
+#### Curation and re-review
+
+- Editing an approved review or status no longer changes the public record or removes it from public pages. The edit is stored as a separate draft with its own phenotypes, variation terms and publications, and nothing public changes until a Curator approves it.
+- Apostrophes in a synopsis are stored as typed. They were doubled on every save.
+- Saving in a re-review updates only that re-review. It used to mark every re-review of the entity as saved, including finished ones.
+- Approving a re-review no longer brings back an older status or review that was replaced after the batch was created.
+- Archived, finished and refused re-review batches are no longer handed out as new work, reassigned after archiving or recalculated.
+- Recalculating a batch no longer empties it when nothing matches, and refuses a batch somebody has already worked on.
+- Creating an entity, or renaming one, to a combination held by a deactivated entity returns 409 and names that entity instead of failing with a server error. The same holds when two requests race.
+- Creating an entity with an unknown or malformed phenotype or variation term returns 400 and writes nothing. A term or PMID entered twice is stored once.
+- A comment entered in the status form is saved.
+- Renaming an entity keeps the origin review and the original date of variation evidence.
+- A dismissed draft that is edited again returns to the approval queue, and dismissed drafts no longer show up there as a pending change of the other half.
+- Two simultaneous first saves in the same re-review no longer create two drafts. Outside a re-review, every save that starts from the approved review is still its own draft. An approval can no longer leave an entity with two live reviews or statuses.
+- Approving re-reviews of different entities at the same time no longer fails with a deadlock.
+- The re-review table lists an entity once when its batch is assigned to more than one Reviewer or twice to the same one.
+- A Curator who saves in a re-review without naming the entry updates their own entry of that entity, not somebody else's.
+- A GeneReviews reference that a newer approved review dropped can be attached again, and the coverage table no longer counts it as linked.
+- Opening a review reads only that review's phenotypes, variation terms and publications instead of loading whole tables.
+- A draft saved at the moment an entity is renamed stops the rename and is no longer left behind on the old entity.
+
+#### Curation and administration pages
+
+- Review, status and entity dialogs save the row they were opened for. A late response or a second click could save to, or show, another entity.
+- A failed save keeps the dialog open with everything you typed, and no success message is shown after a failure. This covers the re-review page, both approval pages, Modify entity, batch reassignment and recalculation, Manage users, the profile page and the password reset form.
+- Review and status dialogs cannot be saved before their data has loaded, and a double click sends one request.
+- Refused re-review batch changes show the server's reason instead of a generic error.
+- Warnings and notices that were never visible on Create entity, Modify entity and Manage re-review now appear.
+- Editing a user no longer carries over a password typed for another user, and an emptied ORCID is stored as empty.
+- The About page saves a draft only when the text was edited, and saves run one after the other.
+- Variation suggestions loaded for one entity can no longer appear in, and be saved with, another entity.
+- An approved or dismissed row leaves the queue at once, also when the reload of the queue fails. When somebody else decided first, the reason is shown and the queue is reloaded.
+- The profile form, the variation suggestions and the About editor show the server's reason instead of a status code.
+- The batch preview no longer warns about a gene that was kept together when that did not happen, and its Gene column is filled.
+- A user deleted with the row button leaves the bulk selection.
+- The first click on Publish or Save Draft in the About editor is no longer lost.
+- Create entity does not save over a stored draft before you restored or discarded it.
+- Typing over a selected gene, disease or entity keeps the first letter.
+
+#### Search, filters and statistics
+
+- Statistics on the home page show an approval, rename or deactivation within two seconds. Creating or deactivating an entity no longer empties the cache of the clustering results.
+- Filter values with parentheses, percent signs or square brackets work.
+- A stored list (`hash`) can be combined with other filters, and lists that shared links still use are no longer deleted by the cleanup.
+- `/api/search/ontology`, `/api/search/gene` and `/api/search/inheritance` work without `tree=true`. The entity search no longer fills its result list with one gene, and answers faster.
+- An entity without publications returns an empty publication list instead of one empty row.
+- The re-review leaderboard counts submitted entities, not assigned ones.
+- An invalid sort column of the NDDScore tables gives HTTP 400, and a very large page number an empty page.
+- Search texts that contain an apostrophe in front of a comma or parenthesis are found, also in the log table.
+- A repeated `filter`, `sort`, `fields`, `fspec` or `page_after` parameter and a null byte in the query string give HTTP 400 instead of HTTP 500.
+
+#### Tables, links and sessions
+
+- Changing a filter, sort or page size always starts at the first page. From a later page, the table could look empty although rows matched.
+- Links copied from a table reopen the same filter, sort and page, also for search text with commas, parentheses, "&" or "+".
+- The browser's Back button returns to the table state you left, also in the PubTator and curation comparison tables, and analysis filters follow Back and Forward on every visit.
+- Error messages show the explanation of the API instead of a generic text.
+- A network or server error no longer signs you out, and several failed requests at once no longer do so for a session that was just renewed.
+- A tab left open no longer ends a session that you renewed in another tab. When the session ends or somebody else signs in in another tab, a page that needs a sign-in closes at once and keeps unsaved text.
+- A link to the open table with another filter updates the table, not only the address.
+- The user table goes back to its first page when the row it should continue from is gone.
+- After a deployment, the reload button of the notice also installs the waiting new version, so the page no longer stays blank.
+- Admin job progress survives short interruptions of the connection.
+- The list of novel ontology terms uses a filter the API can read.
+- The search page sends each query once and does not redirect you after you left it.
+- The log table no longer offers a filter by user or a sort by path, which the API does not support.
+- Opening `/api/...` or `/sitemap.xml` in a browser that has SysNDD installed shows the server's answer instead of the app.
+- **Copy link** uses the address of the site that is open, also on a test server or another port. The build setting `VITE_URL` is gone.
+
+#### Gene pages and charts
+
+- ClinVar variants in the **Gene Structure** plot are drawn at their reported genomic position. They were placed by counting the protein position from the start of the transcript, which ignored the 5' UTR and dropped variants without a protein change. Exons are numbered in the direction of transcription, also for genes on the reverse strand.
+- PNG downloads of charts and gene plots work under the production Content-Security-Policy, and a failed export shows a message.
+- 3D structures use the colours of the pLDDT legend in every view. Two variants at the same residue can be selected separately. The viewer gives its WebGL context back, so visiting many gene pages no longer breaks it.
+- Selecting a gene in the gene network opens its gene page.
+- The phenotype cluster graph no longer draws relationships between clusters that the data do not contain.
+- **Entities over time**: links from the plot include the whole month in every time zone.
+- Analysis charts no longer show an older selection when its data arrive after a newer one. The overlap plot follows the window width and highlights the source under the pointer.
+- **PubTator NDD** statistics count and rank all genes, not only the first 2,000 by enrichment.
+- Gene plots keep zoom and filters when you switch tabs, and a tooltip you pin by clicking a variant stays in place.
+- A gene page opened by HGNC ID shows its external data as loading until the gene is known, instead of "no data".
+- A gene without a canonical transcript shows "No gene structure data available" instead of an Ensembl outage. `GET /api/external/ensembl/structure/<symbol>` answers 404 for it, not 503.
+- **Entities over time** and the publication charts show an error with **Retry** when a new selection cannot be loaded, instead of keeping the previous chart.
+- Exported charts keep the font of the page, and the variant correlogram no longer cuts its longest category name.
+
+#### Analyses
+
+- Downloaded release archives (`bundle.tar.gz`) open with `tar` and `gunzip`; they were zlib streams.
+- Analysis snapshots are rebuilt after every curation change. Changes that kept row counts and latest dates, such as approving an older review or swapping two categories, were missed.
+- Phenotype correlations and the gene network no longer show data from before a curation change for up to a day.
+- Per-cluster silhouette values of phenotype clusters are assigned to the right cluster.
+- Functional cluster pages follow the numeric cluster order, and a page cursor from an older clustering returns 400 (`invalid_page_cursor`) instead of repeating page one.
+- An update of the HGNC-to-STRING mapping or of igraph no longer blocks snapshot rebuilds until the cache expires.
+- The gene network no longer fails when the STRING enrichment service is unavailable, and it reuses the clustering of the snapshot build.
+- Phenotype cluster validation no longer writes identity rows for temporary clusters, and runs several times faster.
+- The local E2E and documentation stack shows home statistics, news and SEO routes again. Its test data replaced an entity view without the `last_update` column.
+
+#### Background jobs and LLM summaries
+
+- The administration pages kept polling a cancelled job forever and resumed it after a reload.
+- A cancelled job is no longer retried when its work fails before the cancellation takes effect.
+- Regenerated LLM summaries that need review are now listed and counted on the LLM administration page as "Proposed". Approving one publishes it and retires the previous summary; an entry that was already replaced answers 409.
+- An LLM batch also stops at once when Gemini calls the API key invalid or expired, which it reports as a bad request.
+- Job history records who started ontology, HGNC, comparisons, publication, PubTator and phenotype clustering jobs.
+- A background job that computed for longer than its lease without reporting progress was started a second time while the first run continued. A separate process now keeps the lease alive, and a job that lost its claim stops writing.
+- A short database error while reporting progress no longer ends the job.
+- A regenerated LLM summary that is not validated no longer replaces the published one, and saving one cluster's summary no longer retires the summary of another cluster.
+- When the judge could not be reached, the summary was stored as if it had been judged with low confidence and was never checked again. The next run now judges it.
+- Submitting the same clustering, PubTator or regeneration request while it is running returns that job instead of queueing the work again, and a second backup is refused while one is active.
+- The LLM cost estimate includes failed answers and the judge's calls.
+- Validating or rejecting an unknown summary returns 404 instead of success.
+
+#### Imports and external sources
+
+- PubtatorNDD finds new publications. The nightly update continued after the last cached page, while new publications appear on the first one, or further down when PubTator indexed them late. The update now checks the whole page window every night.
+- A failed PubTator request no longer empties the publication cache, skips pages for good, or replaces the enrichment snapshot with incomplete numbers.
+- Entities keep their disease when OMIM adds a gene to it. Before, `OMIM:…_1` could silently change to another gene or inheritance. Entities that changed before this release are not corrected; see the new list under Added.
+- An ontology update that would make two entities equal asks for a review instead of failing every time.
+- Force Apply no longer fails for a renamed disease, and diseases of entities that are not public yet are no longer dropped.
+- The list of entities with deprecated OMIM ids no longer fails when one of them has no replacement.
+- A provider that recovers after an outage is used again. Before, one failed test request could block it until the API was restarted.
+- An error answer from gnomAD or ClinVar is no longer cached as "no data". While ClinVar is down, a gene page waits for one failed request instead of three, and the incomplete answer is reused for five minutes.
+- An HGNC update keeps genes that entities use although HGNC withdrew them, keeps known coordinates when Ensembl does not answer, and updates the symbol lookup of the curation comparison at the same time. Entities can be saved while it runs.
+- Curation comparison: MONDO ids from PanelApp are no longer stored as OMIM ids, the syndromic flag from SFARI no longer appears as a disease, and NDD GeneHub keeps its `AR` evidence tier.
+- OMIM names that contain `#` are read completely, and notes in NDDScore releases are no longer lost.
+- A damaged or incomplete download is no longer kept as the newest source file.
+- The clean-up job removes old import files; it looked for names that do not exist.
+
+#### Accounts, mail, logs and backups
+
+- A damaged `.sql.gz` backup is refused before the restore touches the database. Before, the readable part was loaded and the restore reported as successful.
+- The approval pages and the re-review page say so when an e-mail could not be sent, and name the user.
+- Assigning a re-review batch no longer fails after the batch was saved when the e-mail cannot be sent. Before, a second try assigned a second batch.
+- After a restore, jobs that were running or waiting when the backup was made are marked as failed. Before, they blocked new backups for up to 15 minutes, and waiting jobs could start.
+- Two people who save or publish the About page at the same moment no longer get an error.
+- Signing in to an account without an approval decision gives HTTP 401 instead of 500.
+- Only one backup or restore runs at a time; a further request gets HTTP 409.
+- A backup no longer needs memory for the whole database dump, and a failed one leaves no partial file.
+- Bulk approval works again, and approving a user in the edit dialog sends the welcome e-mail with a password.
+- Clearing the ORCID of a second user no longer fails. A name, e-mail address or ORCID that is already taken gives HTTP 400 with an explanation.
+- Deleting a user account keeps the About page versions that person published (migration `059_about_author_fk_and_empty_orcid.sql`).
+- A database outage during sign-in or token refresh gives HTTP 500 instead of "User or password wrong", so it no longer signs users out.
+- The request log stores full paths, and a request without a `User-Agent` header no longer fails after its data has been written.
+- The log page reads one page from the database instead of up to 100,000 rows, and its totals stay correct on later pages.
+- A mail server that does not answer holds up the API for at most 10 seconds.
+- A failed save or publish of the About page is reported as an error.
+- `GET /api/user/<id>/contributions` without a login gives HTTP 401 instead of 500.
+- The restore in the admin area accepts a dump whose views belong to another database account, and a failed restore names the database error.
+- Two backup requests at the same moment no longer start two backups.
+
+#### Database, MCP and deployment
+
+- The 3D structure viewer loads AlphaFold structures in production. The Content-Security-Policy blocked the file and the viewer's worker.
+- MCP search, correlation and network requests no longer miss results that exist. Filters were applied after the row limit.
+- MCP network responses that are shortened to the size budget no longer contain edges without their nodes.
+- Backups can be restored again. The backup container writes values for generated columns, which MySQL rejects, so the restore in the admin area and `make db-restore-latest` stopped partway as soon as the database held background jobs. Both now convert the dump, existing backups included, and refuse an unusable dump before they change anything. **Operators:** a restore by hand needs the same filter (see "Backup and restore safety" in the deployment guide).
+- `make mcp-local-up` works with production dumps.
+- A stopped worker container waits for its current job, also when the signal arrives while the worker is starting. Before, the container exited at once and the job was cut off.
+- A failed first CI job no longer turns the "CI Success" check green while all tests are skipped.
+- An API that stops in the middle of a migration can be restarted without manual SQL. Seven older migrations failed on the second start, and one of them would have added a second published "About" version.
+- The nightly PubTator and ontology jobs refuse an invalid start time instead of queueing jobs without a pause.
+- Links with long table filters no longer fail with an nginx error when they are opened directly.
+- Images and scripts are sent with one `Cache-Control` header instead of two that differ.
+- `make db-restore-latest` keeps the restored views. Before, it replaced two of them with older versions, so the curation comparisons counted inactive entities again and 206 mismatched variation rows became visible.
+- MCP lists approved entities whose disease entry became inactive in an ontology update, as the website does. Before, it reported such genes as having no entity (migration 067).
+
+### Security
+
+#### Curation and re-review
+
+- Reviewers can change only their own drafts and entities assigned to them for re-review, and can submit or refuse only their own assignments. Everything else returns 403. Curators and Administrators are not restricted.
+- A Reviewer without an open re-review of an entity can no longer change the public state of its variation evidence by saving a draft.
+- A review or status body can no longer set approval, live or author fields.
+- Reviewers can no longer add reviews or statuses to entities that are not assigned to them through `POST /api/review/create` and `POST /api/status/create`.
+
+#### Curation and administration pages
+
+- Form drafts in the browser belong to the account that wrote them and are removed after submitting. The next person on a shared computer was offered the previous user's draft.
+- Generated passwords use the browser's cryptographic random source.
+
+#### Search, filters and statistics
+
+- A short search text or a long filter can no longer block the API process for minutes. Filter values were run as regular expressions, and reading a filter took time in proportion to the square of its length. A search term is limited to 500 characters. A URL path is limited to 8192 bytes.
+
+#### Gene pages and charts
+
+- The tooltips of the gene plots and the analysis charts, and the gene search suggestions, escape names from external sources and the database, so markup in them is shown as text.
+
+#### Background jobs and LLM summaries
+
+- Public clustering jobs no longer start LLM generation, which let anonymous visitors spend the Gemini budget and replace published summaries.
+
+#### Accounts, mail, logs and backups
+
+- Container logs no longer contain request bodies, or user names and addresses that are already taken.
+- A password-reset token can no longer be used as a login token, and its fingerprint of the stored password uses HMAC-SHA256 instead of MD5.
+- Administrator accounts cannot be deleted through `DELETE /api/user/delete`, as was already the case for bulk deletion.
+
+### Removed
+
+#### Curation and re-review
+
+- Unused write functions that bypassed the current checks: `services/review-service.R`, `services/status-service.R` and the unused parts of the entity, publication and re-review modules.
+
+#### Curation and administration pages
+
+- Unused curation dialogs and an unused example component.
+
+#### Search, filters and statistics
+
+- The unused `services/search-service.R`.
+
+#### Tables, links and sessions
+
+- Unused frontend code: the old axios service, API clients and types without a caller, the unused SEO module, the old search bar and the dead filters of the panels table.
+
+#### Gene pages and charts
+
+- Unused gene plot components and an unused scrollbar composable.
+
+#### Background jobs and LLM summaries
+
+- `PUT /api/llm/prompts/<type>`, which accepted prompt changes and discarded them.
+
+#### Imports and external sources
+
+- `POST /api/publication/pubtator/update`, which ran the update inside the request. Use `POST /api/publication/pubtator/update/submit`.
+- Unused functions for the OLS, OXO, HGNC and Ensembl web services.
+
+#### Accounts, mail, logs and backups
+
+- Unused account functions, the unused log-file reader and `api/scripts/create_about_content_table.sql`.
+
+#### Database, MCP and deployment
+
+- The unused `app/docker/nginx/prod.conf`, `make verify-gate` with its script, and five redundant database indexes (migration 064).
+- MCP no longer announces cluster validation metrics, which it never returned.
+
 ## [0.39.0] - 2026-11-26
 
 MCP release: the read-only MCP sidecar follows the Genetics Tool Server (GTS) v1 Core rules, checked with [gts-conformance](https://github.com/berntpopp/gts-conformance) v0.3.0. Tool names, parameters and payload fields are unchanged; the payload is now wrapped.

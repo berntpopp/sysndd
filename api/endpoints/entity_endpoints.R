@@ -120,7 +120,10 @@ function(req, res, direct_approval = FALSE) {
           TRUE ~ publication_type
         )
       ) %>%
-      dplyr::select(-gr_check)
+      dplyr::select(-gr_check) %>%
+      # The PMID alone decides the type, so one PMID entered in both lists is
+      # now two equal rows. A review stores each publication once.
+      dplyr::distinct(publication_id, .keep_all = TRUE)
 
     # Insert publications into reference table BEFORE transaction
     # (reference data persists even if entity creation fails)

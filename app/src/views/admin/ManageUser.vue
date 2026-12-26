@@ -18,9 +18,9 @@
           <UserBulkActionToolbar
             :selection-count="selectionCount"
             :busy="bulkActing || isUpdating || isDeleting"
-            @approve="openBulkApprove(getSelectedArray(), users as any)"
-            @assign-role="openBulkRole(getSelectedArray(), users as any)"
-            @delete="openBulkDelete(getSelectedArray(), users as any)"
+            @approve="openBulkApproveDialog"
+            @assign-role="openBulkRoleDialog"
+            @delete="openBulkDeleteDialog"
             @clear="clearSelection"
           />
           <!-- Existing buttons (export, filter) -->
@@ -122,6 +122,7 @@
                   :initial-per-page="perPage"
                   :page-options="pageOptions"
                   :current-page="currentPage"
+                  cursor-paging
                   label="Manage users pagination"
                   per-page-label="Users per page"
                   @page-change="handlePageChange"
@@ -292,6 +293,7 @@
       <UserDeleteConfirmModal
         v-model:visible="isDeleteOpen"
         :user="userToDelete as any"
+        :busy="isDeleting"
         @confirm="onConfirmDelete"
         @cancel="close"
       />
@@ -300,6 +302,7 @@
         v-model:visible="isUpdateOpen"
         v-model:password-change="passwordChange"
         :user="userToUpdate"
+        :busy="isUpdating || isChangingPassword"
         :password-validation="passwordValidation"
         :is-changing-password="isChangingPassword"
         @submit="onSubmitUpdate"
@@ -311,6 +314,7 @@
       <UserBulkApproveModal
         v-model:visible="isBulkApproveOpen"
         :usernames="bulkApproveUsernames"
+        :busy="bulkActing"
         @confirm="onConfirmBulkApprove"
         @cancel="close"
       />
@@ -319,6 +323,7 @@
         v-model:visible="isBulkDeleteOpen"
         v-model:confirm-text="deleteConfirmText"
         :usernames="bulkDeleteUsernames"
+        :busy="bulkActing"
         @confirm="onConfirmBulkDelete"
         @cancel="close"
       />
@@ -327,6 +332,7 @@
         v-model:visible="isBulkRoleOpen"
         v-model:selected-role="bulkRoleSelection"
         :usernames="bulkRoleUsernames"
+        :busy="bulkActing"
         @confirm="onConfirmBulkRole"
         @cancel="close"
       />

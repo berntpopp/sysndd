@@ -173,22 +173,3 @@ export async function getEntityMappings(
   });
   return normalizeDiseaseMappingResponse(raw);
 }
-
-/**
- * GET /api/disease/mappings?disease_ontology_id=<diseaseId>
- *
- * Fetches cross-ontology disease mappings by disease ontology ID (e.g. "OMIM:618524").
- */
-export async function getDiseaseMappings(
-  diseaseId: string,
-  config?: AxiosRequestConfig
-): Promise<DiseaseMappingResponse> {
-  const raw = await apiClient.get<unknown>('/api/disease/mappings', {
-    ...config,
-    params: {
-      ...(config?.params as object | undefined),
-      disease_ontology_id: diseaseId,
-    },
-  });
-  return normalizeDiseaseMappingResponse(raw);
-}

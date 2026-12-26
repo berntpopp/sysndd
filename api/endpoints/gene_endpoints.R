@@ -62,7 +62,11 @@ function(req,
 
   # Derive allowlist from ndd_entity_view; returns NULL on transient DB error
   # (legacy behavior: allowlist disabled, bare-identifier check still applies).
+  # entities_count is computed below, not a view column.
   gene_allowed_cols <- allowed_columns_for_view("ndd_entity_view")
+  if (!is.null(gene_allowed_cols)) {
+    gene_allowed_cols <- c(gene_allowed_cols, "entities_count")
+  }
 
   # Generate sort expression
   sort_exprs <- generate_sort_expressions(sort, unique_id = "symbol",
@@ -74,54 +78,50 @@ function(req,
 
   is_compact <- isTRUE(tolower(as.character(compact[[1]])) %in% c("true", "1", "yes"))
 
-  # The SQL pushdown is only safe for filters made entirely of expressions
-  # that dbplyr can translate. We try-catch the fast path and fall back to
-  # the in-R loop on any translation error.
-  has_text_filter <- length(filter_exprs) > 0L && nzchar(trimws(filter))
+  sort_rows <- function(rows) apply_sort_expressions(rows, sort_exprs)
+  count_entities <- function(rows) {
+    rows %>%
+      group_by(symbol) %>%
+      mutate(entities_count = n()) %>%
+      ungroup()
+  }
 
   ndd_entity_view_lazy <- pool %>%
     tbl("ndd_entity_view") %>%
     arrange(entity_id)
 
-  # Fast path: compact + a text filter present → push the filter to SQL,
-  # then compute entities_count on the (small) filtered set in R. This avoids
-  # the global view collect (~4 200 rows) for lookup-style queries.
-  fast_path_filtered <- NULL
-  if (is_compact && has_text_filter) {
-    fast_path_filtered <- tryCatch(
-      ndd_entity_view_lazy %>%
-        dplyr::filter(!!!rlang::parse_exprs(filter_exprs)) %>%
-        collect() %>%
-        group_by(symbol) %>%
-        mutate(entities_count = n()) %>%
-        ungroup(),
-      error = function(e) {
-        message(sprintf(
-          "[gene-list] SQL filter pushdown failed (%s); falling back to in-R filter",
-          conditionMessage(e)
-        ))
-        NULL
-      }
-    )
-  }
+  # SQL does not know entities_count, neither by name nor as one of the columns
+  # any(...)/all(...) range over.
+  needs_all_columns <- grepl("entities_count|everything", filter_exprs)
 
-  if (!is.null(fast_path_filtered)) {
-    sysndd_db_genes_table <- fast_path_filtered
-    sysndd_db_genes_table_filtered <- fast_path_filtered %>%
-      arrange(!!!rlang::parse_exprs(sort_exprs))
+  if (is_compact && nzchar(filter_exprs) && !needs_all_columns) {
+    # Fast path: push the filter to SQL, then compute entities_count on the
+    # (small) filtered set. This avoids the global view collect (~4 200 rows)
+    # for lookup-style queries.
+    sysndd_db_genes_table <- collect_with_filter_pushdown(
+      ndd_entity_view_lazy, filter_exprs, "gene-list"
+    ) %>%
+      count_entities()
+    sysndd_db_genes_table_filtered <- sort_rows(sysndd_db_genes_table)
+    cursor_source <- ndd_entity_view_lazy
   } else {
     # Default path: collect global view, then group/filter in R. Required for
     # the main /Genes table page where the global fspec drives the
     # filter-dropdown facet counts ("X of Y").
     sysndd_db_genes_table <- ndd_entity_view_lazy %>%
       collect() %>%
-      group_by(symbol) %>%
-      mutate(entities_count = n()) %>%
-      ungroup()
+      count_entities()
     sysndd_db_genes_table_filtered <- sysndd_db_genes_table %>%
-      dplyr::filter(!!!rlang::parse_exprs(filter_exprs)) %>%
-      arrange(!!!rlang::parse_exprs(sort_exprs))
+      apply_filter_expressions(filter_exprs) %>%
+      sort_rows()
+    cursor_source <- sysndd_db_genes_table
   }
+
+  # The table has one row per entity, but a page lists genes.
+  page_after <- resolve_page_after(
+    dplyr::distinct(sysndd_db_genes_table_filtered, symbol, hgnc_id, .keep_all = TRUE),
+    page_after, "symbol", cursor_source, sort_rows, page_size
+  )
 
   # In compact mode the response represents the filtered set, so the fspec
   # must be derived from the filtered tibble — both for the fast-path

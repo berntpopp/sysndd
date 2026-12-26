@@ -85,3 +85,47 @@ test_that("modularity_null_zscore degrades gracefully on a trivial graph", {
   r <- modularity_null_zscore(g, c(1L, 1L, 2L), weights = numeric(0), n_null = 10L)
   expect_true(is.na(r$z))
 })
+
+test_that("knn_similarity_graph links identical profiles whatever their row order", {
+  # Twenty entities share one phenotype profile, so all their distances are 0.
+  set.seed(8)
+  coords <- rbind(matrix(1, nrow = 20, ncol = 3), matrix(rnorm(60, 5), ncol = 3))
+  rownames(coords) <- c(paste0("dup", 1:20), paste0("n", 1:20))
+  g <- knn_similarity_graph(coords, k = 5L, mutual = TRUE)
+  dups <- igraph::induced_subgraph(g, paste0("dup", 1:20))
+  expect_equal(igraph::ecount(dups), choose(20, 2))
+  expect_false(any(igraph::which_loop(g)))
+
+  shuffled <- coords[sample(nrow(coords)), ]
+  g2 <- knn_similarity_graph(shuffled, k = 5L, mutual = TRUE)
+  nm <- rownames(coords)
+  expect_equal(
+    as.matrix(igraph::as_adjacency_matrix(g, attr = "weight"))[nm, nm],
+    as.matrix(igraph::as_adjacency_matrix(g2, attr = "weight"))[nm, nm]
+  )
+})
+
+test_that("knn_similarity_graph keeps exactly the k nearest nodes when no distances tie", {
+  # Position-based selection, correct as long as every distance is distinct.
+  by_position <- function(coords, k, mutual) {
+    dm <- as.matrix(stats::dist(coords))
+    n <- nrow(coords)
+    sigma <- apply(dm, 1, function(r) sort(r)[k + 1L])
+    adj <- matrix(0, n, n)
+    for (i in seq_len(n)) adj[i, order(dm[i, ])[2:(k + 1L)]] <- 1
+    keep <- if (mutual) adj * t(adj) else pmax(adj, t(adj))
+    w <- exp(-(dm^2) / (sigma %o% sigma))
+    w[keep == 0] <- 0
+    diag(w) <- 0
+    w
+  }
+  set.seed(9)
+  coords <- matrix(rnorm(240), ncol = 3, dimnames = list(paste0("n", 1:80), NULL))
+  for (mutual in c(TRUE, FALSE)) {
+    g <- knn_similarity_graph(coords, k = 7L, mutual = mutual)
+    expect_equal(
+      unname(as.matrix(igraph::as_adjacency_matrix(g, attr = "weight"))),
+      unname(by_position(coords, 7L, mutual))
+    )
+  }
+})

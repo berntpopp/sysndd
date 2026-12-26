@@ -16,9 +16,12 @@
     header-class="border-bottom-0 pb-0"
     footer-class="border-top-0 pt-0"
     header-close-label="Close"
-    :busy="loading"
-    @ok="$emit('ok')"
-    @hide="$emit('hide', $event)"
+    :busy="loading || saving"
+    @ok="
+      $event.preventDefault();
+      $emit('ok');
+    "
+    @hide="onHide"
   >
     <template #title>
       <div class="d-flex align-items-center">
@@ -53,14 +56,22 @@
           </span>
         </div>
         <div class="d-flex gap-2">
-          <BButton variant="outline-secondary" @click="cancel()"> Cancel </BButton>
-          <BButton variant="primary" @click="ok()">
-            <i class="bi bi-check-lg me-1" />
+          <BButton variant="outline-secondary" :disabled="saving" @click="cancel()">
+            Cancel
+          </BButton>
+          <BButton variant="primary" :disabled="loading || loadFailed || saving" @click="ok()">
+            <BSpinner v-if="saving" small class="me-1" />
+            <i v-else class="bi bi-check-lg me-1" />
             Save Review
           </BButton>
         </div>
       </div>
     </template>
+
+    <BAlert v-if="loadFailed" :model-value="true" variant="danger">
+      This review could not be loaded, so it cannot be edited. Close this window and try again.
+    </BAlert>
+    <DraftRestoreNotice :draft="draft" label="review" :disabled="saving" />
 
     <div class="bg-light rounded-3 p-3 mb-4">
       <h6 class="text-muted mb-2 small text-uppercase fw-semibold">
@@ -103,7 +114,8 @@
     </h6>
 
     <ReviewEditForm
-      :loading="loading"
+      v-if="!loadFailed"
+      :loading="loading || saving"
       :review-info="reviewInfo"
       :phenotype-options="phenotypeOptions"
       :variation-options="variationOptions"
@@ -125,6 +137,9 @@
 
 <script setup lang="ts">
 import { ref, type PropType } from 'vue';
+import DraftRestoreNotice from '@/views/curate/components/DraftRestoreNotice.vue';
+import type { EditorDraft } from '@/views/curate/composables/useEditorDraft';
+import { holdOpenWhile, type ModalHideEvent } from '@/utils/modalEvents';
 import EntityBadge from '@/components/ui/EntityBadge.vue';
 import GeneBadge from '@/components/ui/GeneBadge.vue';
 import DiseaseBadge from '@/components/ui/DiseaseBadge.vue';
@@ -160,9 +175,15 @@ export interface TreeOption {
   [key: string]: unknown;
 }
 
-defineProps({
+const props = defineProps({
   modalId: { type: String, default: 'review-modal' },
   loading: { type: Boolean, default: false },
+  /** The row could not be loaded: the form is replaced by a message. */
+  loadFailed: { type: Boolean, default: false },
+  /** True while the save runs: the modal cannot be submitted again or closed. */
+  saving: { type: Boolean, default: false },
+  /** Unsaved text of an earlier session. */
+  draft: { type: Object as PropType<EditorDraft | null>, default: null },
   reviewInfo: { type: Object as PropType<ReviewInfoShape>, required: true },
   entityInfo: { type: Object as PropType<EntityInfoShape>, required: true },
   phenotypeOptions: { type: Array as PropType<TreeOption[]>, default: () => [] },
@@ -183,9 +204,9 @@ defineProps({
   tagValidator: { type: Function as PropType<(tag: string) => boolean>, required: true },
 });
 
-defineEmits<{
+const emit = defineEmits<{
   (e: 'ok'): void;
-  (e: 'hide', event: unknown): void;
+  (e: 'hide', event: ModalHideEvent): void;
   (e: 'update:reviewInfo', value: ReviewInfoShape): void;
   (e: 'update:selectPhenotype', value: string[]): void;
   (e: 'update:selectVariation', value: string[]): void;
@@ -195,6 +216,17 @@ defineEmits<{
 
 // See EditStatusModal for rationale; parent calls `.show()`/`.hide()` through
 // the wrapper's template ref.
+/**
+ * Forwards only a hide that would really close the modal. A click on Save also
+ * ends in a `hide` (trigger "ok"), but the parent closes the modal itself once
+ * the save has succeeded.
+ */
+function onHide(event: ModalHideEvent): void {
+  holdOpenWhile(props.saving, event);
+  if (props.saving || event.trigger === 'ok') return;
+  emit('hide', event);
+}
+
 const modalRef = ref<{ show?: () => void; hide?: () => void } | null>(null);
 defineExpose({
   show: (): void => modalRef.value?.show?.(),

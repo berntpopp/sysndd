@@ -28,11 +28,15 @@ import {
   type AvailableReReviewEntity,
   type RecalculateBatchRequest,
 } from '@/api/re_review';
+import { extractApiErrorMessage } from '@/utils/api-errors';
+import { unwrapScalar } from '@/utils/apiUtils';
+import { mailFailed } from '@/utils/mailNotice';
 import { listUsersByRole } from '@/api/user';
 import { listStatusCategories, type StatusCategoryRow } from '@/api/list';
 import { useUiStore } from '@/stores/ui';
 import {
   filterReReviewBatches,
+  normalizeReReviewBatch,
   sortReReviewBatches,
   type ReReviewBatchRow,
   type ReReviewAssignmentFilter,
@@ -69,13 +73,6 @@ export interface RecalculateCriteria {
 export interface UseManageReReviewDeps {
   onToast: (...args: unknown[]) => void;
   announce: (message: string, politeness?: 'polite' | 'assertive') => void;
-}
-
-/** Pull `response.data.message` off an unknown (axios) error, strict-safely. */
-function errorMessage(error: unknown, fallback: string): string {
-  const message = (error as { response?: { data?: { message?: string } } })?.response?.data
-    ?.message;
-  return message || fallback;
 }
 
 export function useManageReReview(deps: UseManageReReviewDeps) {
@@ -129,6 +126,7 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
     status_filter: null,
     batch_size: 20,
   });
+  const isReassigning = ref(false);
   const isRecalculating = ref(false);
 
   // Status options for the recalculate modal
@@ -217,7 +215,7 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
     try {
       const data: unknown = await getAssignmentTable();
       if (Array.isArray(data)) {
-        items_ReReviewTable.value = data as ReReviewBatchRow[];
+        items_ReReviewTable.value = (data as ReReviewBatchRow[]).map(normalizeReReviewBatch);
         totalRows.value = data.length;
       } else if (
         data &&
@@ -228,7 +226,7 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
           data: ReReviewBatchRow[];
           meta?: Array<{ totalItems?: number }>;
         };
-        items_ReReviewTable.value = paginated.data;
+        items_ReReviewTable.value = paginated.data.map(normalizeReReviewBatch);
         totalRows.value = paginated.meta?.[0]?.totalItems || paginated.data.length;
       } else {
         console.error('Unexpected re-review table response format:', data);
@@ -262,8 +260,8 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
       previewBoundaryGene.value = null;
       previewGeneCount.value = 0;
       previewEntityCount.value = 0;
-    } catch (_e) {
-      onToast('Failed to load available entities', 'Error', 'danger');
+    } catch (e) {
+      onToast(e, 'Failed to load available entities', 'danger');
     } finally {
       isLoadingEntities.value = false;
     }
@@ -322,9 +320,17 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
   // -------------------------------------------------------------------------
   async function handleNewBatchAssignment(): Promise<void> {
     try {
-      await assignReReviewBatch({ user_id: user_id_assignment.value });
-      onToast('New batch assigned successfully.', 'Success', 'success');
-      announce('New batch assigned successfully');
+      const result = await assignReReviewBatch({ user_id: user_id_assignment.value });
+      if (mailFailed(result)) {
+        const message =
+          `Batch ${unwrapScalar(result.batch_number)} is assigned, but no email could be sent to ` +
+          `${unwrapScalar(result.user_name) ?? 'the user'}. Please tell them yourself; do not assign it again.`;
+        onToast(message, 'Email not sent', 'warning', false);
+        announce(message, 'assertive');
+      } else {
+        onToast('New batch assigned successfully.', 'Success', 'success');
+        announce('New batch assigned successfully');
+      }
     } catch (e) {
       onToast(e, 'Error', 'danger');
       announce('Failed to assign batch', 'assertive');
@@ -401,7 +407,7 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
       loadReReviewTableData();
       loadAvailableEntities();
     } catch (e) {
-      onToast(errorMessage(e, 'Assignment failed'), 'Error', 'danger');
+      onToast(extractApiErrorMessage(e, 'Assignment failed'), 'Error', 'danger');
       announce('Failed to assign entities', 'assertive');
     } finally {
       isAssigningEntities.value = false;
@@ -422,7 +428,9 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
       onToast('Please select a user', 'Validation', 'warning');
       return;
     }
+    if (isReassigning.value) return;
 
+    isReassigning.value = true;
     try {
       await reassignReReviewBatch({
         re_review_batch: reassignBatchId.value as number,
@@ -433,8 +441,10 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
       reassignModalShow.value = false;
       loadReReviewTableData();
     } catch (e) {
-      onToast(errorMessage(e, 'Reassignment failed'), 'Error', 'danger');
+      onToast(extractApiErrorMessage(e, 'Reassignment failed'), 'Error', 'danger');
       announce('Failed to reassign batch', 'assertive');
+    } finally {
+      isReassigning.value = false;
     }
   }
 
@@ -454,6 +464,7 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
   }
 
   async function handleBatchRecalculation(): Promise<void> {
+    if (isRecalculating.value) return;
     isRecalculating.value = true;
     try {
       const payload: RecalculateBatchRequest = {
@@ -483,7 +494,7 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
       loadReReviewTableData();
       loadAvailableEntities();
     } catch (e) {
-      onToast(errorMessage(e, 'Recalculation failed'), 'Error', 'danger');
+      onToast(extractApiErrorMessage(e, 'Recalculation failed'), 'Error', 'danger');
       announce('Failed to recalculate batch', 'assertive');
     } finally {
       isRecalculating.value = false;
@@ -522,6 +533,7 @@ export function useManageReReview(deps: UseManageReReviewDeps) {
     recalculateModalShow,
     recalculateBatchId,
     recalculateCriteria,
+    isReassigning,
     isRecalculating,
     status_options,
     // derived

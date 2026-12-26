@@ -36,6 +36,13 @@ export const reReviewTableFields: ReReviewTableField[] = [
     thStyle: { width: '80px' },
   },
   {
+    key: 'batch_name',
+    label: 'Name',
+    sortable: true,
+    class: 'text-start',
+    thStyle: { minWidth: '120px' },
+  },
+  {
     key: 're_review_review_saved',
     label: 'Saved',
     sortable: true,

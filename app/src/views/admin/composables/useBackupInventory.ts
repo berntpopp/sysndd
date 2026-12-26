@@ -1,6 +1,7 @@
 // app/src/views/admin/composables/useBackupInventory.ts
 import { ref, computed, watch } from 'vue';
 import { listBackups, downloadBackup as downloadBackupFile } from '@/api/backup';
+import { unwrapScalar } from '@/api/client';
 import { extractApiErrorMessage } from '@/utils/api-errors';
 import { formatDateTime, isMissing, useDelayedFlag } from '../adminDisplay';
 
@@ -24,13 +25,6 @@ export interface BackupMeta {
 
 export interface UseBackupInventoryOptions {
   onToast?: ReturnType<typeof import('@/composables/useToast').default>['makeToast'];
-}
-
-/**
- * Unwrap R/Plumber array values (scalars arrive as single-element arrays).
- */
-function unwrapValue<T>(val: T | T[]): T {
-  return Array.isArray(val) && val.length === 1 ? val[0] : (val as T);
 }
 
 /**
@@ -231,13 +225,13 @@ export function useBackupInventory(options: UseBackupInventoryOptions = {}) {
       if (data && Array.isArray(data.data)) {
         backups.value = (data.data as unknown as Record<string, unknown>[]).map(
           (backup: Record<string, unknown>) => ({
-            filename: unwrapValue(backup.filename) as string,
-            size_bytes: Number(unwrapValue(backup.size_bytes)) || 0,
-            created_at: unwrapValue(backup.created_at) as string,
+            filename: unwrapScalar(backup.filename) as string,
+            size_bytes: Number(unwrapScalar(backup.size_bytes)) || 0,
+            created_at: unwrapScalar(backup.created_at) as string,
             // A missing count ("NA" or null) stays null so no "NaN tables" chip renders.
             table_count: isMissing(backup.table_count)
               ? null
-              : Number(unwrapValue(backup.table_count)),
+              : Number(unwrapScalar(backup.table_count)),
           })
         );
       } else {
@@ -247,8 +241,8 @@ export function useBackupInventory(options: UseBackupInventoryOptions = {}) {
       // Update meta
       if (data && data.meta) {
         meta.value = {
-          total_count: Number(unwrapValue(data.meta.total_count)) || 0,
-          total_size_bytes: Number(unwrapValue(data.meta.total_size_bytes)) || 0,
+          total_count: Number(unwrapScalar(data.meta.total_count)) || 0,
+          total_size_bytes: Number(unwrapScalar(data.meta.total_size_bytes)) || 0,
         };
       }
     } catch (error) {

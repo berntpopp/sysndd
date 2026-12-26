@@ -167,11 +167,8 @@ gen_string_clust_obj <- function(
     NULL
   }
 ) {
-  # Caching is handled by the memoise wrapper (gen_string_clust_obj_mem)
-  # backed by cachem::cache_disk with Inf TTL. No file-based cache needed.
-
-  # Get cached STRINGdb instance (singleton avoids repeated version API calls)
-  string_db <- get_string_db(score_threshold)
+  # Caching is handled by the memoise wrapper (gen_string_clust_obj_mem), backed by a
+  # disk cache whose entries expire after 24 hours (bootstrap/init_cache.R).
 
   # Load gene table from database and filter to input HGNC list
   # If string_id_table is provided (for daemon context), use it; otherwise fetch from pool
@@ -250,7 +247,7 @@ gen_string_clust_obj <- function(
   # Early return if no clusters were formed (no STRING interactions for input genes)
   if (length(clusters_list) == 0) {
     # Clean up and return empty tibble with expected column structure
-    rm(string_db, subgraph, cluster_result, clusters_list)
+    rm(subgraph, cluster_result, clusters_list)
     gc(verbose = FALSE)
     empty <- tibble(
       cluster = integer(),
@@ -278,7 +275,10 @@ gen_string_clust_obj <- function(
       if (nrow(.) > 0) {
         rowwise(.) %>%
           mutate(cluster_size = nrow(identifiers)) %>%
-          dplyr::filter(cluster_size >= min_size) %>%
+          # Count graph nodes, as validate_functional_clusters() does. One protein can
+          # map to two HGNC ids, so counting joined rows would serve a community the
+          # validator dropped, and the coherence gate would refuse to publish.
+          dplyr::filter(dplyr::n_distinct(identifiers$STRING_id) >= min_size) %>%
           dplyr::select(cluster, cluster_size, identifiers, hash_filter)
       } else {
         dplyr::select(., cluster, cluster_size = integer(), identifiers, hash_filter)
@@ -312,6 +312,7 @@ gen_string_clust_obj <- function(
           resolution = resolution,
           subcluster = FALSE,
           parent = cluster,
+          enrichment = enrichment,
           algorithm = algorithm,
           string_id_table = string_id_table,
           score_threshold = score_threshold
@@ -343,7 +344,7 @@ gen_string_clust_obj <- function(
 
   # Memory cleanup before returning
   # Remove large intermediate objects to help gc()
-  rm(string_db, subgraph, cluster_result, clusters_list)
+  rm(subgraph, cluster_result, clusters_list)
   gc(verbose = FALSE)
 
   # #514: channel provenance travels with the membership tibble (survives the RDS
@@ -377,6 +378,19 @@ gen_string_enrich_tib <- function(hgnc_list) {
 }
 
 
+#' Gene list in the one order every functional clustering call uses.
+#'
+#' The partition does not depend on the order (the graph is built from the id table),
+#' but the memoise key does. Sorting lets the snapshot builder, the network and the
+#' cluster summaries share one cached clustering instead of each running its own.
+#' @return character vector, unique and sorted byte-wise.
+#' @export
+canonical_clustering_genes <- function(hgnc_ids) {
+  hgnc_ids <- unique(as.character(hgnc_ids))
+  sort(hgnc_ids[!is.na(hgnc_ids)], method = "radix")
+}
+
+
 generate_ndd_hgnc_ids <- function() {
   pool %>%
     dplyr::tbl("ndd_entity_view") %>%
@@ -391,7 +405,7 @@ generate_ndd_hgnc_ids <- function() {
 generate_functional_clusters <- function(algorithm = "leiden") {
   genes_from_entity_table <- generate_ndd_hgnc_ids()
   gen_string_clust_obj_mem(
-    genes_from_entity_table$hgnc_id,
+    canonical_clustering_genes(genes_from_entity_table$hgnc_id),
     algorithm = algorithm
   )
 }

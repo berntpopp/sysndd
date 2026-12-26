@@ -17,8 +17,9 @@
 
 #' PUT /admin/update_ontology_async body.
 #'
-#' Pre-fetches the tables the daemon worker cannot reach directly, then
-#' submits (or returns the existing) `omim_update` durable job.
+#' Submits (or returns the existing) `omim_update` durable job. The job carries
+#' only the lookup lists; the worker reads the current ontology set and the
+#' entities itself, so it never decides on data as old as the queue.
 #'
 #' @export
 svc_admin_ontology_update_async <- function(req, res, pool,
@@ -34,18 +35,6 @@ svc_admin_ontology_update_async <- function(req, res, pool,
     dplyr::select(hgnc_id, symbol) %>%
     collect()
 
-  ndd_entity_view <- pool %>%
-    tbl("ndd_entity_view") %>%
-    collect()
-
-  disease_ontology_set_current <- pool %>%
-    tbl("disease_ontology_set") %>%
-    collect()
-
-  ndd_entity <- pool %>%
-    tbl("ndd_entity") %>%
-    collect()
-
   dup_check <- duplicate_check_fn("omim_update", list())
   if (dup_check$duplicate) {
     return(list(
@@ -59,11 +48,9 @@ svc_admin_ontology_update_async <- function(req, res, pool,
     operation = "omim_update",
     params = list(
       mode_of_inheritance_list = mode_of_inheritance_list,
-      non_alt_loci_set = non_alt_loci_set,
-      ndd_entity_view = ndd_entity_view,
-      disease_ontology_set_current = disease_ontology_set_current,
-      ndd_entity = ndd_entity
-    )
+      non_alt_loci_set = non_alt_loci_set
+    ),
+    submitted_by = req$user_id
   )
 
   res$status <- 202
@@ -144,88 +131,29 @@ svc_admin_force_apply_ontology_prepare <- function(req, res, blocked_job_id, ass
 
   requesting_user_id <- if (!is.null(assigned_user_id)) assigned_user_id else req$user_id
 
-  ndd_entity_view <- pool %>%
-    tbl("ndd_entity_view") %>%
-    collect()
-
-  disease_ontology_set_current <- pool %>%
-    tbl("disease_ontology_set") %>%
-    collect()
-
   list(
     early_return = NULL,
     params = list(
       csv_path = csv_path,
       auto_fixes_raw = job_result$auto_fixes,
       critical_entities_raw = job_result$critical_entities,
-      disease_ontology_set_current = disease_ontology_set_current,
-      ndd_entity_view = ndd_entity_view,
       requesting_user_id = requesting_user_id
     )
-  )
-}
-
-#' PUT /admin/update_hgnc_data body.
-#'
-#' Downloads + processes HGNC data, then atomically replaces
-#' `non_alt_loci_set` inside a transaction with FK checks disabled for the
-#' bulk delete+reinsert.
-#'
-#' @export
-svc_admin_hgnc_update <- function(req, res,
-                                   fetch_hgnc_fn = update_process_hgnc_data,
-                                   transaction_fn = db_with_transaction,
-                                   fk_guard_fn = metadata_with_foreign_key_checks_disabled,
-                                   execute_fn = db_execute_statement) {
-  hgnc_data <- fetch_hgnc_fn()
-
-  tryCatch(
-    {
-      transaction_fn(function(txn_conn) {
-        fk_guard_fn(txn_conn, function() {
-          execute_fn("DELETE FROM non_alt_loci_set", conn = txn_conn)
-
-          if (nrow(hgnc_data) > 0) {
-            cols <- names(hgnc_data)
-            # Quote column names with backticks for MySQL (handles special chars like hyphens)
-            quoted_cols <- paste0("`", cols, "`")
-            placeholders <- paste(rep("?", length(cols)), collapse = ", ")
-            sql <- sprintf(
-              "INSERT INTO non_alt_loci_set (%s) VALUES (%s)",
-              paste(quoted_cols, collapse = ", "), placeholders
-            )
-            for (i in seq_len(nrow(hgnc_data))) {
-              row_values <- unname(as.list(hgnc_data[i, ]))
-              execute_fn(sql, row_values, conn = txn_conn)
-            }
-          }
-        })
-      })
-
-      list(status = "Success", message = "HGNC data update process completed.")
-    },
-    error = function(e) {
-      res$status <- 500
-      list(
-        error = "An error occurred during the HGNC update process. Transaction rolled back.",
-        details = e$message
-      )
-    }
   )
 }
 
 #' GET /admin/deprecated_entities body.
 #'
 #' Cross-references the latest mim2gene.txt "moved/removed" MIM numbers
-#' against curated entities, enriching hits with MONDO deprecation info from
-#' EBI OLS4.
+#' against curated entities, enriching hits with what the local MONDO index knows
+#' about the disease and its replacement.
 #'
 #' @export
 svc_admin_deprecated_entities <- function(req, res, pool, data_dir = "data/",
                                            mim2gene_fn = parse_mim2gene,
                                            deprecated_mims_fn = get_deprecated_mim_numbers,
                                            check_entities_fn = check_entities_for_deprecation,
-                                           mondo_info_fn = ols_get_deprecated_omim_info_batch) {
+                                           mondo_info_fn = disease_mapping_deprecated_omim_info) {
   mim2gene_files <- list.files(data_dir, pattern = "^mim2gene\\..*\\.txt$", full.names = TRUE)
 
   if (length(mim2gene_files) == 0) {
@@ -273,10 +201,9 @@ svc_admin_deprecated_entities <- function(req, res, pool, data_dir = "data/",
         ))
       }
 
-      unique_omim_ids <- unique(affected$disease_ontology_id)
-      mondo_info_map <- mondo_info_fn(unique_omim_ids)
-
-      affected_enriched <- svc_admin_enrich_deprecated_entities(affected, mondo_info_map)
+      affected_enriched <- svc_admin_enrich_deprecated_entities(
+        affected, mondo_info_fn(pool, unique(affected$disease_ontology_id))
+      )
 
       affected_list <- affected_enriched %>%
         as.list() %>%
@@ -300,39 +227,14 @@ svc_admin_deprecated_entities <- function(req, res, pool, data_dir = "data/",
   )
 }
 
-#' Enrich affected-entity rows with per-OMIM-ID MONDO deprecation info.
+#' Add the MONDO columns to the affected-entity rows (NA where MONDO has none).
+#'
+#' @param affected Rows of `check_entities_for_deprecation()`.
+#' @param mondo_info Data frame of `disease_mapping_deprecated_omim_info()`.
 #' @keywords internal
-svc_admin_enrich_deprecated_entities <- function(affected, mondo_info_map) {
+svc_admin_enrich_deprecated_entities <- function(affected, mondo_info) {
   affected %>%
-    {
-      # Guard rowwise operations against empty tibble
-      if (nrow(.) > 0) {
-        dplyr::rowwise(.) %>%
-          dplyr::mutate(
-            mondo_info = list(mondo_info_map[[disease_ontology_id]]),
-            mondo_id = if (!is.null(mondo_info)) mondo_info$mondo_id else NA_character_,
-            mondo_label = if (!is.null(mondo_info)) mondo_info$mondo_label else NA_character_,
-            deprecation_reason = if (!is.null(mondo_info)) mondo_info$deprecation_reason else NA_character_,
-            replacement_mondo_id = if (!is.null(mondo_info)) mondo_info$replacement_mondo_id else NA_character_,
-            replacement_mondo_label = if (!is.null(mondo_info)) {
-              mondo_info$replacement_mondo_label
-            } else {
-              NA_character_
-            },
-            replacement_omim_id = if (!is.null(mondo_info)) mondo_info$replacement_omim_id else NA_character_
-          ) %>%
-          dplyr::ungroup()
-      } else {
-        dplyr::mutate(.,
-          mondo_id = NA_character_,
-          mondo_label = NA_character_,
-          deprecation_reason = NA_character_,
-          replacement_mondo_id = NA_character_,
-          replacement_mondo_label = NA_character_,
-          replacement_omim_id = NA_character_
-        )
-      }
-    } %>%
+    dplyr::left_join(mondo_info, by = "disease_ontology_id") %>%
     dplyr::select(
       entity_id,
       symbol,

@@ -149,7 +149,8 @@ test_that("generate_and_validate_with_judge returns success=FALSE when generatio
   expect_type(result, "list")
   expect_false(result$success)
   expect_true("error" %in% names(result) || "validation_status" %in% names(result))
-  expect_equal(result$validation_status, "rejected")
+  # Not "rejected": no judge has seen a summary.
+  expect_equal(result$validation_status, "generation_failed")
 })
 
 test_that("generate_and_validate_with_judge maps verdicts to validation_status correctly", {
@@ -221,44 +222,6 @@ test_that("generate_and_validate_with_judge result contains judge_result", {
     expect_true("judge_result" %in% names(result))
     expect_true("verdict" %in% names(result$judge_result))
     expect_true("reasoning" %in% names(result$judge_result))
-  }
-})
-
-
-# Tests for update_validation_status()
-test_that("update_validation_status rejects invalid validation_status values", {
-  skip_if_no_db()
-
-  result <- update_validation_status(cache_id = 999999, validation_status = "invalid_status")
-
-  expect_false(result)
-})
-
-test_that("update_validation_status returns FALSE for invalid status", {
-  skip_if_no_db()
-
-  result <- update_validation_status(cache_id = 1, validation_status = "not_a_real_status")
-
-  expect_false(result)
-})
-
-test_that("update_validation_status accepts valid status values", {
-  skip_if_no_db()
-
-  valid_statuses <- c("pending", "validated", "rejected")
-
-  for (status in valid_statuses) {
-    # This will attempt to update a non-existent cache_id, but the validation should pass
-    # The function will return TRUE if the SQL executes (even if no rows affected)
-    # We're testing the input validation here
-    result <- tryCatch({
-      update_validation_status(cache_id = 999999, validation_status = status)
-    }, error = function(e) {
-      FALSE
-    })
-
-    # Should not error on valid status
-    expect_type(result, "logical")
   }
 })
 

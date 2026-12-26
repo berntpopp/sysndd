@@ -163,125 +163,9 @@ svc_publication_pubtator_cache_status <- function(res, query,
     cache_date = as.character(cached$query_date[1]),
     estimated_fetch_time_minutes = round(pages_remaining * 2.5 / 60, 1),
     message = if (pages_remaining == 0) {
-      "Cache is complete. Use clear_old=true to refresh."
+      "Cache is complete. An update adds newer publications; clear_old=true rebuilds the cache."
     } else {
-      paste0("Soft update will fetch ", pages_remaining, " new pages.")
-    }
-  )
-}
-
-#' Count publications/annotations captured by a PubTator update.
-#'
-#' Separated from [svc_publication_pubtator_update()] so the surrounding
-#' response shaping is host-testable with a fixed count pair.
-#'
-#' @param query_id The `pubtator_query_cache` query_id to count for.
-#' @param pool_obj A dbplyr-capable pool/connection.
-#' @return List with `search_count` and `annotation_count`.
-#' @export
-svc_publication_pubtator_update_counts <- function(query_id, pool_obj = pool) {
-  search_count <- pool_obj %>%
-    dplyr::tbl("pubtator_search_cache") %>%
-    dplyr::filter(query_id == !!query_id) %>%
-    dplyr::count() %>%
-    dplyr::collect() %>%
-    dplyr::pull(n)
-
-  search_ids_tbl <- pool_obj %>%
-    dplyr::tbl("pubtator_search_cache") %>%
-    dplyr::filter(query_id == !!query_id) %>%
-    dplyr::select(search_id)
-
-  annotation_count <- pool_obj %>%
-    dplyr::tbl("pubtator_annotation_cache") %>%
-    dplyr::inner_join(search_ids_tbl, by = "search_id") %>%
-    dplyr::count() %>%
-    dplyr::collect() %>%
-    dplyr::pull(n)
-
-  list(search_count = search_count, annotation_count = annotation_count)
-}
-
-#' Trigger a synchronous PubTator search/store (`POST /pubtator/update`, Administrator).
-#'
-#' The `query == ""` 400 check and `require_role()` stay in the endpoint shell.
-#'
-#' @param req,res Plumber request/response.
-#' @param query The search query for PubTator.
-#' @param max_pages Maximum pages to fetch.
-#' @param clear_old Hard update - clear existing cache first.
-#' @param update_fn Injectable updater (default [pubtator_db_update()]).
-#' @param query_fn Injectable query function (default [db_execute_query()]).
-#' @param counts_fn Injectable post-update counter (default [svc_publication_pubtator_update_counts()]).
-#' @return List with query_id, cache info, and statistics.
-#' @export
-svc_publication_pubtator_update <- function(req, res, query,
-                                             max_pages = 10, clear_old = FALSE,
-                                             update_fn = pubtator_db_update,
-                                             query_fn = db_execute_query,
-                                             counts_fn = svc_publication_pubtator_update_counts) {
-  start_time <- Sys.time()
-  max_pages <- as.integer(max_pages)
-  clear_old <- as.logical(clear_old)
-  log_info("PubTator update requested: query='{query}', max_pages={max_pages}, clear_old={clear_old}")
-
-  q_hash <- generate_query_hash(query)
-  cached_before <- query_fn(
-    "SELECT query_id, queried_page_number FROM pubtator_query_cache WHERE query_hash = ?",
-    list(q_hash)
-  )
-  pages_before <- if (nrow(cached_before) > 0) cached_before$queried_page_number[1] else 0
-
-  tryCatch({
-      query_id <- update_fn(
-        query = query,
-        max_pages = max_pages,
-        do_full_update = clear_old
-      )
-      end_time <- Sys.time()
-      execution_time <- round(as.numeric(difftime(end_time, start_time, units = "secs")), 2)
-      if (is.null(query_id)) {
-        return(list(
-          success = FALSE,
-          message = "No results found or error occurred",
-          execution_time = paste0(execution_time, " secs")
-        ))
-      }
-
-      cached_after <- query_fn(
-        "SELECT queried_page_number, total_page_number FROM pubtator_query_cache WHERE query_id = ?",
-        list(query_id)
-      )
-      pages_after <- cached_after$queried_page_number[1]
-      total_pages <- cached_after$total_page_number[1]
-      pages_fetched <- if (clear_old) pages_after else max(0, pages_after - pages_before)
-      cache_hit <- pages_fetched == 0
-      counts <- counts_fn(query_id)
-
-      list(
-        success = TRUE,
-        query_id = query_id,
-        query = query,
-        update_type = if (clear_old) "hard" else "soft",
-        cache_hit = cache_hit,
-        pages_fetched = pages_fetched,
-        pages_cached_total = pages_after,
-        pages_available = total_pages,
-        publications_count = counts$search_count,
-        annotations_count = counts$annotation_count,
-        execution_time = paste0(execution_time, " secs"),
-        message = if (cache_hit) {
-          paste0("Cache hit - already have ", pages_after, " pages. Use clear_old=true for hard refresh.")
-        } else {
-          paste0("Fetched ", pages_fetched, " new pages (", pages_fetched * 10, " publications). ",
-                 "Total cached: ", pages_after, "/", total_pages, " pages.")
-        }
-      )
-    },
-    error = function(e) {
-      log_error("PubTator update failed: {e$message}")
-      res$status <- 500
-      list(success = FALSE, error = e$message)
+      paste0("An update adds newer publications and up to ", pages_remaining, " older pages.")
     }
   )
 }
@@ -290,46 +174,45 @@ svc_publication_pubtator_update <- function(req, res, query,
 #'
 #' `require_role()`, the `query == ""` 400 check, and the duplicate-job 409
 #' short-circuit (`check_duplicate_job()`) all stay in the endpoint shell;
-#' this covers job creation and the capacity-503 / accepted-202 response.
+#' this covers job creation and the accepted-202 response.
 #'
 #' @param req,res Plumber request/response.
 #' @param query The search query for PubTator.
 #' @param max_pages Maximum pages to fetch (already coerced to integer).
 #' @param clear_old Hard update flag (already coerced to logical).
 #' @param q_hash Precomputed query hash (from the shell's duplicate check).
-#' @param submit_fn Injectable job submitter (default [create_job()]).
-#' @return List with job_id/status/etc (202), or the capacity error body (503).
+#' @param submit_fn Injectable job submitter (default [async_job_service_submit()]).
+#' @return List with job_id/status/etc (202).
 #' @export
 svc_publication_pubtator_update_submit <- function(req, res, query, max_pages, clear_old, q_hash,
-                                                     submit_fn = create_job) {
-  result <- submit_fn(
-    operation = "pubtator_update",
-    params = list(
+                                                     submit_fn = async_job_service_submit) {
+  submitted <- submit_fn(
+    job_type = "pubtator_update",
+    request_payload = list(
       query = query,
       max_pages = max_pages,
       clear_old = clear_old,
       query_hash = q_hash
-    )
+    ),
+    # Must equal what the endpoint's duplicate check looks for. The page limit is
+    # not part of it: a second run of the same query repeats the same pages.
+    hash_payload = list(query_hash = q_hash, clear_old = clear_old),
+    submitted_by = req$user_id
   )
-
-  if (!is.null(result$error)) {
-    res$status <- 503
-    res$setHeader("Retry-After", as.character(result$retry_after))
-    return(result)
-  }
+  job_id <- submitted$job$job_id[[1]]
 
   res$status <- 202
-  res$setHeader("Location", paste0("/api/jobs/", result$job_id, "/status"))
+  res$setHeader("Location", paste0("/api/jobs/", job_id, "/status"))
   res$setHeader("Retry-After", "5")
   estimated_seconds <- round(max_pages * 2.5)
 
   list(
-    job_id = result$job_id,
-    status = result$status,
+    job_id = job_id,
+    status = "accepted",
     query = query,
     max_pages = max_pages,
     estimated_seconds = estimated_seconds,
-    status_url = paste0("/api/jobs/", result$job_id, "/status")
+    status_url = paste0("/api/jobs/", job_id, "/status")
   )
 }
 

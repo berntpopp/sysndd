@@ -8,9 +8,11 @@
 --
 -- It provisions minimal, self-contained fixture rows AND replaces the heavy
 -- production read views with simplified equivalents so the small fixture
--- surfaces through the app. It is synthetic UI fixture data and must never be
--- referenced from production migrations or imported into production data
--- preparation paths.
+-- surfaces through the app. Every replaced view must keep the columns and the
+-- visibility rules of the migrated view
+-- (api/tests/testthat/test-integration-playwright-fixture-views.R). It is
+-- synthetic UI fixture data and must never be referenced from production
+-- migrations or imported into production data preparation paths.
 
 INSERT INTO `non_alt_loci_set` (
   `hgnc_id`,
@@ -286,6 +288,40 @@ ON DUPLICATE KEY UPDATE
   `Publication_date` = VALUES(`Publication_date`),
   `Journal_abbreviation` = VALUES(`Journal_abbreviation`),
   `Journal` = VALUES(`Journal`);
+
+-- Remove what earlier runs added, so that re-seeding restores the baseline.
+--
+-- An edit of an approved review or status is stored as a new pending row, so
+-- every save in a spec adds a row to entity 123 that the upserts below cannot
+-- undo, and `entity.create.spec.ts` adds whole entities. This block owns entity
+-- 123 and every entity entered by a `pw_*` user.
+DROP TEMPORARY TABLE IF EXISTS `pw_residue_entity`;
+CREATE TEMPORARY TABLE `pw_residue_entity` AS
+  SELECT `entity_id` FROM `ndd_entity`
+  WHERE `entity_id` <> 123
+    AND `entry_user_id` IN (SELECT `user_id` FROM `user` WHERE `user_name` LIKE 'pw\_%');
+DROP TEMPORARY TABLE IF EXISTS `pw_residue_review`;
+CREATE TEMPORARY TABLE `pw_residue_review` AS
+  SELECT `review_id` FROM `ndd_entity_review`
+  WHERE (`entity_id` = 123 AND `review_id` <> 123)
+     OR `entity_id` IN (SELECT `entity_id` FROM `pw_residue_entity`);
+DELETE FROM `ndd_review_phenotype_connect`
+  WHERE `review_id` IN (SELECT `review_id` FROM `pw_residue_review`);
+DELETE FROM `ndd_review_variation_ontology_connect`
+  WHERE `review_id` IN (SELECT `review_id` FROM `pw_residue_review`);
+DELETE FROM `ndd_review_publication_join`
+  WHERE `review_id` IN (SELECT `review_id` FROM `pw_residue_review`);
+DELETE FROM `ndd_entity_review`
+  WHERE `review_id` IN (SELECT `review_id` FROM `pw_residue_review`);
+DELETE FROM `ndd_entity_status`
+  WHERE (`entity_id` = 123 AND `status_id` <> 123)
+     OR `entity_id` IN (SELECT `entity_id` FROM `pw_residue_entity`);
+DELETE FROM `re_review_entity_connect`
+  WHERE `entity_id` IN (SELECT `entity_id` FROM `pw_residue_entity`);
+DELETE FROM `ndd_entity`
+  WHERE `entity_id` IN (SELECT `entity_id` FROM `pw_residue_entity`);
+DROP TEMPORARY TABLE `pw_residue_review`;
+DROP TEMPORARY TABLE `pw_residue_entity`;
 
 INSERT INTO `ndd_entity` (
   `entity_id`,
@@ -723,6 +759,11 @@ SELECT
   e.`ndd_phenotype`,
   b.`word_english` AS `ndd_phenotype_word`,
   e.`entry_date`,
+  GREATEST(
+    e.`entry_date`,
+    s.`status_date`,
+    COALESCE(r.`review_date`, e.`entry_date`)
+  ) AS `last_update`,
   c.`category`,
   c.`category_id`
 FROM `ndd_entity` e
@@ -738,6 +779,13 @@ JOIN `ndd_entity_status_categories_list` c
   ON s.`category_id` = c.`category_id`
 JOIN `boolean_list` b
   ON e.`ndd_phenotype` = b.`logical`
+LEFT JOIN (
+  SELECT `entity_id`, MAX(`review_date`) AS `review_date`
+  FROM `ndd_entity_review`
+  WHERE `is_primary` = 1 AND `review_approved` = 1
+  GROUP BY `entity_id`
+) r
+  ON e.`entity_id` = r.`entity_id`
 WHERE e.`is_active` = 1;
 
 CREATE OR REPLACE VIEW `ndd_database_comparison_view` AS
@@ -786,7 +834,8 @@ JOIN `phenotype_list` p
 JOIN `ndd_entity_review` r
   ON pc.`review_id` = r.`review_id`
 WHERE pc.`is_active` = 1
-  AND r.`is_primary` = 1;
+  AND r.`is_primary` = 1
+  AND r.`review_approved` = 1;
 
 CREATE OR REPLACE VIEW `ndd_review_variant_connect_view` AS
 SELECT
@@ -804,4 +853,5 @@ JOIN `variation_ontology_list` v
 JOIN `ndd_entity_review` r
   ON vc.`review_id` = r.`review_id`
 WHERE vc.`is_active` = 1
-  AND r.`is_primary` = 1;
+  AND r.`is_primary` = 1
+  AND r.`review_approved` = 1;

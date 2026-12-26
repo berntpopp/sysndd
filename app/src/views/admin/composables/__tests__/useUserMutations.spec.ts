@@ -105,7 +105,7 @@ describe('useUserMutations', () => {
     expect(received?.user_details.comment).toBe('a note');
   });
 
-  it('updateUser PUT sends cleared orcid/comment as empty strings (not omitted)', async () => {
+  it('updateUser PUT sends a cleared orcid as null and a cleared comment as an empty string', async () => {
     const axios = await getAxiosMock();
     let received: { user_details: Record<string, unknown> } | null = null;
     axios.put.mockImplementationOnce((_url: string, data: unknown) => {
@@ -126,9 +126,44 @@ describe('useUserMutations', () => {
       comment: '',
     });
     await flushPromises();
-    // Cleared values must reach the API as '' so they are persisted, not no-op'd.
-    expect(received?.user_details).toHaveProperty('orcid', '');
+    // Both are sent, so they are persisted. The ORCID column is unique: null may
+    // repeat across users, '' may not.
+    expect(received?.user_details).toHaveProperty('orcid', null);
     expect(received?.user_details).toHaveProperty('comment', '');
+  });
+
+  it('generatePassword does not use Math.random and meets every rule', () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+    const m = useUserMutations();
+    const passwords = new Set(Array.from({ length: 50 }, () => m.generatePassword()));
+    random.mockRestore();
+
+    expect(passwords.size).toBe(50);
+    expect(m.passwordValidation.value.isValid).toBe(true);
+    expect([...passwords].every((pw) => pw.length === 16)).toBe(true);
+  });
+
+  it('ignores a second update while the first is running', async () => {
+    const axios = await getAxiosMock();
+    axios.put.mockClear();
+    let answer: (value: unknown) => void = () => {};
+    axios.put.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const m = useUserMutations();
+    const payload = {
+      user_id: 7,
+      user_name: 'alice',
+      email: 'alice@example.org',
+      abbreviation: 'AL',
+      first_name: 'Alice',
+      family_name: 'Liddell',
+      user_role: 'Curator',
+      approved: true,
+    };
+    const first = m.updateUser(payload);
+    await m.updateUser(payload);
+    answer({ status: 200, data: { ok: true } });
+    await first;
+    expect(axios.put).toHaveBeenCalledTimes(1);
   });
 
   it('updateUser surfaces RFC 9457 problem+json detail on the toast', async () => {

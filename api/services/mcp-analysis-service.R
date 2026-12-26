@@ -318,31 +318,6 @@ mcp_stop_analysis_snapshot_unavailable <- function(status, label, argument, retr
   ))
 }
 
-# Read-through extraction of the additive null-calibrated separation statistics
-# (validation schema >= 2.0: separation_z, dip test, null-model diagnostics,
-# giant-component counts, silhouette interpretation, k-decision curve). These are
-# operational diagnostics of the served partition, exposed read-only and NEVER
-# recomputed on MCP. Returns NULL when a snapshot predates the fields so older
-# snapshots surface no empty object.
-mcp_analysis_separation_statistics <- function(validation) {
-  if (is.null(validation) || length(validation) == 0L) {
-    return(NULL)
-  }
-  keys <- c(
-    "separation_z", "null_model", "dip_statistic", "dip_p", "dip_interpretation",
-    "modularity_z", "modularity_p_empirical", "modularity_null_mean",
-    "modularity_null_sd", "modularity_combined_score", "weight_channel",
-    "giant_component", "silhouette_z", "silhouette_p_empirical",
-    "shared_modularity_z", "k_decision_curve", "k_selected",
-    "silhouette_interpretation", "consolidation"
-  )
-  present <- keys[keys %in% names(validation)]
-  if (length(present) == 0L) {
-    return(NULL)
-  }
-  validation[present]
-}
-
 mcp_get_phenotype_analysis_context <- function(mode,
                                                gene = NULL,
                                                phenotype = NULL,
@@ -421,7 +396,9 @@ mcp_get_phenotype_analysis_context <- function(mode,
         limit = limit
       ),
       clusters = mcp_analysis_repo_get_snapshot_phenotype_clusters(gene = gene, cluster_id = cluster_id, limit = limit),
-      phenotype_functional_correlations = mcp_analysis_repo_get_snapshot_phenotype_functional_correlations(gene = gene, limit = limit)
+      phenotype_functional_correlations = mcp_analysis_repo_get_snapshot_phenotype_functional_correlations(
+        gene = gene, drop_diagonal = drop_diagonal, triangle_only = triangle_only, limit = limit
+      )
     ),
     error = function(e) NULL
   )
@@ -433,17 +410,7 @@ mcp_get_phenotype_analysis_context <- function(mode,
     ))
   }
 
-  # The clusters reader threads snapshot meta as list(records, meta) so the
-  # partition-level cluster-validation metrics surface read-only; other modes
-  # return a bare rows tibble.
-  cluster_validation <- NULL
-  if (identical(mode, "clusters")) {
-    snapshot_meta <- reader_result$meta$snapshot %||% list()
-    cluster_validation <- snapshot_meta$validation %||% NULL
-    records <- reader_result$records
-  } else {
-    records <- reader_result
-  }
+  records <- if (identical(mode, "clusters")) reader_result$records else reader_result
   if (is.null(records)) {
     stop(mcp_error(
       "snapshot_missing",
@@ -464,22 +431,6 @@ mcp_get_phenotype_analysis_context <- function(mode,
     snapshot_available = snapshot_available,
     snapshot_status = snapshot_status
   )
-  if (identical(mode, "clusters")) {
-    # Validation is curated_derived_analysis. Read-only.
-    meta$validation <- cluster_validation
-    meta$data_classes <- list(validation = "curated_derived_analysis")
-    # Additive null-calibrated separation diagnostics (validation schema >= 2.0)
-    # surface as their own operational_metadata block, read-through from the same
-    # validation object. Absent on pre-refresh snapshots -> omitted entirely.
-    separation_statistics <- mcp_analysis_separation_statistics(cluster_validation)
-    if (!is.null(separation_statistics)) {
-      # Emit separation diagnostics once; drop the same keys from `validation` so no
-      # field is doubled under two conflicting data_class labels (code-review).
-      meta$validation <- meta$validation[setdiff(names(meta$validation), names(separation_statistics))]
-      meta$separation_statistics <- separation_statistics
-      meta$data_classes$separation_statistics <- "operational_metadata"
-    }
-  }
   c(envelope, list(
     mode = mode,
     records = trimmed$records,
@@ -562,11 +513,11 @@ mcp_get_gene_network_context <- function(gene = NULL,
       list(argument = "gene_network")
     ))
   }
-  edge_records <- mcp_rows_to_records(network$edges)
-  trimmed <- mcp_analysis_trim_records(edge_records, max_records = max_edges, budget = budget, label = "gene_network_edges")
+  trimmed <- mcp_analysis_trim_network(network, budget)
+  network <- trimmed$network
   payload <- list(
     nodes = mcp_rows_to_records(network$nodes),
-    edges = trimmed$records,
+    edges = mcp_rows_to_records(network$edges),
     meta = c(network$metadata %||% list(), list(
       cluster_type = cluster_type,
       min_confidence = min_confidence,

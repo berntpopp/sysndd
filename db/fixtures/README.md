@@ -17,7 +17,9 @@ any production migration references this fixture.
 - `playwright_e2e_baseline.sql` — the shared E2E baseline fixture. Provisions a
   small self-contained set of genes (CHD8/ARID1B/NAA10/SCN2A), one CHD8
   entity/review/status chain, a re-review assignment, and simplified copies of
-  the heavy production read views so the fixture surfaces through the app. This
+  the heavy production read views so the fixture surfaces through the app. When a
+  migration changes one of these views, change the copy too:
+  `test-integration-playwright-fixture-views.R` compares columns and rows. This
   gives the data-dependent baseline specs (public table filters, curation
   comparisons, gene-detail cards, slow-provider resilience, Modify Entity) rows
   to assert against. Also used by the documentation screenshot lane

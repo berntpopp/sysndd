@@ -46,37 +46,36 @@ MONDO_PREDICATE_RANK <- c(
 # B1: CURIE normalization helpers
 # ---------------------------------------------------------------------------
 
-#' Extract and canonicalize the prefix of a CURIE
+.MONDO_CURIE_PATTERN <- "^([A-Za-z][A-Za-z0-9_]*):(.+)$"
+
+#' Extract and canonicalize the prefix of CURIEs
 #'
-#' @param curie Character. A CURIE such as "OMIM:618524" or "ORPHANET:530983".
-#' @return Canonical prefix string or NA_character_ if not parseable.
+#' @param curie Character vector of CURIEs such as "OMIM:618524".
+#' @return Canonical prefixes; NA where the value is not a CURIE. An unknown
+#'   prefix keeps its original casing.
 #' @export
 mondo_curie_prefix <- function(curie) {
   curie <- trimws(as.character(curie))
-  m <- regmatches(curie, regexec("^([A-Za-z][A-Za-z0-9_]*):", curie))[[1]]
-  if (length(m) < 2) return(NA_character_)
-  raw <- toupper(m[[2]])
-  unname(
-    ifelse(
-      raw %in% names(.MONDO_PREFIX_ALIASES),
-      .MONDO_PREFIX_ALIASES[raw],
-      m[[2]]  # return original casing when no alias found
-    )
-  )
+  prefix <- rep(NA_character_, length(curie))
+  is_curie <- grepl(.MONDO_CURIE_PATTERN, curie)
+  prefix[is_curie] <- sub(.MONDO_CURIE_PATTERN, "\\1", curie[is_curie])
+  alias <- unname(.MONDO_PREFIX_ALIASES[toupper(prefix)])
+  as.character(ifelse(is.na(alias), prefix, alias))
 }
 
-#' Normalize a CURIE to canonical prefix casing
+#' Normalize CURIEs to canonical prefix casing
 #'
-#' @param curie Character. A CURIE such as "ORPHANET:530983".
-#' @return Normalized CURIE (e.g., "Orphanet:530983") or NA_character_.
+#' @param curie Character vector of CURIEs such as "ORPHANET:530983".
+#' @return Normalized CURIEs (e.g., "Orphanet:530983"); NA where the value is
+#'   not a CURIE.
 #' @export
 mondo_normalize_curie <- function(curie) {
   curie <- trimws(as.character(curie))
-  m <- regmatches(curie, regexec("^([A-Za-z][A-Za-z0-9_]*):(.+)$", curie))[[1]]
-  if (length(m) < 3) return(NA_character_)
   prefix <- mondo_curie_prefix(curie)
-  if (is.na(prefix)) return(NA_character_)
-  paste0(prefix, ":", trimws(m[[3]]))
+  value <- rep(NA_character_, length(curie))
+  is_curie <- !is.na(prefix)
+  value[is_curie] <- paste0(prefix, ":", trimws(sub("^[^:]*:", "", curie)))[is_curie]
+  value
 }
 
 # ---------------------------------------------------------------------------
@@ -116,24 +115,14 @@ mondo_sssom_parse <- function(text) {
     stop("SSSOM text missing required columns: ", paste(missing, collapse = ", "))
   }
 
-  # Map predicate_id to short name
-  # I1: also map equivalentClass / owl:equivalentClass / equivalentTo to "equivalentTo"
-  .map_predicate <- function(pred) {
-    # Strip namespace prefix (e.g. "skos:", "semapv:", "owl:")
-    short <- sub("^[a-zA-Z]+:", "", pred)
-    if (short %in% c("exactMatch", "closeMatch", "narrowMatch", "broadMatch")) {
-      return(short)
-    }
-    if (short %in% c("equivalentClass", "equivalentTo")) {
-      return("equivalentTo")
-    }
-    "xref"
-  }
+  # Map predicate_id to short name, without its namespace (e.g. "skos:", "owl:")
+  predicate <- sub("^[a-zA-Z]+:", "", tbl$predicate_id)
+  predicate[predicate %in% c("equivalentClass", "equivalentTo")] <- "equivalentTo"
+  predicate[!predicate %in% names(MONDO_PREDICATE_RANK)] <- "xref"
 
   # Normalize object_id
-  norm_id   <- vapply(tbl$object_id,      mondo_normalize_curie, character(1L))
-  prefix    <- vapply(norm_id,            mondo_curie_prefix,    character(1L))
-  predicate <- vapply(tbl$predicate_id,   .map_predicate,        character(1L))
+  norm_id <- mondo_normalize_curie(tbl$object_id)
+  prefix  <- mondo_curie_prefix(norm_id)
 
   target_label <- if ("object_label"         %in% names(tbl)) tbl$object_label         else NA_character_
   source       <- if ("mapping_justification" %in% names(tbl)) tbl$mapping_justification else NA_character_
@@ -163,10 +152,9 @@ mondo_sssom_parse <- function(text) {
 
 #' Parse a MONDO OBO file text
 #'
-#' Line-by-line stanza state machine. Extracts [Term] stanzas, their xrefs,
-#' and the release version from the header.
+#' Extracts [Term] stanzas, their xrefs, and the release version from the header.
 #'
-#' @param text Character. Full text of a MONDO OBO file.
+#' @param text Character. The file's text, as one string or as its lines.
 #' @return Named list with:
 #'   \describe{
 #'     \item{version}{Character release version string (e.g., "2026-05-05").}
@@ -176,191 +164,74 @@ mondo_sssom_parse <- function(text) {
 #'   }
 #' @export
 mondo_obo_parse <- function(text) {
-  lines <- strsplit(text, "\n", fixed = TRUE)[[1]]
+  lines <- trimws(unlist(strsplit(text, "\n", fixed = TRUE), use.names = FALSE))
 
-  # --- Extract header version ---
-  version <- NA_character_
-  for (ln in lines) {
-    m <- regmatches(ln, regexec("^data-version:\\s*releases/(.+)$", ln))[[1]]
-    if (length(m) >= 2L) {
-      version <- trimws(m[[2]])
-      break
-    }
+  version_line <- grep("^data-version:\\s*releases/.+$", lines, value = TRUE)[1]
+  version <- trimws(sub("^data-version:\\s*releases/", "", version_line))
+
+  # Number every stanza and keep the lines of [Term] stanzas.
+  is_header <- startsWith(lines, "[")
+  stanza <- cumsum(is_header)
+  is_term <- lines[is_header] == "[Term]"
+  in_term <- !is_header & stanza > 0
+  in_term[in_term] <- is_term[stanza[in_term]]
+  lines <- lines[in_term]
+  stanza <- stanza[in_term]
+  n_stanzas <- length(is_term)
+
+  tag_lines <- function(tag) which(startsWith(lines, paste0(tag, ":")))
+  tag_values <- function(at, tag) trimws(substring(lines[at], nchar(tag) + 2L))
+  # One value per stanza; a repeated tag keeps its last value.
+  stanza_values <- function(tag) {
+    values <- rep(NA_character_, n_stanzas)
+    at <- tag_lines(tag)
+    values[stanza[at]] <- tag_values(at, tag)
+    values
   }
 
-  # --- State machine over stanzas ---
-  .MONDO_ID_RE <- "^MONDO:\\d{7}$"
+  mondo_id <- stanza_values("id")
+  keep <- which(grepl("^MONDO:\\d{7}$", mondo_id))
 
-  terms_list <- list()
-  xrefs_list <- list()
+  # def: "text..." [refs]
+  definition <- sub('^"', "", stanza_values("def"))
+  definition <- trimws(sub('"\\s*\\[[^]]*\\]\\s*$', "", definition))
 
-  in_term   <- FALSE
-  cur_id    <- NULL
-  cur_name  <- NA_character_
-  cur_def   <- NA_character_
-  cur_obs   <- 0L
-  cur_rep   <- NA_character_
-  cur_xrefs <- list()
+  terms_tbl <- tibble::tibble(
+    mondo_id    = mondo_id[keep],
+    label       = stanza_values("name")[keep],
+    definition  = definition[keep],
+    is_obsolete = as.integer(startsWith(stanza_values("is_obsolete")[keep], "true") %in% TRUE),
+    replaced_by = mondo_normalize_curie(stanza_values("replaced_by")[keep])
+  )
 
-  .flush_stanza <- function() {
-    if (!in_term || is.null(cur_id) || !grepl(.MONDO_ID_RE, cur_id)) return()
-    terms_list[[length(terms_list) + 1L]] <<- list(
-      mondo_id    = cur_id,
-      label       = cur_name,
-      definition  = cur_def,
-      is_obsolete = cur_obs,
-      replaced_by = cur_rep
-    )
-    xrefs_list <<- c(xrefs_list, cur_xrefs)
-  }
-
-  .parse_xref_line <- function(xref_raw) {
-    # Strip "xref: " prefix
-    xref_val <- trimws(sub("^xref:\\s*", "", xref_raw))
-    # Extract trailing annotation {source="MONDO:equivalentTo"} if present
-    ann_match <- regmatches(xref_val, regexec("\\{([^}]*)\\}", xref_val))[[1]]
-    annotation <- if (length(ann_match) >= 2L) ann_match[[2]] else ""
-    # Remove annotation from the CURIE part
-    curie_part <- trimws(sub("\\s*\\{[^}]*\\}", "", xref_val))
-
-    norm_id <- mondo_normalize_curie(curie_part)
-    if (is.na(norm_id)) return(NULL)
-    pfx <- mondo_curie_prefix(norm_id)
-    if (is.na(pfx) || !(pfx %in% MONDO_TARGET_ALLOWLIST)) return(NULL)
-
-    # Predicate: equivalentTo if annotation says so, else xref
-    predicate <- if (grepl("MONDO:equivalentTo", annotation, fixed = TRUE)) {
-      "equivalentTo"
-    } else {
-      "xref"
-    }
-
-    list(
-      mondo_id     = cur_id,
-      target_prefix = pfx,
-      target_id    = norm_id,
-      predicate    = predicate,
-      origin       = "obo_xref",
-      source       = NA_character_,
-      target_label = NA_character_
-    )
-  }
-
-  for (ln in lines) {
-    ln <- trimws(ln)
-
-    if (ln == "[Term]") {
-      .flush_stanza()
-      in_term   <- TRUE
-      cur_id    <- NULL
-      cur_name  <- NA_character_
-      cur_def   <- NA_character_
-      cur_obs   <- 0L
-      cur_rep   <- NA_character_
-      cur_xrefs <- list()
-      next
-    }
-
-    if (!in_term) next
-
-    if (grepl("^\\[", ln) && ln != "[Term]") {
-      # New non-Term stanza
-      .flush_stanza()
-      in_term <- FALSE
-      next
-    }
-
-    if (grepl("^id:\\s*", ln)) {
-      cur_id <- trimws(sub("^id:\\s*", "", ln))
-      next
-    }
-    if (grepl("^name:\\s*", ln)) {
-      cur_name <- trimws(sub("^name:\\s*", "", ln))
-      next
-    }
-    if (grepl("^def:\\s*", ln)) {
-      # def: "text..." [refs]
-      def_raw <- trimws(sub("^def:\\s*", "", ln))
-      # Strip surrounding quotes and trailing [refs]
-      def_raw <- sub('^"', "", def_raw)
-      def_raw <- sub('"\\s*\\[[^]]*\\]\\s*$', "", def_raw)
-      cur_def <- trimws(def_raw)
-      next
-    }
-    if (grepl("^is_obsolete:\\s*true", ln)) {
-      cur_obs <- 1L
-      next
-    }
-    if (grepl("^replaced_by:\\s*", ln)) {
-      rep_raw <- trimws(sub("^replaced_by:\\s*", "", ln))
-      cur_rep <- mondo_normalize_curie(rep_raw)
-      next
-    }
-    if (grepl("^xref:\\s*", ln)) {
-      xr <- .parse_xref_line(ln)
-      if (!is.null(xr)) {
-        cur_xrefs[[length(cur_xrefs) + 1L]] <- xr
-      }
-      next
-    }
-  }
-  # Flush last stanza
-  .flush_stanza()
-
-  # Build tibbles
-  if (length(terms_list) == 0L) {
-    terms_tbl <- tibble::tibble(
-      mondo_id    = character(),
-      label       = character(),
-      definition  = character(),
-      is_obsolete = integer(),
-      replaced_by = character()
-    )
-  } else {
-    terms_tbl <- tibble::tibble(
-      mondo_id    = vapply(terms_list, `[[`, character(1L), "mondo_id"),
-      label       = vapply(terms_list, `[[`, character(1L), "label"),
-      definition  = vapply(terms_list, function(x) {
-        v <- x[["definition"]]
-        if (is.null(v) || is.na(v)) NA_character_ else as.character(v)
-      }, character(1L)),
-      is_obsolete = vapply(terms_list, `[[`, integer(1L), "is_obsolete"),
-      replaced_by = vapply(terms_list, function(x) {
-        v <- x[["replaced_by"]]
-        if (is.null(v) || is.na(v)) NA_character_ else as.character(v)
-      }, character(1L))
-    )
-  }
-
-  if (length(xrefs_list) == 0L) {
-    xrefs_tbl <- tibble::tibble(
-      mondo_id     = character(),
-      target_prefix = character(),
-      target_id    = character(),
-      predicate    = character(),
-      origin       = character(),
-      source       = character(),
-      target_label = character()
-    )
-  } else {
-    xrefs_tbl <- tibble::tibble(
-      mondo_id     = vapply(xrefs_list, `[[`, character(1L), "mondo_id"),
-      target_prefix = vapply(xrefs_list, `[[`, character(1L), "target_prefix"),
-      target_id    = vapply(xrefs_list, `[[`, character(1L), "target_id"),
-      predicate    = vapply(xrefs_list, `[[`, character(1L), "predicate"),
-      origin       = vapply(xrefs_list, `[[`, character(1L), "origin"),
-      source       = vapply(xrefs_list, function(x) {
-        v <- x[["source"]]
-        if (is.null(v) || is.na(v)) NA_character_ else as.character(v)
-      }, character(1L)),
-      target_label = vapply(xrefs_list, function(x) {
-        v <- x[["target_label"]]
-        if (is.null(v) || is.na(v)) NA_character_ else as.character(v)
-      }, character(1L))
-    )
-  }
+  # xref: CURIE {source="MONDO:equivalentTo", ...}
+  at <- tag_lines("xref")
+  at <- at[stanza[at] %in% keep]
+  xref <- tag_values(at, "xref")
+  target_id <- mondo_normalize_curie(sub("\\s*\\{[^}]*\\}", "", xref))
+  target_prefix <- mondo_curie_prefix(target_id)
+  equivalent <- grepl("^[^{]*\\{[^}]*MONDO:equivalentTo[^}]*\\}", xref)
+  xrefs_tbl <- tibble::tibble(
+    mondo_id      = mondo_id[stanza[at]],
+    target_prefix = target_prefix,
+    target_id     = target_id,
+    predicate     = c("xref", "equivalentTo")[equivalent + 1L],
+    origin        = "obo_xref",
+    source        = NA_character_,
+    target_label  = NA_character_
+  )
+  xrefs_tbl <- xrefs_tbl[target_prefix %in% MONDO_TARGET_ALLOWLIST, ]
 
   list(version = version, terms = terms_tbl, xrefs = xrefs_tbl)
+}
+
+#' Position of predicates in the strength order (unknown ones count as "xref")
+#' @param predicate Character vector.
+#' @return Integer vector; lower is stronger.
+mondo_predicate_rank <- function(predicate) {
+  rank <- unname(MONDO_PREDICATE_RANK[as.character(predicate)])
+  rank[is.na(rank)] <- MONDO_PREDICATE_RANK[["xref"]]
+  rank
 }
 
 # ---------------------------------------------------------------------------
@@ -383,32 +254,20 @@ mondo_merge_xrefs <- function(obo_xrefs, sssom_xrefs) {
   all_xrefs <- dplyr::bind_rows(obo_xrefs, sssom_xrefs)
   if (nrow(all_xrefs) == 0L) return(all_xrefs)
 
-  # Assign numeric predicate rank for ordering
-  all_xrefs$prank <- vapply(all_xrefs$predicate, function(p) {
-    r <- MONDO_PREDICATE_RANK[p]
-    if (is.na(r)) 5L else as.integer(r)
-  }, integer(1L))
+  key <- paste(all_xrefs$mondo_id, all_xrefs$target_prefix, all_xrefs$target_id, sep = "\r")
+  labelled <- which(!is.na(all_xrefs$target_label))
+  first_label <- all_xrefs$target_label[labelled][match(key, key[labelled])]
 
-  # Best predicate per (mondo_id, target_prefix, target_id)
-  best <- all_xrefs |>
-    dplyr::group_by(mondo_id, target_prefix, target_id) |>
-    dplyr::slice_min(prank, n = 1, with_ties = FALSE) |>
-    dplyr::ungroup()
-
-  # Coalesce target_label from any row in the group
-  labels <- all_xrefs |>
-    dplyr::filter(!is.na(target_label)) |>
-    dplyr::group_by(mondo_id, target_prefix, target_id) |>
-    dplyr::summarise(target_label_best = dplyr::first(target_label), .groups = "drop")
-
-  result <- dplyr::left_join(best, labels, by = c("mondo_id", "target_prefix", "target_id"))
-  result$target_label <- ifelse(
-    !is.na(result$target_label_best),
-    result$target_label_best,
-    result$target_label
+  # Sorted by triple, strongest predicate first, so the first row of each triple
+  # is the one to keep.
+  sorted <- order(
+    all_xrefs$mondo_id, all_xrefs$target_prefix, all_xrefs$target_id,
+    mondo_predicate_rank(all_xrefs$predicate),
+    method = "radix"
   )
-  result$target_label_best <- NULL
-  result$prank             <- NULL
+  best <- sorted[!duplicated(key[sorted])]
+  result <- all_xrefs[best, ]
+  result$target_label <- first_label[best]
   result
 }
 
@@ -436,33 +295,30 @@ mondo_merge_xrefs <- function(obo_xrefs, sssom_xrefs) {
 #' Write parsed MONDO terms and xrefs to the DB
 #'
 #' Must be called inside the caller's transaction. Deletes existing rows first
-#' (DELETE, never TRUNCATE — TRUNCATE auto-commits and breaks rollback).
+#' (DELETE, never TRUNCATE — TRUNCATE auto-commits and breaks rollback), and
+#' refuses to do so for a release with implausibly few terms.
 #'
 #' @param conn DBI connection (already in a transaction).
 #' @param parsed_obo List from mondo_obo_parse().
-#' @param sssom_tbl Tibble from mondo_sssom_parse() (origin column added if missing).
+#' @param sssom_tbl Tibble from mondo_sssom_parse().
 #' @param release_version Character release version string.
+#' @param merged_xrefs Result of mondo_merge_xrefs() if the caller has it.
 #' @return Invisibly NULL.
 #' @export
-mondo_index_write <- function(conn, parsed_obo, sssom_tbl, release_version) {
+mondo_index_write <- function(conn, parsed_obo, sssom_tbl, release_version,
+                              merged_xrefs = mondo_merge_xrefs(parsed_obo$xrefs, sssom_tbl)) {
+  terms <- parsed_obo$terms
+  current_terms <- DBI::dbGetQuery(conn, "SELECT COUNT(*) AS n FROM mondo_term")$n[[1]]
+  import_require_rows("mondo_terms", nrow(terms), as.numeric(current_terms))
+  force(merged_xrefs)
+
   # Delete existing rows (NOT TRUNCATE — must be rollback-safe)
   DBI::dbExecute(conn, "DELETE FROM mondo_xref")
   DBI::dbExecute(conn, "DELETE FROM mondo_term")
 
-  # Ensure sssom_tbl has origin column
-  if (!"origin" %in% names(sssom_tbl)) {
-    sssom_tbl$origin <- "sssom"
-  }
-
-  # Merge xrefs
-  merged_xrefs <- mondo_merge_xrefs(parsed_obo$xrefs, sssom_tbl)
-
-  # Prepare and write terms
-  terms <- parsed_obo$terms
   terms$release_version <- release_version
   .mondo_batch_append(conn, "mondo_term", terms)
 
-  # Prepare and write xrefs
   if (nrow(merged_xrefs) > 0L) {
     merged_xrefs$target_id_upper <- toupper(merged_xrefs$target_id)
     merged_xrefs$release_version <- release_version

@@ -43,9 +43,8 @@ job_endpoint_maintenance_env <- function(needs_pool) {
   } else {
     env$dw <- list(dbname = "sysndd_db", host = "db", user = "sysndd", password = "s3cr3t", port = 3306L)
   }
-  # hgnc/comparisons now dedupe via job-type single-flight (#535 S2b HIGH-4);
-  # ontology_update still uses check_duplicate_job. Provide a no-duplicate
-  # default for both seams so per-test overrides only set the case they exercise.
+  # All three dedupe by job type (#535 S2b HIGH-4). Provide a no-duplicate
+  # default so per-test overrides only set the case they exercise.
   env$async_job_service_duplicate_by_type <- function(...) list(duplicate = FALSE)
   env
 }
@@ -72,7 +71,6 @@ for (job_endpoint_spec in job_endpoint_maintenance_specs) {
   test_that(paste(job_endpoint_spec$op, ": duplicate job returns 409 with Location"), {
     env <- job_endpoint_maintenance_env(job_endpoint_spec$needs_pool)
     dup_id <- paste0("dup-", job_endpoint_spec$op)
-    env$check_duplicate_job <- function(...) list(duplicate = TRUE, existing_job_id = dup_id)
     env$async_job_service_duplicate_by_type <- function(...) list(duplicate = TRUE, existing_job_id = dup_id)
     res <- job_endpoint_fake_res()
 
@@ -85,11 +83,10 @@ for (job_endpoint_spec in job_endpoint_maintenance_specs) {
 
   test_that(paste(job_endpoint_spec$op, ": new submit returns 202 with the expected Retry-After"), {
     env <- job_endpoint_maintenance_env(job_endpoint_spec$needs_pool)
-    env$check_duplicate_job <- function(...) list(duplicate = FALSE)
     new_job_id <- paste0(job_endpoint_spec$op, "-1")
     create_job_operation <- NULL
     create_job_params <- NULL
-    env$create_job <- function(operation, params) {
+    env$create_job <- function(operation, params, submitted_by = NULL) {
       create_job_operation <<- operation
       create_job_params <<- params
       list(job_id = new_job_id, status = "accepted", estimated_seconds = 30)
@@ -109,19 +106,6 @@ for (job_endpoint_spec in job_endpoint_maintenance_specs) {
     expect_setequal(actual_payload_names, job_endpoint_spec$payload_names)
   })
 }
-
-test_that("ontology update: create_job error surfaces as 503 with Retry-After", {
-  env <- job_endpoint_maintenance_env(needs_pool = TRUE)
-  env$check_duplicate_job <- function(...) list(duplicate = FALSE)
-  env$create_job <- function(...) list(error = "CAPACITY_EXCEEDED", retry_after = 60)
-  res <- job_endpoint_fake_res()
-
-  out <- env$svc_job_submit_ontology_update(res)
-
-  expect_equal(res$status, 503)
-  expect_equal(res$headers[["Retry-After"]], "60")
-  expect_equal(out$error, "CAPACITY_EXCEEDED")
-})
 
 # Job-type single-flight (#535 S2b HIGH-4): the destructive maintenance submits
 # dedupe on job_type ALONE — no db_config/password/payload reaches the dedup

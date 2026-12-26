@@ -135,7 +135,7 @@ test_that("pubtator_compute_gene_metrics ranks the issue worked example correctl
 
 # --- collection logic (mocked fetcher) ---------------------------------------
 
-source_api_file("functions/pubtator-enrichment-collector.R", local = FALSE)
+source_pubtator_modules()
 
 # Deterministic stub of the direct external fetcher: returns canned counts.
 make_stub_fetch <- function(counts) {
@@ -179,7 +179,7 @@ test_that("background count collection skips genes whose fetch failed", {
   stub <- make_stub_fetch(list(GRIN2B = 13459L, TP53 = 282103L))
   df <- pubtator_collect_background_counts(
     c("GRIN2B", "TP53", "UNKNOWNGENE"),
-    fetch_fn = stub
+    fetch_fn = stub, sleep_fn = function(seconds) NULL
   )
   expect_equal(nrow(df), 3)
   expect_equal(df$background_count[df$gene_symbol == "GRIN2B"], 13459L)
@@ -187,11 +187,76 @@ test_that("background count collection skips genes whose fetch failed", {
   expect_true(is.na(df$background_count[df$gene_symbol == "UNKNOWNGENE"]))
 })
 
-test_that("fetch helper treats a missing count field as a cacheable zero", {
-  # A valid 'no results' answer should NOT be flagged as an error result.
-  local_mocked_bindings <- NULL
-  res <- pubtator_fetch_total_count("")
-  expect_true(res$error) # empty query is an input error
+test_that("a response without a count is a failure, a count of 0 is a result", {
+  # Caching "0" for a malformed answer would drop the gene from the ratio.
+  local_global_bindings(PUBTATOR_RATE_LIMIT_DELAY = 0)
+  expect_true(pubtator_fetch_total_count("")$error)
+
+  local_global_bindings(pubtator_get_text = function(url) '{"detail": "busy"}')
+  expect_true(pubtator_fetch_total_count("@GENE_X")$error)
+
+  local_global_bindings(pubtator_get_text = function(url) '{"results": [], "count": 0, "total_pages": 0}')
+  res <- pubtator_fetch_total_count("@GENE_X")
+  expect_false(res$error)
+  expect_equal(res$count, 0L)
+})
+
+test_that("background collection waits for an open circuit breaker instead of skipping genes", {
+  calls <- 0L
+  waits <- numeric()
+  df <- pubtator_collect_background_counts(
+    c("A", "B", "C"),
+    fetch_fn = function(query, ...) {
+      calls <<- calls + 1L
+      if (calls == 2L) {
+        return(list(error = TRUE, status = 503L, circuit_breaker_open = TRUE))
+      }
+      list(error = FALSE, count = 5L)
+    },
+    sleep_fn = function(seconds) waits <<- c(waits, seconds)
+  )
+  expect_equal(df$background_count, c(5L, 5L, 5L))
+  expect_length(waits, 1)
+  expect_gt(waits, 10)
+})
+
+test_that("background collection gives up after a bounded number of long waits", {
+  waits <- 0L
+  df <- pubtator_collect_background_counts(
+    paste0("G", 1:50),
+    fetch_fn = function(query, ...) list(error = TRUE, status = 503L, circuit_breaker_open = TRUE),
+    sleep_fn = function(seconds) waits <<- waits + 1L
+  )
+  expect_true(all(is.na(df$background_count)))
+  expect_equal(waits, PUBTATOR_BACKGROUND_MAX_LONG_WAITS)
+})
+
+test_that("a refresh with too few background counts keeps the previous snapshot", {
+  persisted <- 0L
+  local_global_bindings(
+    pubtator_read_observed_counts = function(conn) {
+      data.frame(hgnc_id = paste0("HGNC:", 1:10), gene_symbol = paste0("G", 1:10), observed = 2L)
+    },
+    pubtator_enrichment_persist = function(...) {
+      persisted <<- persisted + 1L
+      1L
+    }
+  )
+  fetch <- function(failing) {
+    function(query, ...) {
+      if (query %in% paste0("@GENE_G", failing)) return(list(error = TRUE, status = 404L))
+      list(error = FALSE, count = if (startsWith(query, "@GENE_")) 100L else 100000L)
+    }
+  }
+  refused <- pubtator_enrichment_refresh_run(conn = NULL, fetch_fn = fetch(1))
+  expect_false(refused$success)
+  expect_match(refused$message, "90.0% of 10 genes")
+  expect_equal(persisted, 0L)
+
+  withr::with_envvar(c(PUBTATOR_ENRICHMENT_MIN_COVERAGE = "0.9"), {
+    expect_true(pubtator_enrichment_refresh_run(conn = NULL, fetch_fn = fetch(1))$success)
+  })
+  expect_equal(persisted, 1L)
 })
 
 # --- endpoint helpers (mocked DB / submit) -----------------------------------

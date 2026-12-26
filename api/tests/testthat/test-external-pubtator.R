@@ -73,12 +73,6 @@ test_that("generate_query_hash handles empty string", {
   expect_equal(nchar(hash), 64)
 })
 
-test_that("pubtator_parse_biocjson returns NULL for invalid URL", {
-  # Non-existent URL should return NULL (error handled internally)
-  result <- pubtator_parse_biocjson("https://httpbin.org/status/404")
-  expect_null(result)
-})
-
 test_that("pubtator_v3_data_from_pmids handles NULL input", {
   result <- pubtator_v3_data_from_pmids(NULL)
   expect_null(result)
@@ -168,25 +162,19 @@ test_that("pubtator_v3_total_pages_from_query handles empty results", {
   })
 })
 
-test_that("pubtator_v3_pmids_from_request returns tibble", {
+test_that("pubtator_fetch_search_page returns publications", {
   skip_if_not_slow_tests()
   skip_if_no_fixtures_or_network(test_path("fixtures", "pubtator"))
 
   with_pubtator_mock({
     result <- tryCatch({
-      pubtator_v3_pmids_from_request(
-        query = "BRCA1",
-        start_page = 1,
-        max_pages = 1
-      )
+      pubtator_fetch_search_page("BRCA1", 1)
     }, error = function(e) {
       skip(paste("PubTator API error:", e$message))
     })
 
-    # Should return tibble or NULL
-    if (!is.null(result)) {
-      expect_s3_class(result, "tbl_df")
-      expect_true("pmid" %in% names(result))
-    }
+    expect_s3_class(result$data, "tbl_df")
+    expect_gt(nrow(result$data), 0)
+    expect_true("pmid" %in% names(result$data))
   })
 })

@@ -52,23 +52,50 @@
         </template>
 
         <!-- Status Messages -->
-        <BAlert v-if="error" variant="danger" dismissible class="mb-3" @dismissed="error = null">
+        <BAlert
+          v-if="error"
+          :model-value="true"
+          variant="danger"
+          dismissible
+          class="mb-3"
+          @close="error = null"
+        >
           <i class="bi bi-exclamation-triangle me-2" />
           {{ error }}
         </BAlert>
 
+        <BAlert v-if="versionConflict" :model-value="true" variant="warning" class="mb-3">
+          <i class="bi bi-exclamation-triangle me-2" />
+          {{ versionConflict }}
+          <div class="mt-2">
+            <p class="mb-2">
+              Your text is still here. Copy what you want to keep before you go on.
+            </p>
+            <BButton
+              size="sm"
+              variant="outline-danger"
+              data-testid="load-published"
+              :disabled="isLoading"
+              @click="loadPublished"
+            >
+              Replace my text with the published version
+            </BButton>
+          </div>
+        </BAlert>
+
         <BAlert
           v-if="successMessage"
+          :model-value="true"
           variant="success"
           dismissible
           class="mb-3"
-          @dismissed="successMessage = null"
+          @close="successMessage = null"
         >
           <i class="bi bi-check-circle me-2" />
           {{ successMessage }}
         </BAlert>
 
-        <BAlert v-if="!apiAvailable" variant="info" class="mb-3">
+        <BAlert v-if="!apiAvailable" :model-value="true" variant="info" class="mb-3">
           <i class="bi bi-info-circle me-2" />
           <strong>CMS API not available.</strong>
           The About page content management API is not configured. Showing default sections for
@@ -153,8 +180,11 @@ const {
   currentVersion,
   isDraft,
   apiAvailable,
+  versionConflict,
   loadDraft,
+  loadPublished,
   saveDraft,
+  saveDraftIfEdited,
   publish,
   addSection,
 } = useCmsContent();
@@ -277,12 +307,12 @@ onMounted(async () => {
   }
 });
 
-// Autosave on navigate away (only if API is available)
-onBeforeUnmount(async () => {
-  if (apiAvailable.value && sections.value.length > 0 && !defaultPreviewActive.value) {
-    await saveDraft();
-  }
-});
+// Autosave of edits, on blur and on navigate away. The default sections shown
+// for an empty or unavailable CMS are a preview, not an edit.
+async function handleAutosave() {
+  if (apiAvailable.value && !defaultPreviewActive.value) await saveDraftIfEdited();
+}
+onBeforeUnmount(handleAutosave);
 
 const showLoading = useDelayedFlag(isLoading);
 
@@ -307,13 +337,6 @@ async function handleSaveDraft() {
     setTimeout(() => {
       successMessage.value = null;
     }, 3000);
-  }
-}
-
-// Handle autosave on blur
-async function handleAutosave() {
-  if (apiAvailable.value && sections.value.length > 0 && !defaultPreviewActive.value) {
-    await saveDraft();
   }
 }
 

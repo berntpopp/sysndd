@@ -41,7 +41,16 @@ get_ontology_object <- function(ontology_type, config_vars, tags = "everything",
     ontology_url <- config_vars[[paste0(ontology_type, "_obo_url")]]
     current_date <- format(Sys.Date(), "%Y-%m-%d")
     ontology_filename <- paste0(config_vars$download_path, file_prefix, ".", current_date, ".obo")
-    download.file(ontology_url, ontology_filename, mode = "wb")
+    import_download_file(
+      ontology_url, ontology_filename,
+      label = paste(ontology_type, "ontology"), provider = ontology_type,
+      # Only the MONDO release has a known size; the others are checked by the parser.
+      validate_fn = if (ontology_type == "mondo") {
+        disease_ontology_mapping_validate_obo
+      } else {
+        function(path) invisible(TRUE)
+      }
+    )
   }
 
   # Load the ontology

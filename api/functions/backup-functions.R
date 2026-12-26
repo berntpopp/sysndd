@@ -252,8 +252,11 @@ get_backup_metadata <- function(backup_dir = "/backup") {
   )
 }
 
-#' Restore shell command using an option file; no password on the CLI. Every
-#' shell token (option file, host, user, dbname, restore file) is shQuote'd.
+#' Restore command for `bash -c`, using an option file; no password on
+#' the CLI. Every shell token (option file, host, user, dbname, restore file) is
+#' shQuote'd. `pipefail` makes the pipeline fail when gunzip fails: without it
+#' only mysql's exit status counts, and a damaged archive whose readable part is
+#' valid SQL would be reported as a successful restore.
 .backup_restore_command <- function(db_config, option_file, restore_file, is_gzipped) {
   base <- sprintf(
     "mysql --defaults-extra-file=%s -h %s -P %s -u %s %s",
@@ -263,11 +266,44 @@ get_backup_metadata <- function(backup_dir = "/backup") {
     shQuote(db_config$user),
     shQuote(db_config$dbname)
   )
-  if (is_gzipped) {
-    sprintf("gunzip -c %s | %s", shQuote(restore_file), base)
-  } else {
-    sprintf("%s < %s", base, shQuote(restore_file))
+  sprintf("set -o pipefail; %s | %s", .backup_filtered_dump_command(restore_file, is_gzipped), base)
+}
+
+#' Check a gzip archive end to end (header, data, CRC and length trailer).
+#'
+#' @param path Path to the `.gz` file.
+#' @return `NULL` when intact, otherwise a one-line reason.
+.backup_gzip_problem <- function(path) {
+  output <- suppressWarnings(
+    system2("gzip", args = c("-t", shQuote(path)), stdout = TRUE, stderr = TRUE)
+  )
+  status <- attr(output, "status") %||% 0L
+  if (status == 0L) {
+    return(NULL)
   }
+  reason <- paste(trimws(output), collapse = " ")
+  if (nzchar(reason)) reason else sprintf("gzip -t exited with code %s", status)
+}
+
+#' Check that an uncompressed dump was written to its end.
+#'
+#' A `.sql` file has no checksum, and a copy that stops between two statements is
+#' valid SQL: mysql would replay it and report success with the later tables
+#' missing. mysqldump and mariadb-dump both end with a "Dump completed" comment.
+#'
+#' @param path Path to the `.sql` file.
+#' @return `NULL` when complete, otherwise a one-line reason.
+.backup_sql_problem <- function(path) {
+  con <- file(path, "rb")
+  on.exit(close(con))
+  seek(con, max(0, file.info(path)$size - 1024))
+  # As bytes: the cut may fall inside a multi-byte character.
+  end <- readBin(con, "raw", 1024)
+  marker <- charToRaw("\n-- Dump completed")
+  if (length(grepRaw(marker, c(charToRaw("\n"), end), fixed = TRUE)) > 0) {
+    return(NULL)
+  }
+  "the closing line \"-- Dump completed\" is missing, so the file is probably cut off"
 }
 
 #' @export
@@ -299,61 +335,29 @@ execute_mysqldump <- function(db_config, output_file, progress_fn = NULL,
   report("dumping", sprintf("Running mysqldump for database '%s'...", db_config$dbname),
          current_step, total_steps)
 
-
-  # Note: On Unix, system2 with stderr=TRUE forces stdout=TRUE internally,
-  # ignoring stdout file paths. We must capture output as character vector
-  # and write to file manually.
-  # See: https://stat.ethz.ch/R-manual/R-devel/library/base/html/system2.html
   stderr_file <- tempfile(pattern = "mysqldump_stderr_", fileext = ".txt")
   on.exit(unlink(stderr_file), add = TRUE)
 
-  result <- system2(
+  # Stream the dump straight to disk. Capturing it in R first would hold the
+  # whole uncompressed database in the worker's memory.
+  status <- suppressWarnings(system2(
     "mysqldump",
     args = args,
-    stdout = TRUE,  # Capture stdout as character vector
-    stderr = stderr_file  # Redirect stderr to temp file
-  )
+    stdout = output_file,
+    stderr = stderr_file
+  ))
 
-  # system2 returns character vector when stdout=TRUE, status as attribute
-  status <- attr(result, "status") %||% 0
-
-  # Check for errors via exit status
   if (status != 0) {
     stderr_content <- if (file.exists(stderr_file)) {
       paste(readLines(stderr_file, warn = FALSE), collapse = "\n")
     } else {
       "Unknown error"
     }
+    # A failed dump leaves a partial file that would be listed as a backup.
+    unlink(output_file)
     return(list(
       success = FALSE,
       error = sprintf("mysqldump failed (exit %d): %s", status, stderr_content)
-    ))
-  }
-
-  # Write captured output to file
-  # result is a character vector with one element per line
-  if (length(result) == 0) {
-    return(list(
-      success = FALSE,
-      error = "mysqldump completed but produced no output"
-    ))
-  }
-
-  # NB: a `return()` inside the error handler returns from the handler, NOT from
-  # execute_mysqldump — so a partially-written-then-failed dump would otherwise
-  # fall through and be reported as a valid backup. Signal via a flag and abort.
-  write_ok <- tryCatch({
-    writeLines(result, output_file)
-    TRUE
-  }, error = function(e) {
-    unlink(output_file)
-    logger::log_error("Failed to write backup file: {e$message}")
-    FALSE
-  })
-  if (!isTRUE(write_ok)) {
-    return(list(
-      success = FALSE,
-      error = "Failed to write backup file"
     ))
   }
 
@@ -367,6 +371,7 @@ execute_mysqldump <- function(db_config, output_file, progress_fn = NULL,
 
   dump_size <- file.info(output_file)$size
   if (is.na(dump_size) || dump_size == 0) {
+    unlink(output_file)
     return(list(
       success = FALSE,
       error = "mysqldump completed but output file is empty"
@@ -460,8 +465,10 @@ execute_mysqldump <- function(db_config, output_file, progress_fn = NULL,
 #'   - error: Character error message (if success=FALSE)
 #'
 #' @details
-#' For .sql.gz files: Uses system() with gunzip piped to mysql
-#' For .sql files: Uses system() with mysql redirect
+#' For .sql.gz files: the archive is tested first, then gunzip is piped to mysql
+#' in a bash pipeline with `pipefail`.
+#' Both kinds go through functions/backup-restore-filter.awk, which makes dumps with
+#' generated columns restorable. A dump that it cannot convert is refused first.
 #'
 #' @examples
 #' \dontrun{
@@ -497,10 +504,40 @@ execute_restore <- function(db_config, restore_file, progress_fn = NULL) {
   file_size <- file.info(restore_file)$size
   is_gzipped <- grepl("\\.gz$", restore_file)
 
+  if (!is_gzipped) {
+    problem <- .backup_sql_problem(restore_file)
+    if (!is.null(problem)) {
+      return(list(
+        success = FALSE,
+        error = sprintf("Backup file is damaged, nothing was restored: %s", problem)
+      ))
+    }
+  }
+
   report("restoring",
          sprintf("Restoring from %s (%.1f MB)...",
                  basename(restore_file), file_size / 1024 / 1024),
          2, 3)
+
+  # Refuse a damaged archive before the database is touched. The pipeline below
+  # would also fail, but only after replaying the readable part of the dump.
+  if (is_gzipped) {
+    problem <- .backup_gzip_problem(restore_file)
+    if (!is.null(problem)) {
+      return(list(
+        success = FALSE,
+        error = sprintf("Backup file is damaged, nothing was restored: %s", problem)
+      ))
+    }
+  }
+
+  problem <- .backup_dump_problem(restore_file, is_gzipped)
+  if (!is.null(problem)) {
+    return(list(
+      success = FALSE,
+      error = sprintf("Backup file cannot be restored, nothing was changed: %s", problem)
+    ))
+  }
 
   # Password is passed via a mode-0600 option file, never the shell command
   # string (#535 P1-1). Every shell token is shQuote'd.
@@ -509,12 +546,18 @@ execute_restore <- function(db_config, restore_file, progress_fn = NULL) {
   restore_cmd <- .backup_restore_command(db_config, option_file, restore_file, is_gzipped)
 
   # Execute restore command
-  result <- system(restore_cmd, intern = FALSE, ignore.stderr = FALSE)
+  # bash, not system()'s /bin/sh: `pipefail` is not available in every sh.
+  output <- suppressWarnings(
+    system2("bash", args = c("-c", shQuote(restore_cmd)), stdout = TRUE, stderr = TRUE)
+  )
+  result <- attr(output, "status") %||% 0L
 
   if (result != 0) {
     return(list(
       success = FALSE,
-      error = sprintf("Restore failed with exit code %d", result)
+      error = paste0(
+        sprintf("Restore failed with exit code %d", result), .backup_client_reason(output)
+      )
     ))
   }
 
@@ -541,33 +584,4 @@ is_valid_backup_filename <- function(filename) {
     return(FALSE)
   }
   grepl("\\.(sql|sql\\.gz)$", filename)
-}
-
-
-#' Check if a backup operation is currently running
-#'
-#' Queries the durable async job table for any active backup_create or
-#' backup_restore operations. Used to enforce single-concurrent-backup rule.
-#'
-#' @return Logical - TRUE if any backup job is running, FALSE otherwise
-#'
-#' @examples
-#' \dontrun{
-#' if (check_backup_in_progress()) {
-#'   return_409_conflict()
-#' }
-#' }
-#'
-#' @export
-check_backup_in_progress <- function() {
-  active_jobs <- db_execute_query(
-    paste(
-      "SELECT job_id FROM async_jobs",
-      "WHERE job_type IN ('backup_create', 'backup_restore')",
-      "AND status IN ('queued', 'running', 'cancel_requested')",
-      "LIMIT 1"
-    )
-  )
-
-  nrow(active_jobs) > 0
 }

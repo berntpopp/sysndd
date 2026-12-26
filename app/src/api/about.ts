@@ -12,7 +12,7 @@
 // blob, but the current admin/public About UI owns the CMS section schema in
 // `@/types`.
 
-import type { AxiosRequestConfig } from 'axios';
+import type { AxiosRequestConfig, AxiosResponse } from 'axios';
 import type { AboutSection } from '@/types';
 import { apiClient } from './client';
 
@@ -32,6 +32,19 @@ export interface AboutMutationResponse {
   version?: number;
   /** Present on the 4xx/5xx error branches. */
   error?: string;
+}
+
+/** Sections together with the published version they are based on. */
+export interface VersionedAboutSections {
+  sections: AboutSection[];
+  /** `0` when nothing is published yet, `null` when the server did not say. */
+  baseVersion: number | null;
+}
+
+interface AboutWriteRequest {
+  sections: AboutSection[];
+  /** Published version the edit started from; an older one is refused on publish (409). */
+  base_version?: number;
 }
 
 type AboutSectionsPayload = AboutSection[] | { sections?: AboutSection[] | null };
@@ -56,18 +69,31 @@ export function normalizeAboutSections(
   return [];
 }
 
+function withVersion(response: AxiosResponse<AboutSectionsPayload>): VersionedAboutSections {
+  const header = response.headers?.['x-about-version'];
+  const version = Number(header);
+  return {
+    sections: normalizeAboutSections(response.data),
+    baseVersion: header != null && header !== '' && Number.isInteger(version) ? version : null,
+  };
+}
+
+function writeBody(sections: AboutSection[], baseVersion?: number | null): AboutWriteRequest {
+  return baseVersion == null ? { sections } : { sections, base_version: baseVersion };
+}
+
 /**
  * GET /api/about/draft
  * Mirrors api/endpoints/about_endpoints.R:34 (handler `@get /draft`).
  *
  * Administrator-only. Returns the current user's draft if it exists, else the
- * latest published content, else an empty array.
+ * latest published content, else an empty array, with the published version it
+ * is based on (`X-About-Version` header).
  *
  * Throws AxiosError on non-2xx (401/403 if the caller is not an Administrator).
  */
-export async function getAboutDraft(config?: AxiosRequestConfig): Promise<AboutSection[]> {
-  const payload = await apiClient.get<AboutSectionsPayload>('/api/about/draft', config);
-  return normalizeAboutSections(payload);
+export async function getAboutDraft(config?: AxiosRequestConfig): Promise<VersionedAboutSections> {
+  return withVersion(await apiClient.raw.get<AboutSectionsPayload>('/api/about/draft', config));
 }
 
 /**
@@ -75,18 +101,20 @@ export async function getAboutDraft(config?: AxiosRequestConfig): Promise<AboutS
  * Mirrors api/endpoints/about_endpoints.R:92 (handler `@put /draft`).
  *
  * Administrator-only. Replaces the current user's draft with the supplied
- * sections (atomic upsert via DB transaction).
+ * sections (atomic upsert via DB transaction). `baseVersion` is the published
+ * version the edit started from.
  *
  * Throws AxiosError on non-2xx (400 for empty `sections`, 401/403 for the
  * auth filter, 500 if the DB transaction fails).
  */
 export async function saveAboutDraft(
   sections: AboutSection[],
+  baseVersion?: number | null,
   config?: AxiosRequestConfig
 ): Promise<AboutMutationResponse> {
-  return apiClient.put<AboutMutationResponse, { sections: AboutSection[] }>(
+  return apiClient.put<AboutMutationResponse, AboutWriteRequest>(
     '/api/about/draft',
-    { sections },
+    writeBody(sections, baseVersion),
     config
   );
 }
@@ -98,15 +126,17 @@ export async function saveAboutDraft(
  * Administrator-only. Creates a new published version (auto-incremented from
  * the highest existing `version`) and deletes the user's draft.
  *
- * Throws AxiosError on non-2xx (same shape as `saveAboutDraft`).
+ * Throws AxiosError on non-2xx (same shape as `saveAboutDraft`), 409 when a
+ * version newer than `baseVersion` is published; nothing is changed then.
  */
 export async function publishAbout(
   sections: AboutSection[],
+  baseVersion?: number | null,
   config?: AxiosRequestConfig
 ): Promise<AboutMutationResponse> {
-  return apiClient.post<AboutMutationResponse, { sections: AboutSection[] }>(
+  return apiClient.post<AboutMutationResponse, AboutWriteRequest>(
     '/api/about/publish',
-    { sections },
+    writeBody(sections, baseVersion),
     config
   );
 }
@@ -124,4 +154,11 @@ export async function publishAbout(
 export async function getPublishedAbout(config?: AxiosRequestConfig): Promise<AboutSection[]> {
   const payload = await apiClient.get<AboutSectionsPayload>('/api/about/published', config);
   return normalizeAboutSections(payload);
+}
+
+/** Like `getPublishedAbout`, with the number of the published version. */
+export async function getPublishedAboutVersion(
+  config?: AxiosRequestConfig
+): Promise<VersionedAboutSections> {
+  return withVersion(await apiClient.raw.get<AboutSectionsPayload>('/api/about/published', config));
 }

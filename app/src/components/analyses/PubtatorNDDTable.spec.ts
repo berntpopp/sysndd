@@ -109,7 +109,6 @@ async function mountSubject(props: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   makeToastSpy.mockClear();
-  vi.stubEnv('VITE_URL', 'https://sysndd.test');
 });
 
 afterEach(() => {

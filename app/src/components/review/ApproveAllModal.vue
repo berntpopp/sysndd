@@ -12,7 +12,13 @@
     header-class="border-bottom-0 pb-0"
     footer-class="border-top-0 pt-0"
     header-close-label="Close"
-    @ok="$emit('ok')"
+    :busy="busy"
+    :ok-disabled="!selected"
+    @ok="
+      $event.preventDefault();
+      $emit('ok');
+    "
+    @hide="holdOpenWhile(busy, $event)"
   >
     <template #title>
       <div class="d-flex align-items-center">
@@ -32,7 +38,8 @@
       </div>
       <p class="mb-2">Are you sure you want to approve <strong>ALL</strong> {{ resourceLabel }}?</p>
       <p class="text-muted small mb-3">
-        This will approve {{ totalRows }} pending {{ resourceLabel }} at once.
+        This will approve {{ totalRows }} pending {{ resourceLabel }} at once. If an entity has
+        several, only the newest is approved and the older ones are dismissed.
       </p>
     </div>
 
@@ -51,9 +58,12 @@
 
 <script setup lang="ts">
 import { ref } from 'vue';
+import { holdOpenWhile } from '@/utils/modalEvents';
 
 defineProps({
   modalId: { type: String, default: 'approveAllModal' },
+  /** True while the request runs: the dialog cannot be answered or closed. */
+  busy: { type: Boolean, default: false },
   totalRows: { type: Number, default: 0 },
   selected: { type: Boolean, default: false },
   /** Heading text ("Approve All Reviews" / "Approve All Statuses"). */

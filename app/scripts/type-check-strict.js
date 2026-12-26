@@ -124,7 +124,6 @@ const scopes = [
       'src/components/review/EditReviewModal.vue',
       'src/components/review/EditStatusModal.vue',
       'src/components/cms/SectionEditor.vue',
-      'src/composables/useTableMethods.ts',
       'src/views/curate/ApproveReview.vue',
       // TOAST-SHIM
       'src/composables/useToast.ts',

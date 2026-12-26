@@ -25,8 +25,15 @@ Use this skill before touching clustering, the snapshot builder/validator, the c
 
 The memoise key is call-args **plus a call-time `.cache_fingerprint`** (`analysis-cache-fingerprint.R`).
 
-- **Code change to clustering inputs/algorithm → bump `CLUSTER_LOGIC_VERSION`.** This is the only thing that changes the key for a code-only change; the data-identity components (STRING channel, exp+db file `size:mtime`, MCA prevalence band) won't. This **supersedes** the manual `CACHE_VERSION` bump for clustering caches (`CACHE_VERSION` nukes *all* memoised `.rds` and still governs other return-shape changes).
-- **Data/channel/prevalence change → self-invalidates** via the fingerprint at call time, no restart needed.
+- **Code change to clustering inputs/algorithm → bump `CLUSTER_LOGIC_VERSION`.** This is the only thing that changes the key for a code-only change; the identity components (STRING channel, exp+db file `size:mtime`, HGNC-to-STRING mapping, igraph version; MCA prevalence band, FactoMineR version) won't. This **supersedes** the manual `CACHE_VERSION` bump for clustering caches (`CACHE_VERSION` nukes *all* memoised `.rds` and still governs other return-shape changes).
+- **Data/channel/prevalence/package change → self-invalidates** via the fingerprint at call time, no restart needed.
+- **A memoised function that reads curated rows itself carries `.data_version`** (`analysis_data_cache_version()`): `gen_network_edges`, `generate_phenotype_correlations`. Its arguments do not identify the data. The builder calls the unmemoised correlation function, because it stamps the snapshot with the current source version.
+- **Pass genes through `canonical_clustering_genes()`** before `gen_string_clust_obj_mem`. The partition does not depend on gene order, the key does; one order lets the builder, the network and the LLM path share one clustering.
+- Entries expire after 24 hours (`bootstrap/init_cache.R`); that is a safety net, not the invalidation mechanism.
+
+## Precision
+
+Serialize analysis results with `digits = NA`. jsonlite's default of four decimals stores an FDR of 4e-5 as `0`. This applies to stored rows, canonical JSON (hashes, release files), every route that serves p-values or FDRs (also job results, cluster summaries and the PubTator gene list) and both MCP copies (`content` text and `structuredContent`); the UI does the rounding. Correlations are rounded to two decimals on purpose when they are computed. `test-endpoint-full-precision.R` calls the real routes; add a new one there.
 
 ## The Coherence Gate — Do Not Bypass
 

@@ -9,6 +9,7 @@
 <script>
 import useToast from '@/composables/useToast';
 import { useAuth } from '@/composables/useAuth';
+import { requiresSignIn } from '@/router/signInRedirect';
 
 export default {
   name: 'LogoutCountdownBadge',
@@ -39,20 +40,19 @@ export default {
     clearInterval(this.interval);
   },
   methods: {
-    doUserLogOut() {
-      if (this.auth.isAuthenticated.value) {
-        this.auth.logout();
+    /** Ends the expired session. Public pages stay open; the rest needs a new sign-in. */
+    endSession() {
+      // Another tab may have renewed the session in the meantime.
+      this.auth.syncFromStorage();
+      if (this.auth.user.value?.exp?.[0] > Date.now() / 1000) return;
 
-        // based on https://stackoverflow.com/questions/57837758/navigationduplicated-navigating-to-current-location-search-is-not-allowed
-        // to avoid double navigation
-        // https://stackoverflow.com/questions/41301099/do-we-have-router-reload-in-vue-router
-        const path = '/';
-
-        if (this.$route.path !== path) {
-          this.$router.push({ name: 'Home' });
-        } else {
-          this.$router.go();
-        }
+      this.auth.logout();
+      this.makeToast('Your session has ended. Sign in again to continue.', 'Signed out', 'warning');
+      if (requiresSignIn(this.$route)) {
+        this.$router.push({
+          name: 'Login',
+          query: { reason: 'session-expired', redirect: this.$route.fullPath },
+        });
       }
     },
     updateDiffs() {
@@ -82,7 +82,7 @@ export default {
           );
         }
       } else {
-        this.doUserLogOut();
+        this.endSession();
       }
     },
   },

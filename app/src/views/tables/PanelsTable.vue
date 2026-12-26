@@ -65,6 +65,7 @@
               :initial-per-page="perPage"
               :page-options="pageOptions"
               :current-page="currentPage"
+              cursor-paging
               @page-change="handlePageChange"
               @per-page-change="handlePerPageChange"
             />
@@ -80,7 +81,6 @@
         <BTable
           :items="items"
           :fields="tableFields"
-          :filter-included-fields="filterOn"
           :sort-by="sortBy"
           :busy="isBusy"
           :stacked="false"
@@ -187,6 +187,9 @@ import PanelsTableControls from './PanelsTableControls.vue';
 import { useUiStore } from '@/stores/ui';
 
 import { getPanelOptions, browsePanels, browsePanelsXlsx } from '@/api/panels';
+import { cursorForPage } from '@/composables/useCursorTableState';
+import { downloadBlob } from '@/utils/downloadBlob';
+import { warnAboutCutExport } from '@/utils/exportLimit';
 
 // Short columns get a fixed width so the coordinate columns keep the rest.
 const PANEL_COLUMN_WIDTHS = { category: '8.5rem', inheritance: '9.5rem', symbol: '8rem' };
@@ -229,7 +232,6 @@ export default {
       categories_list: [],
       inheritance_list: [],
       columns_list: [],
-      sort_list: [],
       selected_category: null,
       selected_inheritance: null,
       selected_columns: [],
@@ -237,6 +239,7 @@ export default {
       fields: [],
       totalRows: 0,
       currentPage: 1,
+      totalPages: 0,
       currentItemID: 0,
       prevItemID: null,
       nextItemID: null,
@@ -245,12 +248,9 @@ export default {
       pageOptions: [10, 25, 50, 200],
       // Bootstrap-Vue-Next uses array-based sortBy format
       sortBy: [{ key: 'symbol', order: 'asc' }],
-      filter: null,
-      filterOn: [],
       loading: true,
       isBusy: true,
       downloading: false,
-      show_table: false,
       panelRequestSerial: 0,
     };
   },
@@ -318,40 +318,8 @@ export default {
       this.requestSelected();
     },
     handlePageChange(value) {
-      if (value === 1) {
-        this.currentItemID = 0;
-        this.requestSelected();
-      } else if (value === this.totalPages) {
-        this.currentItemID = this.lastItemID;
-        this.requestSelected();
-      } else if (value > this.currentPage) {
-        this.currentItemID = this.nextItemID;
-        this.requestSelected();
-      } else if (value < this.currentPage) {
-        this.currentItemID = this.prevItemID;
-        this.requestSelected();
-      }
-    },
-    filtered() {
-      const filter_string_not_empty = Object.filter(this.filter, (value) => value !== '');
-
-      if (Object.keys(filter_string_not_empty).length !== 0) {
-        this.filter_string = `contains(${Object.keys(filter_string_not_empty)
-          .map((key) => [key, this.filter[key]].join(','))
-          .join('),contains(')})`;
-        this.requestSelected();
-      } else {
-        this.filter_string = '';
-        this.requestSelected();
-      }
-    },
-    removeFilters() {
-      this.filter = { any: '' };
-      this.filtered();
-    },
-    removeSearch() {
-      this.filter.any = '';
-      this.filtered();
+      this.currentItemID = cursorForPage(value, this);
+      this.requestSelected();
     },
     async loadOptionsData() {
       this.loading = true;
@@ -364,15 +332,7 @@ export default {
 
         this.selected_category = this.$route.params.category_input;
         this.selected_inheritance = this.$route.params.inheritance_input;
-        this.selected_columns = data[2].options;
-        this.sort_list = data[2].options;
-
-        const c = [];
-        for (let i = 0; i < data[2].options.length; i += 1) {
-          c.push(data[2].options[i].value);
-        }
-
-        this.selected_columns = c;
+        this.selected_columns = data[2].options.map((option) => option.value);
 
         this.requestSelected();
       } catch (e) {
@@ -435,6 +395,7 @@ export default {
     },
     async requestExcel() {
       this.downloading = true;
+      const matchingRows = this.totalRows;
 
       // Extract sort column and order from array-based sortBy (Bootstrap-Vue-Next format)
       const sortColumn = this.sortBy.length > 0 ? this.sortBy[0].key : 'symbol';
@@ -449,14 +410,8 @@ export default {
           fields: this.selected_columns.join(),
         });
 
-        const fileURL = window.URL.createObjectURL(new Blob([blob]));
-        const fileLink = document.createElement('a');
-
-        fileLink.href = fileURL;
-        fileLink.setAttribute('download', 'sysndd_panels.xlsx');
-        document.body.appendChild(fileLink);
-
-        fileLink.click();
+        downloadBlob(blob, 'sysndd_panels.xlsx');
+        warnAboutCutExport(matchingRows, this.makeToast);
       } catch (e) {
         this.makeToast(e, 'Error', 'danger');
       }

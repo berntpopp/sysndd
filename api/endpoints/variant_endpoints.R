@@ -80,6 +80,7 @@ function(req,
 #* It first gathers entity-variant associations via
 #* `generate_variant_entities_list()`, then constructs a matrix
 #* of presence/absence to compute correlation (or another metric).
+#* Terms recorded as absent or uncertain do not count as carried.
 #*
 #* # `Return`
 #* A data frame (long format) containing columns like "x", "x_id",
@@ -90,8 +91,8 @@ function(req,
 #*
 #* @param filter:str A string representing a filter query to use
 #*                  when selecting data from the database.
-#* @param limit:int Maximum number of rows per page (default: 50, max: 500).
-#* @param offset:int Number of rows to skip (default: 0).
+#* @param limit:int Accepted for compatibility; has no effect.
+#* @param offset:int Accepted for compatibility; has no effect.
 #*
 #* @get correlation
 function(res,
@@ -111,7 +112,7 @@ function(res,
 
   # 3) Parse out the vario_id from e.g. "1-VariO:0001" (leading digits-dash)
   db_variants <- variant_entities_data %>%
-    mutate(vario_id = str_remove(modifier_variant_id, "^[0-9]+-")) %>%
+    keep_observed_annotations("modifier_variant_id", "vario_id", observed_modifier_ids(pool)) %>%
     # Join on vario_id
     left_join(variation_ontology_list_tbl, by = "vario_id") %>%
     # Rename vario_name -> variant_name for pivot convenience
@@ -177,7 +178,8 @@ function(res,
 #*
 #* # `Details`
 #* Similar approach to the correlation endpoint, but instead of computing
-#* correlation, it simply tallies how many times each variant (vario_id) appears.
+#* correlation, it simply tallies how many entities carry each variant type
+#* (vario_id). Terms recorded as absent or uncertain are not counted.
 #*
 #* # `Return`
 #* A data frame with columns "variant_name", "vario_id", and "count".
@@ -186,8 +188,8 @@ function(res,
 #* @serializer json list(na="string")
 #*
 #* @param filter:str Filter expression to restrict the entity set.
-#* @param limit:int Maximum number of items per page (default: 50, max: 500).
-#* @param offset:int Number of items to skip (default: 0).
+#* @param limit:int Accepted for compatibility; has no effect.
+#* @param offset:int Accepted for compatibility; has no effect.
 #*
 #* @get count
 function(res,
@@ -206,7 +208,7 @@ function(res,
 
   # 3) Parse vario_id and join
   db_variants <- variant_entities_data %>%
-    mutate(vario_id = str_remove(modifier_variant_id, "^[0-9]+-")) %>%
+    keep_observed_annotations("modifier_variant_id", "vario_id", observed_modifier_ids(pool)) %>%
     left_join(variation_ontology_list_tbl, by = "vario_id") %>%
     rename(variant_name = vario_name) %>%
     dplyr::select(entity_id, vario_id, variant_name)

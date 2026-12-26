@@ -4,12 +4,13 @@
 # These integration tests drive the real auth_refresh against the rolled-back
 # test transaction by passing the transaction connection as the `pool` argument
 # (auth_refresh already takes `pool`). Fixtures use parameterized SQL against the
-# real `user` schema (user_create() is broken).
+# real `user` schema.
 
 library(testthat)
 library(jose)
 
 source_api_file("core/errors.R", local = FALSE)
+source_api_file("core/security.R", local = FALSE)
 source_api_file("functions/db-helpers.R", local = FALSE)
 source_api_file("functions/response-helpers.R", local = FALSE)
 source_api_file("functions/user-repository.R", local = FALSE)

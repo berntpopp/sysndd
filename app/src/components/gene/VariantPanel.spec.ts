@@ -32,4 +32,51 @@ describe('VariantPanel', () => {
     expect(wrapper.findAll('ul > li')).toHaveLength(1);
     expect(wrapper.get('li label input').attributes('aria-label')).toContain('p.Arg10His');
   });
+
+  it('keeps two variants at the same residue apart', async () => {
+    const other: ClinVarVariant = {
+      ...variant,
+      hgvsp: 'p.Arg10Cys',
+      variant_id: '1-999-C-T',
+      clinical_significance: 'Benign',
+    };
+    const wrapper = mount(VariantPanel, {
+      props: { variants: [variant, other] },
+      global: { stubs: { BButton: { template: '<button><slot /></button>' } } },
+    });
+    const boxes = wrapper.findAll<HTMLInputElement>('li input');
+
+    await boxes[0].trigger('change');
+    expect(boxes.map((box) => box.element.checked)).toEqual([true, false]);
+
+    await boxes[1].trigger('change');
+    expect(boxes.map((box) => box.element.checked)).toEqual([true, true]);
+    expect(
+      wrapper
+        .emitted('toggle-variant')!
+        .map(([payload]) => payload as { variant: ClinVarVariant; selected: boolean })
+        .map(({ variant: v, selected }) => [v.hgvsp, selected])
+    ).toEqual([
+      ['p.Arg10His', true],
+      ['p.Arg10Cys', true],
+    ]);
+  });
+
+  it('shows the hover tooltip without re-rendering the list', async () => {
+    let updates = 0;
+    const wrapper = mount(
+      { ...VariantPanel, updated: () => updates++ },
+      {
+        props: { variants: [variant] },
+        global: { stubs: { BButton: { template: '<button><slot /></button>' } } },
+      }
+    );
+
+    await wrapper.get('li').trigger('mouseenter');
+    expect(document.querySelector('.variant-tooltip')?.textContent).toContain('p.Arg10His');
+    await wrapper.get('li').trigger('mouseleave');
+    expect(document.querySelector('.variant-tooltip')).toBeNull();
+    expect(updates).toBe(0);
+    wrapper.unmount();
+  });
 });

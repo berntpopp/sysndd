@@ -4,16 +4,16 @@
 # All functions use parameterized queries via db-helpers.R for SQL injection prevention.
 #
 # Functions:
-# - review_find_by_id: Find single review by ID
 # - review_find_by_entity: Find all reviews for entity
 # - review_create: Create new review
-# - review_update: Update review (resets approval status)
-# - review_approve: Approve/reject reviews (atomic multi-statement operation)
-# - review_update_re_review_status: Update re_review_entity_connect status
+# - review_update: Update a pending review draft (resets its decision)
+# - review_approve: Approve/dismiss reviews (functions/curation-approval.R)
+#
+# Values are always bound as parameters. Never escape quotes in them: the
+# escape would be stored as part of the text.
 
 library(tibble)
 library(dplyr)
-library(stringr)
 library(rlang)
 
 #' Lazy tbl of PRIMARY + APPROVED reviews only — the single public-read gate.
@@ -32,25 +32,6 @@ primary_approved_reviews <- function(pool, cols = NULL) {
     dplyr::filter(is_primary == 1 & review_approved == 1)
   if (!is.null(cols)) out <- out %>% dplyr::select(dplyr::all_of(cols))
   out
-}
-
-#' Find review by ID
-#'
-#' @param review_id Integer review ID
-#' @return Tibble with 1 row if found, 0 rows if not found
-#'
-#' @examples
-#' \dontrun{
-#' review <- review_find_by_id(5)
-#' }
-#'
-#' @export
-review_find_by_id <- function(review_id) {
-  # nolint start: line_length_linter
-  sql <- "SELECT review_id, entity_id, synopsis, is_primary, review_approved, approving_user_id FROM ndd_entity_review WHERE review_id = ?"
-  # nolint end
-
-  db_execute_query(sql, list(review_id))
 }
 
 #' Find all reviews for entity
@@ -76,8 +57,8 @@ review_find_by_entity <- function(entity_id) {
 
 #' Create new review
 #'
-#' Validates required fields and creates a new review record.
-#' Escapes single quotes in synopsis to prevent SQL syntax errors.
+#' Validates required fields and creates a new review record. The synopsis is
+#' stored exactly as given.
 #'
 #' @param review_data List or data frame with review fields:
 #'   - entity_id (required)
@@ -129,11 +110,7 @@ review_create <- function(review_data, conn = NULL) {
     )
   }
 
-  # Escape single quotes in synopsis (even if NA, handle safely)
-  synopsis <- review_data$synopsis
-  if (!is.null(synopsis) && !is.na(synopsis) && is.character(synopsis)) {
-    synopsis <- stringr::str_replace_all(synopsis, "'", "''")
-  }
+  synopsis <- if (is.null(review_data$synopsis)) NA_character_ else review_data$synopsis
 
   # Always-present columns
   cols <- c("entity_id", "synopsis", "review_user_id")
@@ -169,14 +146,20 @@ review_create <- function(review_data, conn = NULL) {
   return(as.integer(result$review_id[1]))
 }
 
-#' Update review
+#' Update a pending review draft
 #'
-#' Updates review fields and resets approval status.
-#' Cannot change entity_id (business rule).
-#' Uses transaction for atomic update.
+#' Writes synopsis and/or comment and returns the draft to the pending queue
+#' (`review_approved = 0`, no deciding user), so an edited draft that a Curator
+#' dismissed earlier is decided on again.
+#'
+#' Only for drafts: an approved review is never edited in place, see
+#' curation_resolve_target(). The author (`review_user_id`) never changes.
 #'
 #' @param review_id Integer review ID to update
-#' @param updates Named list of fields to update (e.g., list(synopsis = "new text"))
+#' @param updates Named list with `synopsis` and/or `comment`. NULL values are
+#'   ignored. Any other column is refused: the SET clause is built from these
+#'   names.
+#' @param conn Open transaction connection, or NULL to use the pool.
 #'
 #' @return Integer count of affected rows
 #'
@@ -187,28 +170,7 @@ review_create <- function(review_data, conn = NULL) {
 #'
 #' @export
 review_update <- function(review_id, updates, conn = NULL) {
-
-  # Remove entity_id if present (not allowed to change)
-  if ("entity_id" %in% names(updates)) {
-    updates$entity_id <- NULL
-  }
-
-  # Remove review_id if present (used in WHERE clause)
-  if ("review_id" %in% names(updates)) {
-    updates$review_id <- NULL
-  }
-
-
-  # Protect review_user_id - original re-reviewer identity must never change (BUG-08)
-  if ("review_user_id" %in% names(updates)) {
-    log_debug(
-      "Prevented review_user_id modification attempt for review {review_id}. ",
-      "Original re-reviewer identity is protected."
-    )
-    updates$review_user_id <- NULL
-  }
-
-  # Validate we have something to update
+  updates <- purrr::compact(updates)
   if (length(updates) == 0) {
     rlang::abort(
       message = "No valid fields to update",
@@ -216,228 +178,44 @@ review_update <- function(review_id, updates, conn = NULL) {
     )
   }
 
-  # SECURITY (defense-in-depth, LOW-8): the SET clause below is built from
-  # names(updates). The main /api/review/update path passes a fixed-column
-  # tibble (synopsis/comment), but svc_review_update() and direct callers pass
-  # arbitrary update_data, so restrict to writable ndd_entity_review columns
-  # before interpolation to prevent SQL-identifier injection / mass-assignment.
-  # entity_id / review_id / review_user_id are already stripped above.
-  allowed_review_cols <- c("synopsis", "comment", "is_primary",
-                           "review_approved", "approving_user_id", "review_date")
+  allowed_review_cols <- c("synopsis", "comment")
   bad_cols <- setdiff(names(updates), allowed_review_cols)
   if (length(bad_cols) > 0) {
     stop_for_bad_request(paste("Disallowed review field(s):", paste(bad_cols, collapse = ", ")))
   }
   for (f in names(updates)) validate_query_column(f, allowed_review_cols)
 
-  # Escape single quotes in synopsis if present
-  if ("synopsis" %in% names(updates)) {
-    synopsis <- updates$synopsis
-    if (!is.null(synopsis) && !is.na(synopsis) && is.character(synopsis)) {
-      updates$synopsis <- stringr::str_replace_all(synopsis, "'", "''")
-    }
-  }
-
-  # Convert logical values to integer for MySQL
-  updates <- lapply(updates, function(v) {
-    if (is.logical(v)) as.integer(v) else v
-  })
-
-  write_update <- function(txn_conn) {
-    # Build parameterized query: column names from code (safe), values via params
-    col_names <- names(updates)
-    set_clause <- paste0(col_names, " = ?", collapse = ", ")
-    update_query <- paste0("UPDATE ndd_entity_review SET ", set_clause, " WHERE review_id = ?")
-
-    # Prepare params list: all column values + review_id for WHERE
-    params_list <- c(as.list(updates), list(review_id))
-
-    # Perform the review update
-    affected <- db_execute_statement(update_query, params_list, conn = txn_conn)
-
-    # Reset approval status
-    db_execute_statement(
-      "UPDATE ndd_entity_review SET review_approved = 0 WHERE review_id = ?",
-      list(review_id),
-      conn = txn_conn
-    )
-
-    # Reset approval user
-    db_execute_statement(
-      "UPDATE ndd_entity_review SET approving_user_id = NULL WHERE review_id = ?",
-      list(review_id),
-      conn = txn_conn
-    )
-
-    return(affected)
-  }
-
-  if (!is.null(conn)) {
-    return(write_update(conn))
-  }
-
-  db_with_transaction(function(txn_conn) write_update(txn_conn))
+  db_execute_statement(
+    paste0(
+      "UPDATE ndd_entity_review SET ", paste0(names(updates), " = ?", collapse = ", "),
+      ", review_approved = 0, approving_user_id = NULL WHERE review_id = ?"
+    ),
+    c(unname(as.list(updates)), list(review_id)),
+    conn = conn
+  )
 }
 
-#' Approve or reject reviews
+#' Approve or dismiss reviews
 #'
-#' Handles single review_id or vector of review_ids.
-#' When approving: resets is_primary for all reviews of the same entities, then
-#' sets is_primary, review_approved, and approving_user_id for the specified reviews.
-#' When rejecting: sets review_approved = 0 and approving_user_id.
-#' Uses transaction for atomicity.
+#' Approving makes a review the entity's one live review (`is_primary = 1`,
+#' `review_approved = 1`) and dismisses the entity's other pending reviews.
+#' Dismissing only records who decided. See functions/curation-approval.R.
 #'
-#' @param review_ids Integer or integer vector of review IDs
-#' @param approving_user_id Integer user ID of the approving user
-#' @param approved Logical - TRUE to approve, FALSE to reject
+#' @param review_ids Integer or integer vector of review IDs. When approving, at
+#'   most one per entity.
+#' @param approving_user_id Integer user ID of the deciding user
+#' @param approved Logical - TRUE to approve, FALSE to dismiss
+#' @param conn Open transaction connection, or NULL to run in an own transaction
 #'
 #' @return Integer vector of affected review_ids
 #'
 #' @examples
 #' \dontrun{
-#' # Approve single review
 #' review_approve(5, approving_user_id = 10, approved = TRUE)
-#'
-#' # Approve multiple reviews
-#' review_approve(c(5, 10, 15), approving_user_id = 10, approved = TRUE)
-#'
-#' # Reject review
 #' review_approve(5, approving_user_id = 10, approved = FALSE)
 #' }
 #'
 #' @export
 review_approve <- function(review_ids, approving_user_id, approved = TRUE, conn = NULL) {
-  # Ensure review_ids is vector
-  review_ids <- as.integer(review_ids)
-
-  # Validate inputs
-  if (length(review_ids) == 0) {
-    rlang::abort(
-      message = "review_ids cannot be empty",
-      class = c("review_validation_error", "validation_error")
-    )
-  }
-
-  if (is.null(approving_user_id) || is.na(approving_user_id)) {
-    rlang::abort(
-      message = "approving_user_id is required",
-      class = c("review_validation_error", "validation_error")
-    )
-  }
-
-  approve_reviews <- function(txn_conn) {
-    # Get entity_ids for these reviews
-    review_placeholders <- paste(rep("?", length(review_ids)), collapse = ", ")
-    sql_get_entities <- paste0(
-      "SELECT entity_id FROM ndd_entity_review WHERE review_id IN (",
-      review_placeholders,
-      ")"
-    )
-
-    entity_data <- db_execute_query(sql_get_entities, as.list(review_ids), conn = txn_conn)
-    entity_ids <- unique(entity_data$entity_id)
-
-    if (approved) {
-      # Build parameterized IN clause for entity_ids
-      entity_placeholders <- paste(rep("?", length(entity_ids)), collapse = ", ")
-
-      # Reset all reviews to not primary for these entities
-      sql_reset_primary <- paste0(
-        "UPDATE ndd_entity_review SET is_primary = 0 WHERE entity_id IN (",
-        entity_placeholders,
-        ")"
-      )
-      db_execute_statement(sql_reset_primary, as.list(entity_ids), conn = txn_conn)
-
-      # Set the specified reviews to primary
-      sql_set_primary <- paste0(
-        "UPDATE ndd_entity_review SET is_primary = 1 WHERE review_id IN (",
-        review_placeholders,
-        ")"
-      )
-      db_execute_statement(sql_set_primary, as.list(review_ids), conn = txn_conn)
-
-      # Add approving_user_id
-      sql_set_user <- paste0(
-        "UPDATE ndd_entity_review SET approving_user_id = ? WHERE review_id IN (",
-        review_placeholders,
-        ")"
-      )
-      db_execute_statement(sql_set_user, c(list(approving_user_id), as.list(review_ids)), conn = txn_conn)
-
-      # Set review_approved status to approved
-      sql_set_approved <- paste0(
-        "UPDATE ndd_entity_review SET review_approved = 1 WHERE review_id IN (",
-        review_placeholders,
-        ")"
-      )
-      db_execute_statement(sql_set_approved, as.list(review_ids), conn = txn_conn)
-
-      # Auto-dismiss other pending reviews for the same entities
-      db_execute_statement(
-        paste0(
-          "UPDATE ndd_entity_review SET approving_user_id = ? ",
-          "WHERE entity_id IN (", entity_placeholders, ") ",
-          "AND review_approved = 0 AND approving_user_id IS NULL ",
-          "AND review_id NOT IN (", review_placeholders, ")"
-        ),
-        c(list(approving_user_id), as.list(entity_ids), as.list(review_ids)),
-        conn = txn_conn
-      )
-    } else {
-      # Rejection: add approving_user_id and set review_approved to 0
-      sql_set_user <- paste0(
-        "UPDATE ndd_entity_review SET approving_user_id = ? WHERE review_id IN (",
-        review_placeholders,
-        ")"
-      )
-      db_execute_statement(sql_set_user, c(list(approving_user_id), as.list(review_ids)), conn = txn_conn)
-
-      sql_set_rejected <- paste0(
-        "UPDATE ndd_entity_review SET review_approved = 0 WHERE review_id IN (",
-        review_placeholders,
-        ")"
-      )
-      db_execute_statement(sql_set_rejected, as.list(review_ids), conn = txn_conn)
-    }
-
-    # Sync re-review approval flag atomically within this transaction
-    sync_rereview_approval(
-      review_ids = review_ids,
-      approving_user_id = approving_user_id,
-      conn = txn_conn
-    )
-
-    return(review_ids)
-  }
-
-  if (!is.null(conn)) {
-    return(approve_reviews(conn))
-  }
-
-  db_with_transaction(function(txn_conn) approve_reviews(txn_conn))
-}
-
-#' Update re-review entity connection status
-#'
-#' Called when creating a review in the re-review context.
-#' Sets re_review_review_saved = 1 and links the review_id.
-#'
-#' @param entity_id Integer entity ID
-#' @param review_id Integer review ID that was created
-#'
-#' @return Integer count of affected rows
-#'
-#' @examples
-#' \dontrun{
-#' review_update_re_review_status(entity_id = 10, review_id = 5)
-#' }
-#'
-#' @export
-review_update_re_review_status <- function(entity_id, review_id, conn = NULL) {
-  sql <- "UPDATE re_review_entity_connect SET re_review_review_saved = 1, review_id = ? WHERE entity_id = ?"
-
-  params <- list(review_id, entity_id)
-
-  db_execute_statement(sql, params, conn = conn)
+  curation_decide_rows("review", review_ids, approving_user_id, approved, conn = conn)
 }

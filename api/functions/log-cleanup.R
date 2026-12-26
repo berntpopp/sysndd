@@ -4,7 +4,7 @@
 #### bootstraps config + the connection pool and delegates to `run_log_cleanup()`.
 ####
 #### Scope: the high-volume operational request log table `logging`
-#### (DATETIME `timestamp` column, indexed by `idx_logging_timestamp`). This is
+#### (DATETIME `timestamp` column, indexed by `idx_logging_timestamp_status`). This is
 #### the table the Plumber `postroute` hook writes one row per request to via
 #### `log_message_to_db()`. Other low-volume audit tables (e.g.
 #### `llm_generation_log`, `async_job_events`) are intentionally NOT pruned here;
@@ -332,6 +332,19 @@ prune_dated_files <- function(file_basename, folder = "data/", keep = 2L, logger
   invisible(deleted)
 }
 
+#' Dated files that the importers leave behind, by folder.
+#'
+#' Every importer that writes "<prefix>.<YYYY-MM-DD>.<ext>" needs an entry.
+DATED_IMPORT_FILES <- list(
+  "data/." = c(
+    "non_alt_loci_set", "genemap2", "mim2gene", "phenotype_hpoa", "phenotype_to_genes",
+    "disease_ontology_set", "mondo_obo", "mondo_ontology_mapping"
+  ),
+  "data/mondo_mappings" = c("mondo-omim", "mondo-full", "mondo-obo"),
+  "data/pending_ontology" = "pending_ontology_update",
+  "results/ontology" = "omim_genemap2"
+)
+
 #' Run automated data and results directory cleanup
 #'
 #' @param data_dir Path to data directory (default "data/").
@@ -347,18 +360,12 @@ run_data_directory_cleanup <- function(data_dir = "data/",
                                        logger = message) {
   pruned_count <- 0L
 
-  prefixes <- c(
-    "hgnc_complete_set",
-    "genemap2",
-    "mim2gene",
-    "disease_ontology_set",
-    "mondo-omim",
-    "mondo-omim-full"
-  )
-
-  for (prefix in prefixes) {
-    del <- prune_dated_files(prefix, folder = data_dir, keep = keep, logger = logger)
-    pruned_count <- pruned_count + length(del)
+  for (folder in names(DATED_IMPORT_FILES)) {
+    path <- file.path(if (startsWith(folder, "results")) results_dir else data_dir, basename(folder))
+    for (prefix in DATED_IMPORT_FILES[[folder]]) {
+      del <- prune_dated_files(prefix, folder = path, keep = keep, logger = logger)
+      pruned_count <- pruned_count + length(del)
+    }
   }
 
   if (dir.exists(results_dir)) {

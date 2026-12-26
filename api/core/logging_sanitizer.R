@@ -4,7 +4,6 @@
 # Usage:
 #   source("core/logging_sanitizer.R")
 #   log_info("Request received", request = sanitize_request(req))
-#   log_debug("User data", user = sanitize_user(user_table))
 
 # Define sensitive field names that should be redacted in logs
 # Case-insensitive matching is used when sanitizing
@@ -62,11 +61,12 @@ sanitize_object <- function(obj) {
 
 #' Sanitize Plumber request object for safe logging
 #'
-#' Extracts safe fields from Plumber request and sanitizes potentially
-#' sensitive data like headers, args, and body.
+#' Safe fields retained: PATH_INFO, REQUEST_METHOD, REMOTE_ADDR
+#' Sanitized: query string, headers (especially Authorization)
 #'
-#' Safe fields retained: PATH_INFO, REQUEST_METHOD, QUERY_STRING, REMOTE_ADDR
-#' Sanitized: headers (especially Authorization), args, body
+#' Leaves out the arguments and the body: they hold what people typed, and the
+#' container log is no place for that. The sanitized body is in the request's
+#' `logging` row.
 #'
 #' @param req Plumber request object
 #' @return Sanitized request object safe for logging
@@ -81,7 +81,7 @@ sanitize_request <- function(req) {
 
   # Build safe request object with only safe fields
   req_safe <- list(
-    PATH_INFO = req$PATH_INFO %||% NA_character_,
+    PATH_INFO = req$.full_path %||% req$PATH_INFO %||% NA_character_,
     REQUEST_METHOD = req$REQUEST_METHOD %||% NA_character_,
     # The query string can carry tokens/credentials in legacy transitional
     # flows; never retain it raw in logs (LOW-3).
@@ -111,31 +111,6 @@ sanitize_request <- function(req) {
     req_safe$HTTP_AUTHORIZATION <- "[REDACTED]"
   }
 
-  auth_sensitive_body <- tryCatch(
-    isTRUE(req$.auth_sensitive_body_log),
-    error = function(e) FALSE
-  )
-  if (auth_sensitive_body) {
-    # Raw-parser routes can leave reconstructable credential bytes in all three
-    # fields. Never pass them to the exception logger, even unnamed/malformed.
-    req_safe$body <- "[AUTH_REQUEST_BODY]"
-  } else {
-    # Sanitize args (query parameters and path parameters)
-    if (!is.null(req$args)) {
-      req_safe$args <- sanitize_object(req$args)
-    }
-
-    # Sanitize body (POST/PUT request body)
-    if (!is.null(req$body)) {
-      req_safe$body <- sanitize_object(req$body)
-    }
-
-    # Sanitize argsBody (alternative body accessor in Plumber)
-    if (!is.null(req$argsBody)) {
-      req_safe$argsBody <- sanitize_object(req$argsBody)
-    }
-  }
-
   return(req_safe)
 }
 
@@ -162,38 +137,4 @@ sanitize_post_body_for_log <- function(req) {
     },
     error = function(e) "[PARSE_ERROR]"
   )
-}
-
-#' Sanitize user data for safe logging
-#'
-#' Handles both data.frame and list representations of user data.
-#' Replaces sensitive fields (password, token) with "[REDACTED]".
-#'
-#' @param user User data (data.frame or list)
-#' @return Sanitized user data safe for logging
-#' @examples
-#' sanitize_user(list(user_id = 1, password = "secret"))
-#' # Returns: list(user_id = 1, password = "[REDACTED]")
-sanitize_user <- function(user) {
-  if (is.null(user)) {
-    return(NULL)
-  }
-
-  if (is.data.frame(user)) {
-    # Data frame - sanitize column values
-    user_safe <- user
-    sensitive_columns <- intersect(tolower(names(user_safe)), tolower(SENSITIVE_FIELDS))
-    for (col in names(user_safe)) {
-      if (tolower(col) %in% tolower(SENSITIVE_FIELDS)) {
-        user_safe[[col]] <- "[REDACTED]"
-      }
-    }
-    return(user_safe)
-  } else if (is.list(user)) {
-    # List - use recursive sanitization
-    return(sanitize_object(user))
-  } else {
-    # Unknown type - return as-is
-    return(user)
-  }
 }

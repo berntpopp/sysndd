@@ -172,8 +172,9 @@ mcp_verify_seed_analysis <- function(conn) {
     )
   }
 
+  # The snapshot builder stores HPO term names as phenotype correlation keys.
   correlations <- list(
-    phenotype_correlations = c("HP:7000001", "HP:7000002", "phenotype"),
+    phenotype_correlations = c("Live verification phenotype", "Second live phenotype", "phenotype"),
     phenotype_functional_correlations = c("pc_1", "fc_1", "cross_axis")
   )
   for (type in names(correlations)) {

@@ -7,28 +7,21 @@ import { http, HttpResponse } from 'msw';
 
 import {
   getPublicationStats,
-  getPublicationByPmid,
   listPublications,
   listPublicationsXlsx,
-  searchPubtator,
   listPubtatorTable,
   listPubtatorTableXlsx,
   listPubtatorGenes,
-  listPubtatorGenesXlsx,
   backfillPubtatorGenes,
   getPubtatorCacheStatus,
-  updatePubtator,
   submitPubtatorUpdate,
   clearPubtatorCache,
   type PublicationStats,
-  type PublicationRecord,
   type PublicationListResponse,
-  type PubtatorSearchResponse,
   type PubtatorTableResponse,
   type PubtatorGenesResponse,
   type PubtatorBackfillResponse,
   type PubtatorCacheStatus,
-  type PubtatorUpdateResponse,
   type PubtatorAsyncSubmitResponse,
   type PubtatorClearCacheResponse,
 } from './publication';
@@ -46,29 +39,6 @@ describe('api/publication — getPublicationStats', () => {
 
     const result = await getPublicationStats();
     expect(result.total).toBe(4500);
-  });
-});
-
-describe('api/publication — getPublicationByPmid', () => {
-  it('URL-encodes the pmid path param', async () => {
-    let observedPath: string | null = null;
-    server.use(
-      http.get('/api/publication/:pmid', ({ request }) => {
-        observedPath = new URL(request.url).pathname;
-        return HttpResponse.json([]);
-      })
-    );
-
-    await getPublicationByPmid('PMID:12345');
-    expect(observedPath).toBe('/api/publication/PMID%3A12345');
-  });
-
-  it('returns the metadata array on 200', async () => {
-    const ok: PublicationRecord[] = [{ publication_id: 'PMID:12345', Title: 'foo' }];
-    server.use(http.get('/api/publication/:pmid', () => HttpResponse.json(ok)));
-
-    const result = await getPublicationByPmid('12345');
-    expect(result[0].publication_id).toBe('PMID:12345');
   });
 });
 
@@ -104,19 +74,6 @@ describe('api/publication — listPublicationsXlsx', () => {
     );
     const blob = await listPublicationsXlsx();
     expect(blob).toBeInstanceOf(Blob);
-  });
-});
-
-describe('api/publication — searchPubtator', () => {
-  it('returns the search envelope on 200', async () => {
-    const ok: PubtatorSearchResponse = {
-      meta: { perPage: 10, currentPage: 1, totalPages: 5 },
-      data: [{ pmid: 'PMID:1' }],
-    };
-    server.use(http.get('/api/publication/pubtator/search', () => HttpResponse.json(ok)));
-
-    const result = await searchPubtator({ current_page: 1 });
-    expect(result.meta.totalPages).toBe(5);
   });
 });
 
@@ -221,25 +178,6 @@ describe('api/publication — listPubtatorGenes', () => {
   });
 });
 
-describe('api/publication — listPubtatorGenesXlsx', () => {
-  it('returns a Blob and forces format=xlsx', async () => {
-    server.use(
-      http.get(
-        '/api/publication/pubtator/genes',
-        () =>
-          new HttpResponse(new Uint8Array([0x50, 0x4b]), {
-            status: 200,
-            headers: {
-              'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            },
-          })
-      )
-    );
-    const blob = await listPubtatorGenesXlsx();
-    expect(blob).toBeInstanceOf(Blob);
-  });
-});
-
 describe('api/publication — backfillPubtatorGenes', () => {
   it('returns the backfill summary on 200', async () => {
     const ok: PubtatorBackfillResponse = {
@@ -295,30 +233,6 @@ describe('api/publication — getPubtatorCacheStatus', () => {
     if (isApiError(caught)) {
       expect(caught.response?.status).toBe(400);
     }
-  });
-});
-
-describe('api/publication — updatePubtator', () => {
-  it('forwards query and returns the update result', async () => {
-    let observedQuery: URLSearchParams | null = null;
-    const ok: PubtatorUpdateResponse = {
-      success: true,
-      query_id: 'q-1',
-      pages_cached: 10,
-      pages_total: 10,
-      publications_count: 100,
-      execution_time: '60 secs',
-    };
-    server.use(
-      http.post('/api/publication/pubtator/update', ({ request }) => {
-        observedQuery = new URL(request.url).searchParams;
-        return HttpResponse.json(ok);
-      })
-    );
-
-    const result = await updatePubtator({ query: 'epilepsy', max_pages: 10 });
-    expect((observedQuery as unknown as URLSearchParams).get('query')).toBe('epilepsy');
-    expect(result.success).toBe(true);
   });
 });
 

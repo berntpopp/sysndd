@@ -7,8 +7,10 @@
 export interface LlmConfig {
   gemini_configured: boolean;
   current_model: string;
-  source: 'env' | 'config' | 'default' | string;
+  source: 'admin' | 'env' | 'config' | 'default' | string;
   default_model: string;
+  /** Model stored by an administrator; null when the server configuration decides. */
+  selected_model?: string | null;
   valid: boolean;
   operator_allowed: boolean;
   warning: string | null;
@@ -36,10 +38,7 @@ export interface RateLimitConfig {
  * Prompt Template Types
  */
 export type PromptType =
-  | 'functional_generation'
-  | 'functional_judge'
-  | 'phenotype_generation'
-  | 'phenotype_judge';
+  'functional_generation' | 'functional_judge' | 'phenotype_generation' | 'phenotype_judge';
 
 export interface PromptTemplate {
   template_id: number | null;
@@ -92,6 +91,7 @@ export interface CachedSummary {
   prompt_version: string;
   summary_json: Record<string, unknown>;
   tags: string[] | null;
+  /** False: a proposed replacement for the published summary of this cluster. */
   is_current: boolean;
   validation_status: ValidationStatus;
   created_at: string;
@@ -138,12 +138,13 @@ export interface PaginatedLogs {
  * Regeneration Job from POST /api/llm/regenerate
  */
 export interface RegenerationJobResponse {
-  job_id: string;
+  /** Absent when `status` is "skipped". */
+  job_id?: string;
   status: string;
   cluster_type: ClusterType | 'all';
   cluster_types?: ClusterType[];
   force: boolean;
-  status_url: string;
+  status_url?: string;
   results?: Partial<Record<ClusterType, RegenerationChildJobResult>>;
 }
 
@@ -151,6 +152,8 @@ export interface RegenerationChildJobResult {
   job_id?: string;
   status?: string;
   status_url?: string;
+  /** The job was already active; no second one was queued. */
+  duplicate?: boolean;
   skipped?: boolean;
   reason?: string;
 }
@@ -178,15 +181,6 @@ export interface ValidationUpdateResponse {
  */
 export interface ModelUpdateResponse {
   success: boolean;
-  current_model: string;
-}
-
-/**
- * Prompt Update Response from PUT /api/llm/prompts/:type
- */
-export interface PromptUpdateResponse {
-  success: boolean;
-  type: PromptType;
-  version: string;
-  template_id: number;
+  message: string;
+  model: string;
 }

@@ -22,7 +22,8 @@
 #* - Returns empty array if no content exists
 #*
 #* # `Return`
-#* Returns JSON array of section objects
+#* Returns JSON array of section objects. The `X-About-Version` response header
+#* holds the published version they are, or are based on (0 = none yet).
 #*
 #* @tag about
 #* @serializer json list(na="string")
@@ -34,31 +35,7 @@
 #* @get /draft
 function(req, res) {
   require_role(req, res, "Administrator")
-
-  # Try to get user's draft first
-  draft_result <- db_execute_query(
-    "SELECT sections_json FROM about_content WHERE user_id = ? AND status = 'draft' LIMIT 1",
-    list(req$user_id)
-  )
-
-  if (nrow(draft_result) > 0) {
-    # Parse JSON and return
-    sections <- jsonlite::fromJSON(draft_result$sections_json[1])
-    return(sections)
-  }
-
-  # No draft found, fall back to latest published
-  published_result <- db_execute_query(
-    "SELECT sections_json FROM about_content WHERE status = 'published' ORDER BY version DESC LIMIT 1"
-  )
-
-  if (nrow(published_result) > 0) {
-    sections <- jsonlite::fromJSON(published_result$sections_json[1])
-    return(sections)
-  }
-
-  # No content exists at all
-  return(list())
+  svc_about_draft(req, res)
 }
 
 
@@ -75,6 +52,9 @@ function(req, res) {
 #*
 #* # `Input`
 #* - `sections`: JSON array of section objects
+#* - `base_version` (optional): published version the edit started from, as
+#*   given by the `X-About-Version` header of `GET /draft`. Without it, an
+#*   existing draft keeps its base.
 #*
 #* # `Return`
 #* Returns success message
@@ -84,7 +64,7 @@ function(req, res) {
 #* @accept json
 #*
 #* @response 200 OK. Draft saved successfully.
-#* @response 400 Bad Request. Invalid input (empty sections).
+#* @response 400 Bad Request. Invalid input (empty sections, invalid base_version).
 #* @response 401 Unauthorized. User not authenticated.
 #* @response 403 Forbidden. User lacks Administrator role.
 #* @response 500 Internal Server Error. Database operation failed.
@@ -92,47 +72,7 @@ function(req, res) {
 #* @put /draft
 function(req, res) {
   require_role(req, res, "Administrator")
-
-  # Parse request body
-  sections <- req$argsBody$sections
-
-  # Validate input
-  if (is.null(sections) || length(sections) == 0) {
-    res$status <- 400
-    return(list(error = "Sections array cannot be empty"))
-  }
-
-  # Convert sections to JSON string
-  sections_json <- jsonlite::toJSON(sections, auto_unbox = TRUE)
-
-  # Use transaction for atomic upsert
-  result <- tryCatch(
-    {
-      db_with_transaction(function(txn_conn) {
-        # Delete existing draft for this user
-        db_execute_statement(
-          "DELETE FROM about_content WHERE user_id = ? AND status = 'draft'",
-          list(req$user_id),
-          conn = txn_conn
-        )
-
-        # Insert new draft
-        db_execute_statement(
-          "INSERT INTO about_content (user_id, sections_json, status) VALUES (?, ?, 'draft')",
-          list(req$user_id, sections_json),
-          conn = txn_conn
-        )
-      })
-
-      list(message = "Draft saved successfully")
-    },
-    error = function(e) {
-      res$status <- 500
-      return(list(error = paste("Failed to save draft:", e$message)))
-    }
-  )
-
-  result
+  svc_about_save_draft(req, res)
 }
 
 
@@ -151,6 +91,9 @@ function(req, res) {
 #*
 #* # `Input`
 #* - `sections`: JSON array of section objects
+#* - `base_version` (optional): published version the edit started from, as
+#*   given by the `X-About-Version` header of `GET /draft`. When a newer version
+#*   exists the request is refused with 409 and nothing is changed.
 #*
 #* # `Return`
 #* Returns success message with version number
@@ -160,70 +103,16 @@ function(req, res) {
 #* @accept json
 #*
 #* @response 200 OK. Content published successfully.
-#* @response 400 Bad Request. Invalid input (empty sections).
+#* @response 400 Bad Request. Invalid input (empty sections, invalid base_version).
 #* @response 401 Unauthorized. User not authenticated.
 #* @response 403 Forbidden. User lacks Administrator role.
+#* @response 409 Conflict. A version newer than `base_version` is published.
 #* @response 500 Internal Server Error. Database operation failed.
 #*
 #* @post /publish
 function(req, res) {
   require_role(req, res, "Administrator")
-
-  # Parse request body
-  sections <- req$argsBody$sections
-
-  # Validate input
-  if (is.null(sections) || length(sections) == 0) {
-    res$status <- 400
-    return(list(error = "Sections array cannot be empty"))
-  }
-
-  # Convert sections to JSON string
-  sections_json <- jsonlite::toJSON(sections, auto_unbox = TRUE)
-
-  # Use transaction for atomic publish
-  result <- tryCatch(
-    {
-      db_with_transaction(function(txn_conn) {
-        # Get next version number
-        version_result <- db_execute_query(
-          "SELECT COALESCE(MAX(version), 0) + 1 AS next_version FROM about_content WHERE status = 'published'",
-          conn = txn_conn
-        )
-        next_version <- version_result$next_version[1]
-
-        # Insert new published version
-        db_execute_statement(
-          paste0(
-            "INSERT INTO about_content ",
-            "(user_id, sections_json, status, version, published_at) ",
-            "VALUES (?, ?, 'published', ?, NOW())"
-          ),
-          list(req$user_id, sections_json, next_version),
-          conn = txn_conn
-        )
-
-        # Delete user's draft
-        db_execute_statement(
-          "DELETE FROM about_content WHERE user_id = ? AND status = 'draft'",
-          list(req$user_id),
-          conn = txn_conn
-        )
-
-        # Return version number
-        next_version
-      })
-    },
-    error = function(e) {
-      res$status <- 500
-      return(list(error = paste("Failed to publish content:", e$message)))
-    }
-  )
-
-  list(
-    message = "Content published successfully",
-    version = result
-  )
+  svc_about_publish(req, res)
 }
 
 
@@ -238,7 +127,8 @@ function(req, res) {
 #* - Returns empty array if no published content
 #*
 #* # `Return`
-#* Returns JSON array of section objects
+#* Returns JSON array of section objects. The `X-About-Version` response header
+#* holds the published version they are, or are based on (0 = none yet).
 #*
 #* @tag about
 #* @serializer json list(na="string")
@@ -246,17 +136,6 @@ function(req, res) {
 #* @response 200 OK. Returns sections array.
 #*
 #* @get /published
-function() {
-  # Query latest published version
-  published_result <- db_execute_query(
-    "SELECT sections_json FROM about_content WHERE status = 'published' ORDER BY version DESC LIMIT 1"
-  )
-
-  if (nrow(published_result) > 0) {
-    sections <- jsonlite::fromJSON(published_result$sections_json[1])
-    return(sections)
-  }
-
-  # No published content exists
-  return(list())
+function(res) {
+  svc_about_published(res)
 }

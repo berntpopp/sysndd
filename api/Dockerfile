@@ -119,8 +119,8 @@ RUN mkdir -p ~/.R ~/.ccache && \
     echo 'sloppiness = include_file_ctime' >> ~/.ccache/ccache.conf && \
     echo 'hash_dir = false' >> ~/.ccache/ccache.conf
 
-# Install renv (required for restore)
-RUN R -e 'install.packages("renv", repos = "https://cloud.r-project.org")'
+# Install renv (required for restore) from the dated snapshot, like every other package
+RUN R -e 'install.packages("renv", repos = Sys.getenv("RENV_CONFIG_REPOS_OVERRIDE"))'
 
 # =============================================================================
 # Stage 2: Packages - Install all R packages (build-time only)
@@ -154,12 +154,12 @@ RUN --mount=type=cache,target=/renv_cache,sharing=locked \
     R -e 'deps <- c("writexl", "tseries", "ellmer", "httpuv", "httr2", "nanonext", "processx", "promises", "rlang"); renv::restore(packages = deps, library = "/usr/local/lib/R/site-library", prompt = FALSE); renv::restore(packages = "mcptools", library = "/usr/local/lib/R/site-library", prompt = FALSE); renv::restore(library = "/usr/local/lib/R/site-library", prompt = FALSE)'
 
 # Ensure writexl is present in site-library
-RUN R -e 'if (!requireNamespace("writexl", quietly = TRUE)) install.packages("writexl", lib = "/usr/local/lib/R/site-library", repos = "https://cloud.r-project.org")'
+RUN R -e 'if (!requireNamespace("writexl", quietly = TRUE)) install.packages("writexl", lib = "/usr/local/lib/R/site-library", repos = Sys.getenv("RENV_CONFIG_REPOS_OVERRIDE"))'
 
 # diptest: optional CRAN dependency for the cluster-validation dip-of-unimodality
 # metric (#511). Installed explicitly (kept out of renv.lock so the cached restore
 # layer above is not busted). dip_unimodality() degrades to NA if it is ever absent.
-RUN R -e 'if (!requireNamespace("diptest", quietly = TRUE)) install.packages("diptest", repos = "https://cloud.r-project.org")'
+RUN R -e 'if (!requireNamespace("diptest", quietly = TRUE)) install.packages("diptest", repos = Sys.getenv("RENV_CONFIG_REPOS_OVERRIDE"))'
 
 # Verify stringi loads correctly (links against correct ICU version)
 RUN R -e 'library(stringi); cat("stringi ICU:", stri_info()$ICU.version, "\n")'

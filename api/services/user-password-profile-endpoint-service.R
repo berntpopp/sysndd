@@ -115,14 +115,19 @@ svc_user_profile_update <- function(req, res) {
     error = function(e) list()
   )
 
+  if (!is.list(body)) body <- list()
+  for (field in c("email", "orcid")) {
+    if (!is.null(body[[field]]) && !(is.character(body[[field]]) && length(body[[field]]) == 1L)) {
+      res$status <- 400
+      return(list(error = sprintf("%s must be a single string value.", field)))
+    }
+  }
   new_email <- body$email
   new_orcid <- body$orcid
 
   # Track what will be updated
-
   updates <- list()
   updated_fields <- c()
-
 
   # Validate and prepare email update
   if (!is.null(new_email) && nchar(trimws(new_email)) > 0) {
@@ -133,10 +138,10 @@ svc_user_profile_update <- function(req, res) {
     }
 
     # Check if email is already taken by another user
-    existing_email <- pool %>%
-      tbl("user") %>%
-      dplyr::filter(email == new_email, user_id != !!user_id) %>%
-      collect()
+    existing_email <- db_execute_query(
+      "SELECT user_id FROM user WHERE email = ? AND user_id <> ? LIMIT 1",
+      list(new_email, user_id)
+    )
 
     if (nrow(existing_email) > 0) {
       res$status <- 400
@@ -151,7 +156,7 @@ svc_user_profile_update <- function(req, res) {
   if (!is.null(new_orcid)) {
     new_orcid <- trimws(new_orcid)
 
-    # Allow empty string to clear ORCID
+    # Allow empty string to clear ORCID (user_update() stores it as NULL)
     if (nchar(new_orcid) == 0) {
       updates$orcid <- ""
       updated_fields <- c(updated_fields, "orcid")
@@ -177,8 +182,19 @@ svc_user_profile_update <- function(req, res) {
     return(list(error = "No valid fields provided for update."))
   }
 
-  # Perform update using existing repository function
-  user_update(user_id, updates)
+  conflict <- tryCatch(
+    {
+      user_update(user_id, updates)
+      NULL
+    },
+    db_statement_error = function(e) {
+      user_duplicate_message(conditionMessage(e)) %||% stop(e)
+    }
+  )
+  if (!is.null(conflict)) {
+    res$status <- 400
+    return(list(error = conflict))
+  }
 
   res$status <- 200
   return(list(
@@ -189,9 +205,11 @@ svc_user_profile_update <- function(req, res) {
 
 #' Best-effort, anti-enumeration password-reset request.
 #'
-#' Behind `POST /api/user/password/reset/request`. Delegates the actual
-#' anti-enumeration/SMTP-hardening logic to
-#' `process_password_reset_request()` (functions/user-endpoint-helpers.R).
+#' Behind `POST /api/user/password/reset/request`. Answers every well-formed
+#' request at once with the same body and does the account lookup and the mail
+#' afterwards. The next request waits for that work, so it is the same amount for
+#' an address without an account: see `process_password_reset_request()`
+#' (functions/user-endpoint-helpers.R).
 #'
 #' @param req Plumber request (needs `req$postBody`).
 #' @param res Plumber response (mutated with the shared response status).
@@ -199,7 +217,7 @@ svc_user_profile_update <- function(req, res) {
 svc_user_password_reset_request <- function(req, res) {
   content_type <- req$HTTP_CONTENT_TYPE %||% req$CONTENT_TYPE %||% ""
   media_type <- strsplit(tolower(content_type), ";", fixed = TRUE)[[1]][1]
-  if (media_type != "application/json") {
+  if (!identical(media_type, "application/json")) {
     res$status <- 415L
     return(list(error = "Content-Type must be application/json."))
   }
@@ -219,11 +237,21 @@ svc_user_password_reset_request <- function(req, res) {
     return(list(error = "Email must be a single string value."))
   }
 
-  user_table <- pool %>%
-    tbl("user") %>%
-    collect()
+  if (!is_valid_email(email_request)) {
+    res$status <- 400L
+    return(list(error = "Invalid Parameter Value Error."))
+  }
 
-  result <- process_password_reset_request(email_request, user_table, dw)
+  run_after_response(function() {
+    # `email` has a case-insensitive collation, so this finds every spelling.
+    user_table <- db_execute_query(
+      "SELECT user_id, user_name, email, password FROM user WHERE email = ?",
+      list(email_request)
+    )
+    process_password_reset_request(email_request, user_table, dw)
+  }, label = "password-reset")
+
+  result <- password_reset_generic_response()
   res$status <- result$status
   result$body
 }
@@ -243,62 +271,64 @@ svc_user_password_reset_change <- function(req, res) {
     jsonlite::fromJSON(req$postBody),
     error = function(e) list()
   )
+  if (!is.list(body)) body <- list()
   new_pass_1 <- body$password %||% ""
   new_pass_2 <- body$password_confirm %||% ""
-  jwt <- str_remove(req$HTTP_AUTHORIZATION, "Bearer ")
-  key <- charToRaw(dw$secret)
+  # An expired, forged or missing token is an answer to the client, not an error.
+  claims <- tryCatch(
+    jose::jwt_decode_hmac(
+      sub("^Bearer\\s+", "", req$HTTP_AUTHORIZATION %||% ""),
+      secret = charToRaw(dw$secret)
+    ),
+    error = function(e) NULL
+  )
 
-  user_jwt <- jwt_decode_hmac(jwt, secret = key)
-  user_jwt$token_expired <- (user_jwt$exp < as.numeric(Sys.time()))
-
-  if (is.null(jwt) || user_jwt$token_expired) {
+  if (is.null(claims) || !identical(claims$purpose, JWT_PURPOSE_PASSWORD_RESET) ||
+        !isTRUE(claims$exp > as.numeric(Sys.time()))) {
     res$status <- 401
-    return(list(error = "Reset token expired."))
-  } else {
-    user_table <- pool %>%
-      tbl("user") %>%
-      collect() %>%
-      dplyr::filter(user_id == user_jwt$user_id) %>%
-      mutate(hash = toString(md5(paste0(dw$salt, password)))) %>%
-      mutate(reset_posix = as.POSIXct(password_reset_date, tz = "UTC")) %>%
-      mutate(timestamp_iat = as.integer(reset_posix)) %>%
-      dplyr::select(user_id, user_name, hash, email, timestamp_iat)
-
-    # Check user was found
-    if (nrow(user_table) == 0) {
-      res$status <- 404
-      return(list(error = "User not found."))
-    }
-
-    # Validate JWT claims against database values (instead of comparing JWT strings)
-    # This properly handles jti/nbf fields that are auto-generated
-    # Use first() to extract scalar values from tibble columns
-    # Allow 2-second tolerance on iat to handle datetime rounding when storing/retrieving
-    iat_tolerance <- abs(user_jwt$iat - user_table$timestamp_iat[[1]]) <= 2
-
-    jwt_claims_valid <- (user_jwt$user_id == user_table$user_id[[1]]) &&
-      (user_jwt$user_name == user_table$user_name[[1]]) &&
-      (user_jwt$email == user_table$email[[1]]) &&
-      (user_jwt$hash == user_table$hash[[1]]) &&
-      iat_tolerance
-
-    new_pass_match_and_valid <- new_password_valid(new_pass_1, new_pass_2)
-
-    if (jwt_claims_valid && new_pass_match_and_valid) {
-      # Hash new password with Argon2id before storing
-      hashed_new_password <- hash_password(new_pass_1)
-      user_update_password(user_jwt$user_id, hashed_new_password)
-      # Clear password_reset_date using direct SQL (NULL params don't work well with DBI)
-      db_execute_statement(
-        "UPDATE user SET password_reset_date = NULL WHERE user_id = ?",
-        list(user_jwt$user_id)
-      )
-
-      res$status <- 201
-      return(list(message = "Password successfully changed."))
-    } else {
-      res$status <- 409
-      return(list(error = "Password or JWT input problem."))
-    }
+    return(list(error = "Reset token invalid or expired."))
   }
+
+  user_table <- db_execute_query(
+    paste(
+      "SELECT user_id, user_name, email, password, password_reset_date",
+      "FROM user WHERE user_id = ?"
+    ),
+    list(as.integer(claims$user_id))
+  )
+
+  # Check user was found
+  if (nrow(user_table) == 0) {
+    res$status <- 404
+    return(list(error = "User not found."))
+  }
+
+  # Validate JWT claims against database values (instead of comparing JWT strings)
+  # This properly handles jti/nbf fields that are auto-generated
+  # Allow 2-second tolerance on iat to handle datetime rounding when storing/retrieving
+  reset_at <- as.integer(as.POSIXct(user_table$password_reset_date[[1]], tz = "UTC"))
+
+  jwt_claims_valid <- isTRUE(
+    claims$user_name == user_table$user_name[[1]] &&
+      claims$email == user_table$email[[1]] &&
+      claims$hash == password_reset_fingerprint(user_table$password[[1]], dw) &&
+      abs(claims$iat - reset_at) <= 2
+  )
+
+  if (!jwt_claims_valid || !isTRUE(new_password_valid(new_pass_1, new_pass_2))) {
+    res$status <- 409
+    return(list(error = "Password or JWT input problem."))
+  }
+
+  # Hash new password with Argon2id before storing
+  hashed_new_password <- hash_password(new_pass_1)
+  user_update_password(user_table$user_id[[1]], hashed_new_password)
+  # Clear password_reset_date using direct SQL (NULL params don't work well with DBI)
+  db_execute_statement(
+    "UPDATE user SET password_reset_date = NULL WHERE user_id = ?",
+    list(user_table$user_id[[1]])
+  )
+
+  res$status <- 201
+  list(message = "Password successfully changed.")
 }

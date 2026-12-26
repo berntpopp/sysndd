@@ -1,8 +1,11 @@
 import type { Ref, ComputedRef } from 'vue';
 import { ref, computed, onUnmounted } from 'vue';
 import { useIntervalFn } from '@vueuse/core';
-import axios from 'axios';
-import { apiClient } from '@/api/client';
+import { apiClient, isApiError, unwrapScalar } from '@/api/client';
+import { extractApiErrorMessage } from '@/utils/api-errors';
+import type { JobStatus } from '@/utils/jobStatus';
+
+export type { JobStatus };
 
 /**
  * Progress information for an async job
@@ -19,18 +22,22 @@ interface JobStatusPayload {
     current?: number | string | Array<number | string>;
     total?: number | string | Array<number | string>;
   };
-  error?: string | { message?: string };
+  error?: string | { message?: string | string[] };
 }
 
 /**
- * Possible job status values
+ * Failed status requests in a row before the job's status counts as unknown.
+ * With the growing pauses between them this bridges a few minutes, enough for an
+ * API restart or a database restore.
  */
-export type JobStatus = 'idle' | 'accepted' | 'running' | 'completed' | 'failed';
+const MAX_POLL_FAILURES = 10;
+/** Longest pause between two attempts, in polling intervals. */
+const MAX_POLL_PAUSE = 8;
 
 /**
  * Bootstrap variant type for progress bars
  */
-export type ProgressVariant = 'primary' | 'success' | 'danger';
+export type ProgressVariant = 'primary' | 'success' | 'warning' | 'danger';
 
 /**
  * Options for the useAsyncJob composable
@@ -66,6 +73,8 @@ export interface UseAsyncJobReturn {
   statusBadgeClass: ComputedRef<string>;
   isLoading: ComputedRef<boolean>;
   isPolling: ComputedRef<boolean>;
+  /** The API does not know the job (404), so asking again is pointless. */
+  isMissing: Ref<boolean>;
 
   // Methods
   startJob: (newJobId: string) => void;
@@ -85,13 +94,13 @@ export interface UseAsyncJobReturn {
  *
  * @example
  * ```ts
-   * const { startJob, status, progress, elapsedTimeDisplay, stopPolling } = useAsyncJob(
-   *   (jobId) => `/api/jobs/${encodeURIComponent(jobId)}/status`
-   * );
+ * const { startJob, status, progress, elapsedTimeDisplay, stopPolling } = useAsyncJob(
+ *   (jobId) => `/api/jobs/${encodeURIComponent(jobId)}/status`
+ * );
  *
  * // Start tracking a job
- * const response = await axios.post('/api/start-job');
- * startJob(response.data.job_id);
+ * const response = await submitSomeJob();
+ * startJob(response.job_id);
  *
  * // In template:
  * // <BProgress :value="hasRealProgress ? progressPercent : 100" :striped="!hasRealProgress" />
@@ -112,6 +121,7 @@ export function useAsyncJob(
   const error = ref<string | null>(null);
   const startTime = ref<number | null>(null);
   const elapsedSeconds = ref<number>(0);
+  const isMissing = ref(false);
 
   // Request-ownership generation (#535 S5b). Bumped whenever the tracked job
   // changes or polling is cancelled (startJob / stopPolling / reset / unmount),
@@ -122,6 +132,10 @@ export function useAsyncJob(
   let pollGeneration = 0;
   let inFlightGeneration: number | null = null;
 
+  // Failed polls in a row, and how many ticks to sit out before the next try.
+  let pollFailures = 0;
+  let ticksToSkip = 0;
+
   // Polling controls (VueUse auto-cleanup on unmount via tryOnCleanup)
   const {
     pause: pausePolling,
@@ -130,6 +144,10 @@ export function useAsyncJob(
   } = useIntervalFn(
     async () => {
       if (!jobId.value) return;
+      if (ticksToSkip > 0) {
+        ticksToSkip -= 1;
+        return;
+      }
       await checkJobStatus();
     },
     pollingInterval,
@@ -182,6 +200,7 @@ export function useAsyncJob(
   const progressVariant = computed<ProgressVariant>(() => {
     if (status.value === 'failed') return 'danger';
     if (status.value === 'completed') return 'success';
+    if (status.value === 'cancelled' || status.value === 'unknown') return 'warning';
     return 'primary';
   });
 
@@ -195,6 +214,8 @@ export function useAsyncJob(
       running: 'bg-primary',
       completed: 'bg-success',
       failed: 'bg-danger',
+      cancelled: 'bg-secondary',
+      unknown: 'bg-warning text-dark',
     };
     return classes[status.value] || 'bg-secondary';
   });
@@ -213,11 +234,38 @@ export function useAsyncJob(
 
   // Methods
 
+  /** Ends the tracking without a result from the job. */
+  function giveUp(message: string): void {
+    stopPolling();
+    error.value = message;
+    status.value = 'unknown';
+  }
+
   /**
-   * Helper to unwrap R/Plumber array values (scalars come as single-element arrays)
+   * A failed status request says nothing about the job. Only a definite answer
+   * ends the tracking at once; anything else is retried with growing pauses.
+   * @param noAnswer the request succeeded, but the answer is not from the API
    */
-  function unwrapValue<T>(val: T | T[]): T {
-    return Array.isArray(val) && val.length === 1 ? val[0] : (val as T);
+  function handlePollError(err: unknown, noAnswer = false): void {
+    const httpStatus = isApiError(err) ? err.response?.status : undefined;
+    if (httpStatus === 404) {
+      isMissing.value = true;
+      giveUp(extractApiErrorMessage(err, 'Job not found'));
+      return;
+    }
+    const isTemporary =
+      isApiError(err) && (httpStatus === undefined || httpStatus >= 500 || httpStatus === 429);
+    if (noAnswer || isTemporary) {
+      pollFailures += 1;
+      if (pollFailures < MAX_POLL_FAILURES) {
+        ticksToSkip = Math.min(2 ** (pollFailures - 1), MAX_POLL_PAUSE) - 1;
+        step.value = 'The job status is temporarily unavailable, trying again...';
+        return;
+      }
+    }
+    giveUp(
+      'The job status could not be checked. The job may still be running; check the job history.'
+    );
   }
 
   /**
@@ -242,17 +290,23 @@ export function useAsyncJob(
       // was cancelled — it must not mutate state or stop the new job's polling.
       if (myGen !== pollGeneration) return;
 
-      // Handle job not found error
+      const nextStatus = unwrapScalar(data?.status);
+      if (data?.error !== 'JOB_NOT_FOUND' && typeof nextStatus !== 'string') {
+        // Without the API, the web server answers with the page of the app.
+        handlePollError(undefined, true);
+        return;
+      }
+      pollFailures = 0;
+
       if (data.error === 'JOB_NOT_FOUND') {
-        stopPolling();
-        error.value = 'Job not found';
-        status.value = 'failed';
+        isMissing.value = true;
+        giveUp('Job not found');
         return;
       }
 
       // Handle R/Plumber array wrapping
-      status.value = unwrapValue(data.status) as JobStatus;
-      const stepValue = unwrapValue(data.step);
+      status.value = nextStatus as JobStatus;
+      const stepValue = unwrapScalar(data.step);
       if (stepValue) {
         step.value = String(stepValue);
       }
@@ -260,39 +314,35 @@ export function useAsyncJob(
       // Update progress if provided (unwrap R/Plumber array wrapping)
       if (data.progress) {
         progress.value = {
-          current: Number(unwrapValue(data.progress.current)) || 0,
-          total: Number(unwrapValue(data.progress.total)) || 0,
+          current: Number(unwrapScalar(data.progress.current)) || 0,
+          total: Number(unwrapScalar(data.progress.total)) || 0,
         };
       }
 
       // Handle terminal states
-      if (status.value === 'completed' || status.value === 'failed') {
+      if (['completed', 'failed', 'cancelled'].includes(status.value)) {
         stopPolling();
-        if (status.value === 'failed') {
-          // Extract specific error message
+        if (status.value !== 'completed') {
           error.value =
-            typeof data.error === 'string' ? data.error : data.error?.message || 'Job failed';
+            typeof data.error === 'string'
+              ? data.error
+              : unwrapScalar(data.error?.message) || `Job ${status.value}`;
         }
       }
     } catch (err) {
       // A stale poll's rejection must not fail or stop the new job.
       if (myGen !== pollGeneration) return;
-      stopPolling();
-      // Handle 404 JOB_NOT_FOUND errors from the API
-      if (axios.isAxiosError(err) && err.response?.status === 404) {
-        const data = err.response.data;
-        if (data?.error === 'JOB_NOT_FOUND') {
-          error.value = data.message || 'Job not found or expired';
-          status.value = 'failed';
-          return;
-        }
-      }
-      error.value = 'Failed to check job status';
-      status.value = 'failed';
+      handlePollError(err);
     } finally {
       // Release single-flight only if this poll still owns the generation slot.
       if (inFlightGeneration === myGen) inFlightGeneration = null;
     }
+  }
+
+  function clearPollErrors(): void {
+    pollFailures = 0;
+    ticksToSkip = 0;
+    isMissing.value = false;
   }
 
   /**
@@ -309,6 +359,7 @@ export function useAsyncJob(
     progress.value = { current: 0, total: 0 };
     startTime.value = Date.now();
     elapsedSeconds.value = 0;
+    clearPollErrors();
 
     resumePolling();
     resumeTimer();
@@ -338,6 +389,7 @@ export function useAsyncJob(
     error.value = null;
     startTime.value = null;
     elapsedSeconds.value = 0;
+    clearPollErrors();
   }
 
   // Cleanup on unmount as a safety net (VueUse already handles interval cleanup)
@@ -362,6 +414,7 @@ export function useAsyncJob(
     statusBadgeClass,
     isLoading,
     isPolling,
+    isMissing,
 
     // Methods
     startJob,

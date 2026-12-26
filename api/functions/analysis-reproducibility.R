@@ -347,13 +347,31 @@ analysis_snapshot_phenotype_reproducibility <- function(input_matrix, clusters, 
 #' Build the read-only reproducibility endpoint response for an analysis type.
 #'
 #' Resolves the current public snapshot for the (approved-public) clustering
-#' preset, fetches its reproducibility row, and returns the decoded bundle. Sets
-#' `res$status` on the miss paths. DB-only — never computes clusters/nulls.
+#' preset, fetches its reproducibility row, and writes the stored bundle to the
+#' response. DB-only — never computes clusters/nulls.
+#'
+#' The stored canonical JSON is copied into the body byte for byte, never parsed
+#' and re-serialized: that would drop the full precision the bundle is stored
+#' with, and the bytes would no longer hash to `reproducibility_hash`.
 #'
 #' @param analysis_type "functional_clusters" or "phenotype_clusters".
-#' @return A list with reproducibility_hash, kind, byte_size, snapshot_id, bundle.
+#' @param res Plumber response. On success its body is set and `res` is returned,
+#'   so the route serializer is skipped; on the miss paths only `res$status` is set.
+#' @param format "envelope" (default) returns `{ reproducibility_hash, kind,
+#'   byte_size, snapshot_id, bundle }`; "raw" returns the bundle alone, so that
+#'   `sha256(body) == reproducibility_hash` (also sent as a response header).
+#' @return `res` on success, otherwise a list with the error body.
 #' @export
-analysis_reproducibility_endpoint <- function(analysis_type, res = NULL, conn = NULL) {
+analysis_reproducibility_endpoint <- function(analysis_type, res, format = "envelope", conn = NULL) {
+  format <- tolower(as.character((format %||% "envelope")[[1]]))
+  if (!format %in% c("envelope", "raw")) {
+    res$status <- 400L
+    return(list(
+      error = "invalid_format",
+      message = "`format` must be \"envelope\" or \"raw\"."
+    ))
+  }
+
   normalized <- analysis_snapshot_normalize_params(analysis_type, list())
   manifest <- analysis_snapshot_public_manifest(
     normalized$analysis_type,
@@ -361,7 +379,7 @@ analysis_reproducibility_endpoint <- function(analysis_type, res = NULL, conn = 
     conn = conn
   )
   if (is.null(manifest) || (is.data.frame(manifest) && nrow(manifest) == 0L)) {
-    if (!is.null(res)) res$status <- 404L
+    res$status <- 404L
     return(list(
       error = "reproducibility_unavailable",
       message = "No public snapshot is available for this analysis type yet.",
@@ -375,7 +393,7 @@ analysis_reproducibility_endpoint <- function(analysis_type, res = NULL, conn = 
   # computed onto the manifest by analysis_snapshot_public_manifest()).
   status_code <- tryCatch(as.character(manifest$status_code)[1], error = function(e) NA_character_)
   if (!is.na(status_code) && !identical(status_code, "available")) {
-    if (!is.null(res)) res$status <- 503L
+    res$status <- 503L
     return(list(
       error = status_code,
       message = paste(
@@ -389,7 +407,7 @@ analysis_reproducibility_endpoint <- function(analysis_type, res = NULL, conn = 
   snapshot_id <- manifest$snapshot_id[[1]]
   row <- analysis_snapshot_get_reproducibility(snapshot_id, conn = conn)
   if (is.null(row) || (is.data.frame(row) && nrow(row) == 0L)) {
-    if (!is.null(res)) res$status <- 404L
+    res$status <- 404L
     return(list(
       error = "reproducibility_unavailable",
       message = "The current snapshot has no reproducibility bundle.",
@@ -398,12 +416,14 @@ analysis_reproducibility_endpoint <- function(analysis_type, res = NULL, conn = 
     ))
   }
 
+  reproducibility_hash <- as.character(row$reproducibility_hash[[1]])
   bundle <- tryCatch(
-    analysis_reproducibility_decode(row$bundle_gzip_json),
+    charToRaw(analysis_reproducibility_decode_raw(row$bundle_gzip_json)),
     error = function(e) NULL
   )
-  if (is.null(bundle)) {
-    if (!is.null(res)) res$status <- 500L
+  if (is.null(bundle) ||
+    !identical(digest::digest(bundle, algo = "sha256", serialize = FALSE), reproducibility_hash)) {
+    res$status <- 500L
     return(list(
       error = "reproducibility_decode_failed",
       message = "The stored reproducibility bundle could not be decoded.",
@@ -412,13 +432,23 @@ analysis_reproducibility_endpoint <- function(analysis_type, res = NULL, conn = 
     ))
   }
 
-  list(
-    reproducibility_hash = as.character(row$reproducibility_hash[[1]]),
-    kind = as.character(row$kind[[1]]),
-    byte_size = as.integer(row$byte_size[[1]]),
-    snapshot_id = snapshot_id,
-    bundle = bundle
-  )
+  res$setHeader("Content-Type", "application/json")
+  res$setHeader("X-Reproducibility-Hash", reproducibility_hash)
+  res$body <- if (identical(format, "raw")) {
+    bundle
+  } else {
+    envelope <- as.character(jsonlite::toJSON(
+      list(
+        reproducibility_hash = reproducibility_hash,
+        kind = as.character(row$kind[[1]]),
+        byte_size = as.integer(row$byte_size[[1]]),
+        snapshot_id = snapshot_id
+      ),
+      auto_unbox = TRUE, digits = NA
+    ))
+    c(charToRaw(sub("}$", ',"bundle":', envelope)), bundle, charToRaw("}"))
+  }
+  res
 }
 
 # --- persistence (kept here, not in analysis-snapshot-repository.R, so that file

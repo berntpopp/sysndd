@@ -39,6 +39,10 @@ select_tibble_fields <- function(
   fields_requested,
   unique_id = "entity_id"
 ) {
+  if (length(fields_requested) > 1L) {
+    stop_for_bad_request("The fields parameter may be given only once")
+  }
+
   # get column names from selection_tibble
   tibble_colnames <- colnames(selection_tibble)
 
@@ -80,6 +84,85 @@ select_tibble_fields <- function(
 }
 
 
+#' Is this cursor the start of the list?
+#'
+#' Clients send 0 (or leave the parameter empty) to ask for the first page.
+#' @noRd
+.is_first_page_cursor <- function(page_after) {
+  if (length(page_after) > 1L) {
+    stop_for_bad_request("The page_after parameter may be given only once")
+  }
+  length(page_after) == 0L || as.character(page_after[[1]]) %in% c("0", "")
+}
+
+
+# Rows whose identifier equals the cursor. Numeric identifiers are compared as
+# numbers, because the cursor arrives as text. A row without an identifier (a
+# comparison entry with no current HGNC symbol) has the cursor "NA".
+.cursor_rows <- function(ids, page_after) {
+  if (identical(as.character(page_after[[1]]), "NA")) {
+    return(which(is.na(ids)))
+  }
+  if (is.numeric(ids)) {
+    page_after <- suppressWarnings(as.numeric(page_after))
+  }
+  which(ids == page_after)
+}
+
+
+#' Keep a cursor usable when its row no longer matches the filter
+#'
+#' @description
+#' `page_after` names the last row the client has seen. That row can drop out of
+#' the result between two requests, because the client changed the filter or the
+#' record was edited. This returns the cursor of the page that contains the
+#' place in the sort order where the row used to be (the last page if it was
+#' behind every remaining row).
+#'
+#' The cursor lies on a page boundary, so a client that keeps its cursor while
+#' it narrows the filter sees a full page and can page back to the rest. The
+#' page ends after the old place, so a client that follows `next` links may see
+#' some rows twice but always moves forward and reaches the end. Restarting at
+#' page 1 instead would send it round in circles.
+#'
+#' A cursor that is not in `source` either is returned unchanged;
+#' `generate_cursor_pag_inf()` rejects it.
+#'
+#' @param rows The filtered, sorted tibble with one row per listed item, before
+#'   columns are dropped. A list that nests rows (entities per gene) has to
+#'   reduce them first, or the page boundary is computed in the wrong unit.
+#' @param page_after The cursor sent by the client.
+#' @param pagination_identifier Identifier column of `rows` and `source`.
+#' @param source The unfiltered table (tibble or lazy).
+#' @param sort_fn Function that sorts a tibble the way `rows` is sorted.
+#' @param page_size The page size sent by the client.
+#'
+#' @return An identifier in `rows`, 0 for the first page, or `page_after`
+#'   unchanged.
+#' @export
+resolve_page_after <- function(rows, page_after, pagination_identifier, source, sort_fn, page_size) {
+  if (identical(as.character(page_size), "all") ||
+    .is_first_page_cursor(page_after) ||
+    length(.cursor_rows(rows[[pagination_identifier]], page_after)) > 0L) {
+    return(page_after)
+  }
+  cursor <- page_after[[1]]
+  cursor_row <- source %>%
+    dplyr::filter(!!rlang::sym(pagination_identifier) == !!cursor) %>%
+    dplyr::collect()
+  # MySQL compares more loosely than R (case, "57abc" = 57), so check again.
+  if (length(.cursor_rows(cursor_row[[pagination_identifier]], cursor)) == 0L) {
+    return(page_after)
+  }
+
+  ids <- sort_fn(dplyr::bind_rows(rows, cursor_row))[[pagination_identifier]]
+  rows_before <- .cursor_rows(ids, cursor)[1] - 1L
+  page_size <- parse_page_size(page_size)
+  page <- min(rows_before %/% page_size, max(nrow(rows) - 1L, 0L) %/% page_size)
+  if (page == 0L) 0 else rows[[pagination_identifier]][page * page_size]
+}
+
+
 #' Generate cursor pagination information from a tibble
 #'
 #' @description
@@ -90,8 +173,8 @@ select_tibble_fields <- function(
 #' @param pagination_tibble A tibble containing the data to be paginated.
 #' @param page_size A character or numeric value specifying the number of rows
 #'   per page. Use "all" for all rows in a single page (default: "all").
-#' @param page_after A numeric value indicating the item to start the page
-#'   after (default: 0).
+#' @param page_after The identifier of the row to start the page after; 0 for
+#'   the first page (default: 0).
 #' @param pagination_identifier A character string specifying the unique
 #'   identifier column name (default: "entity_id").
 #'
@@ -102,6 +185,8 @@ select_tibble_fields <- function(
 #'   page number, total pages, previous, current, and next item IDs, and total
 #'   items.
 #' - data: a tibble containing the requested page data.
+#' Stops with a 400 for a page size that is not a positive integer or "all", and
+#' for a cursor that is not in the table (see [resolve_page_after()]).
 #'
 #' @examples
 #' data <- tibble(a = 1:10, b = letters[1:10], entity_id = 101:110)
@@ -118,146 +203,92 @@ generate_cursor_pag_inf <- function(
   page_after = 0,
   pagination_identifier = "entity_id"
 ) {
-  # get number of rows in filtered ndd_entity_view
-  pagination_tibble_rows <- (pagination_tibble %>%
-                               summarize(n = n()))$n
+  total_rows <- nrow(pagination_tibble)
+  ids <- pagination_tibble[[pagination_identifier]]
 
-  # check if page_size is either "all" or
-  # a valid integer and convert or assign values accordingly
-  if (page_size == "all") {
+  if (identical(as.character(page_size), "all")) {
     page_after <- 0
     max_export <- if (exists("EXPORT_MAX_ROWS")) EXPORT_MAX_ROWS else 10000L
-    page_size <- min(pagination_tibble_rows, max_export)
-    page_count <- if (page_size > 0) ceiling(pagination_tibble_rows / page_size) else 0
-  } else if (is.numeric(as.integer(page_size))) {
-    page_size <- as.integer(page_size)
-    page_count <- ceiling(pagination_tibble_rows / page_size)
+    page_size <- min(total_rows, max_export)
+    page_count <- if (page_size > 0) ceiling(total_rows / page_size) else 0
   } else {
-    stop("Page size provided is not numeric or all.")
+    page_size <- parse_page_size(page_size)
+    page_count <- ceiling(total_rows / page_size)
   }
 
-  # find the current row of the requested page_after entry
-  page_after_row <- (pagination_tibble %>%
-      mutate(row = row_number()) %>%
-      dplyr::filter(!!sym(pagination_identifier) == page_after)
-  )$row
-
-  # Page 1 sends a sentinel page_after (0) that matches no row; anchor it at
-  # row 0 so the row-window and cursor math below are the same on every page.
-  if (length(page_after_row) == 0) {
-    page_after_row <- 0
-  }
-
-  # nextItemID is the id of the LAST row shown on this page (row
-  # page_after_row + page_size), so the client's subsequent `page_after=<id>`
-  # request — filtered strictly greater-than that id below — resumes exactly
-  # after it. It is a null (empty) cursor on the final page, i.e. when the last
-  # shown row is the overall last row (page_after_row + page_size >= total).
-  #
-  # This single rule is applied identically to the first and every subsequent
-  # page. It removes the historical first-page off-by-one (which used
-  # + page_size + 1 and pointed one row PAST the last shown row, so row
-  # page_size + 1 was skipped on the page 1 -> page 2 transition) WITHOUT
-  # introducing a phantom trailing empty page when the total is an exact
-  # multiple of page_size (the >= total guard yields a null next on the last
-  # page). `filter(row_number() == 0)` deterministically returns an empty,
-  # correctly-typed vector (row numbers start at 1), which the link/meta
-  # builders below already treat as "no next page".
-  page_after_row_end <- page_after_row + page_size
-  if (page_after_row_end < pagination_tibble_rows) {
-    page_after_row_next <- (pagination_tibble %>%
-                              dplyr::filter(row_number() == page_after_row_end) %>%
-                              dplyr::select(!!sym(pagination_identifier)))[[1]]
+  # Row number of the cursor. The first page has none; row 0 makes the window
+  # and cursor arithmetic below the same on every page.
+  if (.is_first_page_cursor(page_after)) {
+    page_after <- 0
+    cursor_row <- 0
   } else {
-    page_after_row_next <- (pagination_tibble %>%
-                              dplyr::filter(row_number() == 0) %>%
-                              dplyr::select(!!sym(pagination_identifier)))[[1]]
+    cursor_row <- .cursor_rows(ids, page_after)
+    if (length(cursor_row) == 0L) {
+      stop_for_bad_request(sprintf(
+        "Unknown page_after cursor '%s'. Request the first page (page_after=0) to start again.",
+        page_after
+      ))
+    }
+    cursor_row <- max(cursor_row)
   }
 
-  # find next and prev item row
-  page_after_row_prev <- (pagination_tibble %>%
-                            dplyr::filter(row_number() == page_after_row - page_size) %>%
-                            dplyr::select(!!sym(pagination_identifier)))[[1]]
-  page_after_row_last <- (pagination_tibble %>%
-                            dplyr::filter(row_number() == page_size * (page_count - 1)) %>%
-                            dplyr::select(!!sym(pagination_identifier)))[[1]]
-
-  # filter by row
-  pagination_tibble <- pagination_tibble %>%
-    dplyr::filter((row_number() > page_after_row) &
-             (row_number() <= page_after_row + page_size))
-
-  # generate links for self, next and prev pages
-  self <- paste0("&page_after=", page_after, "&page_size=", page_size)
-  if (length(page_after_row_prev) == 0) {
-    prev <- "null"
+  # nextItemID is the id of the LAST row shown on this page, because the next
+  # page starts strictly after its cursor. The final page has no next cursor,
+  # also when the total is an exact multiple of the page size.
+  end_row <- cursor_row + page_size
+  next_id <- if (end_row < total_rows) ids[end_row] else NULL
+  prev_id <- if (cursor_row == 0) {
+    NULL
+  } else if (cursor_row > page_size) {
+    ids[cursor_row - page_size]
   } else {
-    prev <- paste0(
-      "&page_after=",
-      page_after_row_prev,
-      "&page_size=",
-      page_size
-    )
+    0 # the previous page is the first one
   }
+  last_id <- if (page_count > 1) ids[page_size * (page_count - 1)] else NULL
 
-  if (length(page_after_row_next) == 0) {
-    `next` <- "null"
-  } else {
-    `next` <- paste0(
-      "&page_after=",
-      page_after_row_next,
-      "&page_size=",
-      page_size
-    )
+  page_link <- function(id) {
+    if (is.null(id)) "null" else paste0("&page_after=", id, "&page_size=", page_size)
   }
-
-  if (length(page_after_row_last) == 0) {
-    last <- "null"
-  } else {
-    last <- paste0(
-      "&page_after=",
-      page_after_row_last,
-      "&page_size=",
-      page_size
-    )
-  }
-
-  # generate links object
-  links <- as_tibble(list(
-    "prev" = prev,
-    "self" = self,
-    "next" = `next`,
-    "last" = last
+  links <- tibble::as_tibble(list(
+    "prev" = page_link(prev_id),
+    "self" = page_link(page_after),
+    "next" = page_link(next_id),
+    "last" = page_link(last_id)
   ))
 
-  # generate meta object
-  meta <- as_tibble(list(
+  meta <- tibble::as_tibble(list(
     "perPage" = page_size,
-    "currentPage" = ceiling((page_after_row + 1) / page_size),
+    "currentPage" = ceiling((cursor_row + 1) / page_size),
     "totalPages" = page_count,
-    "prevItemID" = (if (length(page_after_row_prev) == 0) {
-      "null"
-    } else {
-      page_after_row_prev
-    }),
+    "prevItemID" = prev_id %||% "null",
     "currentItemID" = page_after,
-    "nextItemID" = (if (length(page_after_row_next) == 0) {
-      "null"
-    } else {
-      page_after_row_next
-    }),
-    "lastItemID" = (if (length(page_after_row_last) == 0) {
-      "null"
-    } else {
-      page_after_row_last
-    }),
-    "totalItems" = pagination_tibble_rows
+    "nextItemID" = next_id %||% "null",
+    "lastItemID" = last_id %||% "null",
+    "totalItems" = total_rows
   ))
 
-  # generate return list
-  return_data <- list(links = links, meta = meta, data = pagination_tibble)
+  data <- pagination_tibble %>%
+    dplyr::filter(dplyr::row_number() > cursor_row & dplyr::row_number() <= end_row)
 
-  return(return_data)
+  list(links = links, meta = meta, data = data)
+}
+
+
+#' Read a page size given as a positive whole number
+#'
+#' @param page_size Character or numeric page size, not "all".
+#' @return Integer page size; stops with a 400 for anything else.
+#' @export
+parse_page_size <- function(page_size) {
+  size <- if (length(page_size) == 1L && grepl("^[0-9]+$", trimws(page_size))) {
+    suppressWarnings(as.integer(page_size))
+  } else {
+    NA_integer_
+  }
+  if (is.na(size) || size < 1L) {
+    stop_for_bad_request("page_size must be a positive whole number or 'all'")
+  }
+  size
 }
 
 
@@ -312,6 +343,10 @@ field_key_label <- function(key) {
 #'
 #' @export
 generate_tibble_fspec <- function(field_tibble, fspecInput) {
+  if (length(fspecInput) > 1L) {
+    stop_for_bad_request("The fspec parameter may be given only once")
+  }
+
   # get column names from field_tibble
   tibble_colnames <- colnames(field_tibble)
 
@@ -326,18 +361,16 @@ generate_tibble_fspec <- function(field_tibble, fspecInput) {
     fspecInput <- tibble_colnames
   }
 
+  # Distinct values per requested column. Each column is read on its own: a long
+  # pivot of the whole table would copy every value of every column, including
+  # the ones nobody asked for. A table without rows has no field specs.
+  keys <- if (nrow(field_tibble) > 0) intersect(fspecInput, tibble_colnames) else character(0)
+  select_options <- lapply(keys, function(key) {
+    sort(unique(as.character(field_tibble[[key]])), method = "radix", na.last = TRUE)
+  })
+
   # generate fields object
-  fields_values <- field_tibble %>%
-    mutate(across(everything(), as.character)) %>%
-    pivot_longer(everything(),
-      names_to = "key",
-      values_to = "values",
-      values_ptypes = list(values = character())
-    ) %>%
-    arrange(key, values) %>%
-    unique() %>%
-    group_by(key) %>%
-    summarize(selectOptions = list(values)) %>%
+  fields_values <- tibble::tibble(key = keys, selectOptions = select_options) %>%
     mutate(count = lengths(selectOptions)) %>%
     mutate(filterable = case_when(
       count > 10 ~ TRUE,
@@ -359,8 +392,6 @@ generate_tibble_fspec <- function(field_tibble, fspecInput) {
     mutate(sortable = TRUE) %>%
     mutate(class = "text-left") %>%
     mutate(label = field_key_label(key)) %>%
-    dplyr::filter(key %in% fspecInput) %>%
-    arrange(factor(key, levels = fspecInput)) %>%
     {
       if ("details" %in% fspecInput) {
         add_row(.,

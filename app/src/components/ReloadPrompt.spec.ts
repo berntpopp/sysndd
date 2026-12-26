@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { ref } from 'vue';
+import { nextTick, ref } from 'vue';
 import { createRouter, createWebHistory } from 'vue-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ReloadPrompt from './ReloadPrompt.vue';
@@ -15,6 +15,8 @@ const offlineReady = ref(false);
 
 let registerOptions:
   | {
+      onNeedRefresh?: () => void;
+      onNeedReload?: () => void;
       onRegisteredSW?: (swUrl: string, registration: ServiceWorkerRegistration | undefined) => void;
     }
   | undefined;
@@ -36,6 +38,17 @@ vi.mock('virtual:pwa-register/vue', () => ({
       updateServiceWorker,
     };
   }),
+}));
+
+const chunkLoadFailure = ref<{ target: string } | null>(null);
+const reloadAfterChunkFailure = vi.fn();
+const dismissChunkFailure = vi.fn();
+vi.mock('@/pwa/chunkRecovery', () => ({
+  get chunkLoadFailure() {
+    return chunkLoadFailure;
+  },
+  reloadAfterChunkFailure: () => reloadAfterChunkFailure(),
+  dismissChunkFailure: () => dismissChunkFailure(),
 }));
 
 async function mountPrompt() {
@@ -66,6 +79,8 @@ describe('ReloadPrompt', () => {
     stop.mockReset();
     updateServiceWorker.mockReset();
     needRefresh.value = false;
+    chunkLoadFailure.value = null;
+    reloadAfterChunkFailure.mockReset();
     offlineReady.value = false;
     registerOptions = undefined;
   });
@@ -96,6 +111,36 @@ describe('ReloadPrompt', () => {
 
     expect(wrapper.get('[role="status"]').text()).toContain('New SysNDD version available');
     expect(wrapper.get('button.btn-primary').text()).toBe('Update');
+  });
+
+  it('offers a reload when part of the app could not be loaded', async () => {
+    chunkLoadFailure.value = { target: '/Genes' };
+    const { wrapper } = await mountPrompt();
+
+    expect(wrapper.findAll('.reload-prompt')).toHaveLength(1);
+    expect(wrapper.get('[role="alert"]').text()).toContain('Save your work');
+    await wrapper.get('button.btn-primary').trigger('click');
+    expect(reloadAfterChunkFailure).toHaveBeenCalledOnce();
+    await wrapper.get('button.btn-link').trigger('click');
+    expect(dismissChunkFailure).toHaveBeenCalledOnce();
+  });
+
+  it('activates a waiting service worker before it opens the missing page', async () => {
+    const { wrapper } = await mountPrompt();
+    registerOptions?.onNeedRefresh?.();
+    needRefresh.value = true;
+    await nextTick();
+    await wrapper.get('button.reload-prompt__dismiss').trigger('click');
+    chunkLoadFailure.value = { target: '/ManageUser' };
+    await nextTick();
+
+    expect(wrapper.findAll('.reload-prompt')).toHaveLength(1);
+    await wrapper.get('button.btn-primary').trigger('click');
+    expect(updateServiceWorker).toHaveBeenCalledWith(true);
+    expect(reloadAfterChunkFailure).not.toHaveBeenCalled();
+
+    registerOptions?.onNeedReload?.();
+    expect(reloadAfterChunkFailure).toHaveBeenCalledOnce();
   });
 
   it('offsets the fixed prompt above the fixed footer', () => {

@@ -45,7 +45,11 @@ svc_user_bulk_approve <- function(req, res, user_ids) {
     return(list(error = result$error))
   }
 
-  list(processed = result$processed, message = result$message)
+  list(
+    processed = result$processed,
+    message = result$message,
+    email_failed = result$email_failed
+  )
 }
 
 #' Bulk-delete up to 20 users in one atomic transaction.

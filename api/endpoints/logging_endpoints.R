@@ -4,20 +4,19 @@
 # sysndd_plumber.R. It follows the Google R Style Guide conventions where
 # possible (e.g., two-space indentation, meaningful function names, etc.).
 #
-# Make sure to source any required helpers or libraries at the top if needed.
-
-# Note: logging-repository.R is sourced inside the endpoint function
-# to ensure proper working directory context
+# Filtering and paging happen in SQL: functions/logging-query-builders.R and
+# functions/logging-repository.R.
 
 #' Parse sort parameter into column and direction
 #'
-#' @param sort Character, sort spec like "id" or "-timestamp" (prefix - means DESC)
+#' @param sort Character, sort spec like "id", "+id" or "-timestamp" (prefix -
+#'   means DESC). An unescaped "+" in a URL arrives as a space.
 #' @return List with column and direction
 parse_sort_param <- function(sort) {
   if (startsWith(sort, "-")) {
     list(column = substring(sort, 2), direction = "DESC")
   } else {
-    list(column = sort, direction = "ASC")
+    list(column = sub("^[+ ]", "", sort), direction = "ASC")
   }
 }
 
@@ -34,13 +33,15 @@ parse_sort_param <- function(sort) {
 #* Applies filtering at the SQL level using WHERE clauses, then
 #* paginates using cursor-based pagination.
 #*
-#* Supported filter formats:
-#* - status==200 (exact match on HTTP status)
-#* - request_method==GET (exact match on method)
-#* - path=^/api/ (prefix match on path)
-#* - timestamp>=2026-01-01 (minimum timestamp)
-#* - timestamp<=2026-01-31 (maximum timestamp)
-#* - address==127.0.0.1 (exact match on IP)
+#* Conditions are separated by commas and all apply together:
+#* - contains(status,500), contains(request_method,GET),
+#*   contains(address,127.0.0.1), contains(host,example.org) (exact match)
+#* - contains(path,/api/), and any other column (substring match)
+#* - contains(any,text) (substring of path, agent, query or host)
+#* - greaterThan(timestamp,2026-01-01), lessThan(timestamp,2026-01-31)
+#* Anything else, such as or(...) or an unknown column, is answered with 400.
+#*
+#* The export (format=xlsx) holds at most 10,000 rows.
 #*
 #* # `Return`
 #* A cursor pagination object with `links`, `meta`, and `data`.
@@ -81,68 +82,29 @@ function(req,
 
   tryCatch(
     {
-      # Load the pure SQL-construction layer (validate/build/parse helpers,
-      # extracted into logging-query-builders.R in WP8 #401) before the
-      # repository, which depends on these builders.
-      if (!exists("parse_logging_filter", mode = "function")) {
-        source("/app/functions/logging-query-builders.R", local = FALSE)
-      }
-
-      # Load logging repository for database-side filtering (fixes #152)
-      if (!exists("get_logs_filtered", mode = "function")) {
-        source("/app/functions/logging-repository.R", local = FALSE)
-      }
-
       # Parse sort parameter to get column and direction
       sort_parts <- parse_sort_param(sort)
-      sort_column <- sort_parts$column
-      sort_direction <- sort_parts$direction
 
-      # Parse filter string to filter list for repository
-      filter_list <- parse_logging_filter(filter)
-
-      page_after_int <- suppressWarnings(as.integer(page_after))
-      use_first_page_fast_path <- format != "xlsx" && !is.na(page_after_int) && page_after_int == 0L
-
-      if (use_first_page_fast_path) {
-        log_pagination_info <- get_logs_first_page(
-          filters = filter_list,
-          sort_column = sort_column,
-          sort_direction = sort_direction,
-          page_size = page_size
-        )
-        logs_raw <- log_pagination_info$data
-      } else {
-        # Use repository for database-side filtering (fixes #152 - no collect())
-        logs_raw <- get_logs_filtered(
-          filters = filter_list,
-          sort_column = sort_column,
-          sort_direction = sort_direction
-        )
-
-        # Pagination
-        log_pagination_info <- generate_cursor_pag_inf(
-          logs_raw,
-          page_size,
-          page_after,
-          "id"
-        )
-      }
+      log_pagination_info <- get_logs_page(
+        filters = parse_logging_filter(filter),
+        sort_column = sort_parts$column,
+        sort_direction = sort_parts$direction,
+        page_size = if (format == "xlsx") "all" else page_size,
+        page_after = page_after
+      )
 
       # Select fields if specified
       if (fields != "") {
-        selected_fields <- unlist(strsplit(fields, ","))
-        logs_raw <- logs_raw %>%
-          dplyr::select(all_of(selected_fields))
-        log_pagination_info$data <- log_pagination_info$data %>%
-          dplyr::select(all_of(selected_fields))
+        log_pagination_info$data <- select_tibble_fields(log_pagination_info$data, fields, "id")
       }
 
-      # Field specs
-      logs_raw_fspec <- NULL
+      # Field specs describe the rows of this page. Not memoised: log pages
+      # change constantly and would only fill the shared cache.
+      logs_fspec <- NULL
       if (fspec != "") {
-        logs_raw_fspec <- generate_tibble_fspec_mem(logs_raw, fspec)
-        logs_raw_fspec$fspec$count_filtered <- logs_raw_fspec$fspec$count
+        logs_fspec <- generate_tibble_fspec(log_pagination_info$data, fspec)
+        logs_fspec$fspec$count_filtered <- logs_fspec$fspec$count
+        logs_fspec$fspec$sortable <- logs_fspec$fspec$key %in% LOGGING_ALLOWED_SORT_COLUMNS
       }
 
       # Compute execution time
@@ -156,7 +118,7 @@ function(req,
             "sort" = sort,
             "filter" = filter,
             "fields" = fields,
-            "fspec" = logs_raw_fspec,
+            "fspec" = logs_fspec,
             "executionTime" = execution_time
           ))
         )
@@ -201,6 +163,7 @@ function(req,
 #*
 #* # `Details`
 #* Admin only. Can delete all logs or only logs older than a specified number of days.
+#* The number has to be given, so that a call without parameters deletes nothing.
 #* This action cannot be undone.
 #*
 #* # `Return`
@@ -209,21 +172,25 @@ function(req,
 #* @tag logging
 #* @serializer json list(na="string")
 #*
-#* @param older_than_days:int Optional. Delete only logs older than this many days.
-#*   If not provided or 0, deletes all logs.
+#* @param older_than_days:int Required. Delete only logs older than this many
+#*   days; 0 deletes all logs.
 #*
 #* @response 200 OK. Logs deleted successfully.
+#* @response 400 Bad Request. older_than_days is missing or not a whole number >= 0.
 #* @response 403 Forbidden. If user not Admin.
 #* @response 500 Internal server error.
 #*
 #* @delete /
-function(req, res, older_than_days = 0) {
+function(req, res, older_than_days = NULL) {
   require_role(req, res, "Administrator")
+
+  older_than_days <- suppressWarnings(as.integer(older_than_days))
+  if (length(older_than_days) != 1L || is.na(older_than_days) || older_than_days < 0L) {
+    stop_for_bad_request("older_than_days is required: a number of days, or 0 for all logs.")
+  }
 
   tryCatch(
     {
-      older_than_days <- as.integer(older_than_days)
-
       if (older_than_days > 0) {
         # Delete logs older than specified days
         cutoff_date <- Sys.time() - (older_than_days * 24 * 60 * 60)

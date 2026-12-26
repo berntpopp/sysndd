@@ -204,7 +204,9 @@ function(symbol, res) {
 
 #* Get Ensembl gene structure for a gene
 #*
-#* Returns gene coordinates, transcripts, exons, and UTR regions from Ensembl REST API.
+#* Returns gene coordinates and the canonical transcript with its exons and, for
+#* protein-coding transcripts, the genomic bounds of its coding region
+#* (`cds_start`, `cds_end`) from the Ensembl REST API.
 #* Data is cached for 14 days.
 #*
 #* @tag external-proxy
@@ -212,7 +214,7 @@ function(symbol, res) {
 #* @param symbol Gene symbol (e.g., "BRCA1")
 #* @response 200 Gene structure information
 #* @response 400 Invalid gene symbol
-#* @response 404 Gene not found in Ensembl
+#* @response 404 Gene not found in Ensembl, or it has no canonical transcript
 #* @response 503 Ensembl API unavailable
 #* @get ensembl/structure/<symbol>
 function(symbol, res) {
@@ -237,7 +239,7 @@ function(symbol, res) {
     res$serializer <- plumber::serializer_unboxed_json(type = "application/problem+json")
     return(create_external_error(
       "ensembl",
-      sprintf("Gene %s not found in Ensembl", symbol),
+      result$message %||% sprintf("Gene %s not found in Ensembl", symbol),
       404L,
       paste0("/api/external/ensembl/structure/", symbol)
     ))

@@ -36,15 +36,17 @@ const sampleSections: AboutSection[] = [
 
 describe('api/about — getAboutDraft', () => {
   it('returns the draft sections array on 200', async () => {
-    server.use(http.get('/api/about/draft', () => HttpResponse.json(sampleSections)));
-    const sections = await getAboutDraft();
-    expect(sections).toEqual(sampleSections);
+    server.use(
+      http.get('/api/about/draft', () =>
+        HttpResponse.json(sampleSections, { headers: { 'X-About-Version': '3' } })
+      )
+    );
+    expect(await getAboutDraft()).toEqual({ sections: sampleSections, baseVersion: 3 });
   });
 
   it('normalizes a legacy draft envelope to sections', async () => {
     server.use(http.get('/api/about/draft', () => HttpResponse.json({ sections: sampleSections })));
-    const sections = await getAboutDraft();
-    expect(sections).toEqual(sampleSections);
+    expect(await getAboutDraft()).toEqual({ sections: sampleSections, baseVersion: null });
   });
 
   it('throws AxiosError on 403 (caller is not an Administrator)', async () => {
@@ -78,6 +80,26 @@ describe('api/about — saveAboutDraft', () => {
     const result = await saveAboutDraft(sampleSections);
     expect(receivedBody).toEqual({ sections: sampleSections });
     expect(result.message).toBe('Draft saved successfully');
+  });
+
+  it('sends the base version when it is known, also version 0', async () => {
+    const bodies: unknown[] = [];
+    server.use(
+      http.put('/api/about/draft', async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json({ message: 'ok' });
+      }),
+      http.post('/api/about/publish', async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json({ message: 'ok', version: 1 });
+      })
+    );
+    await saveAboutDraft(sampleSections, 0);
+    await publishAbout(sampleSections, 3);
+    expect(bodies).toEqual([
+      { sections: sampleSections, base_version: 0 },
+      { sections: sampleSections, base_version: 3 },
+    ]);
   });
 
   it('throws AxiosError on 400 (empty sections)', async () => {

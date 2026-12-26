@@ -28,8 +28,8 @@
 #* @tag comparisons
 #* @serializer json list(na="string")
 #*
-#* @param limit:int Maximum number of items per page (default: 50, max: 500).
-#* @param offset:int Number of items to skip (default: 0).
+#* @param limit:int Accepted for compatibility; has no effect.
+#* @param offset:int Accepted for compatibility; has no effect.
 #*
 #* @get options
 function(limit = 50, offset = 0) {
@@ -101,8 +101,8 @@ function(limit = 50, offset = 0) {
 #*
 #* @param fields Comma-separated list of fields (databases) to include.
 #* @param definitive_only If TRUE, filter each source to only show Definitive entries.
-#* @param limit:int Maximum number of rows per page (default: 50, max: 500).
-#* @param offset:int Number of rows to skip (default: 0).
+#* @param limit:int Accepted for compatibility; has no effect.
+#* @param offset:int Accepted for compatibility; has no effect.
 #*
 #* @get upset
 function(res, fields = "", definitive_only = "false", limit = 50, offset = 0) {
@@ -169,8 +169,8 @@ function(res, fields = "", definitive_only = "false", limit = 50, offset = 0) {
 #* @tag comparisons
 #* @serializer json list(na="string")
 #*
-#* @param limit:int Maximum number of rows per page (default: 50, max: 500).
-#* @param offset:int Number of rows to skip (default: 0).
+#* @param limit:int Accepted for compatibility; has no effect.
+#* @param offset:int Accepted for compatibility; has no effect.
 #*
 #* @get similarity
 function(limit = 50, offset = 0) {

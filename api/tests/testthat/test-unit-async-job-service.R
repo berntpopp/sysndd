@@ -191,24 +191,50 @@ test_that("async_job_service_status and history delegate to the durable reposito
   expect_equal(history_call$limit, 1L)
 })
 
-test_that("async_job_service_cancel returns the refreshed durable job row", {
+test_that("async_job_service_cancel stops a running job only when its handler allows it", {
   runtime <- load_async_job_service_runtime()
+  runtime$async_job_handler_registry <- list(
+    clustering = list(cancel_mode = "best_effort"),
+    backup_restore = list(cancel_mode = "non_interruptible")
+  )
   cancel_call <- NULL
+  events <- character()
+  job <- tibble::tibble(job_id = "job-cancel", job_type = "clustering", status = "running")
 
-  runtime$async_job_repository_cancel <- function(job_id, cancelled_by = NULL, conn = NULL) {
-    cancel_call <<- list(job_id = job_id, cancelled_by = cancelled_by)
-    1L
+  runtime$async_job_repository_cancel <- function(job_id, cancelled_by = NULL, allow_running = TRUE, conn = NULL) {
+    cancel_call <<- list(job_id = job_id, cancelled_by = cancelled_by, allow_running = allow_running)
+    if (allow_running) job$status <<- "cancel_requested"
+    as.integer(allow_running)
   }
-
-  runtime$async_job_repository_get <- function(job_id, include_result = FALSE, conn = NULL) {
-    tibble::tibble(job_id = job_id, status = "cancel_requested", cancelled_by = 9L)
+  runtime$async_job_repository_get <- function(job_id, ...) job
+  runtime$async_job_repository_append_event <- function(job_id, event_type, event_message, conn = NULL) {
+    events <<- c(events, event_type)
+    1L
   }
 
   cancelled <- runtime$async_job_service_cancel("job-cancel", cancelled_by = 9L)
 
-  expect_equal(cancel_call, list(job_id = "job-cancel", cancelled_by = 9L))
-  expect_equal(cancelled$status[[1]], "cancel_requested")
-  expect_equal(cancelled$cancelled_by[[1]], 9L)
+  expect_equal(cancel_call, list(job_id = "job-cancel", cancelled_by = 9L, allow_running = TRUE))
+  expect_equal(cancelled, list(job_id = "job-cancel", cancelled = TRUE, status = "cancel_requested"))
+  expect_equal(events, "cancel_requested")
+
+  job <- tibble::tibble(job_id = "job-cancel", job_type = "backup_restore", status = "running")
+  refused <- runtime$async_job_service_cancel("job-cancel")
+
+  expect_false(cancel_call$allow_running)
+  expect_equal(refused, list(job_id = "job-cancel", cancelled = FALSE, status = "running"))
+  expect_equal(events, "cancel_requested")
+})
+
+test_that("async_job_service_cancel reports an unknown job without a status", {
+  runtime <- load_async_job_service_runtime()
+  runtime$async_job_repository_get <- function(...) tibble::tibble()
+  runtime$async_job_repository_cancel <- function(...) stop("nothing to cancel")
+
+  expect_equal(
+    runtime$async_job_service_cancel("missing"),
+    list(job_id = "missing", cancelled = FALSE, status = NULL)
+  )
 })
 
 # --- #486: queue routing + priority by job type ----------------------------

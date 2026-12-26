@@ -1,5 +1,6 @@
 import { useToast as useBootstrapToast } from 'bootstrap-vue-next';
 import type { ToastVariant } from '@/types/components';
+import { extractApiErrorMessage } from '@/utils/api-errors';
 
 /**
  * Composable for toast notifications with medical app error handling.
@@ -51,32 +52,10 @@ export default function useToast(): ToastMethods {
     }
 
     // Extract meaningful message from various error shapes (Axios errors, Error objects, strings)
-    let body: string;
-    if (typeof message === 'string') {
-      body = message;
-    } else if (typeof message === 'object' && message !== null) {
-      const msg = message as Record<string, unknown>;
-      const resp =
-        typeof msg.response === 'object' && msg.response !== null
-          ? (msg.response as Record<string, unknown>)
-          : undefined;
-      const respData =
-        resp !== undefined && typeof resp.data === 'object' && resp.data !== null
-          ? (resp.data as Record<string, unknown>)
-          : undefined;
-
-      if (respData !== undefined && typeof respData.message === 'string') {
-        body = respData.message;
-      } else if (respData !== undefined && typeof respData.error === 'string') {
-        body = respData.error;
-      } else if (typeof msg.message === 'string') {
-        body = msg.message;
-      } else {
-        body = String(message);
-      }
-    } else {
-      body = String(message);
-    }
+    const body =
+      typeof message === 'object' && message !== null
+        ? extractApiErrorMessage(message, String(message))
+        : String(message);
 
     // For error toasts (danger variant), disable auto-hide per medical app requirements.
     // BootstrapVueNext shows persistent toasts with boolean true; negative numeric

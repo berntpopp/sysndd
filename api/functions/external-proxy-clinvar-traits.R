@@ -50,7 +50,9 @@ normalize_clinvar_trait_name <- function(name) {
 #' Enrich a list of ClinVar variants with condition traits from NCBI E-utilities
 #'
 #' @param variants List of variant objects returned by gnomAD ClinVar proxy
-#' @return The variants list with conditions, mondo_ids, and omim_ids injected
+#' @return The variants list with conditions, mondo_ids, and omim_ids injected.
+#'   Attribute `conditions_status` is set when some variants were not looked up:
+#'   "truncated" (more ids than the cap) or "partial" (a lookup failed).
 #' @export
 enrich_variants_with_clinvar_traits <- function(variants) {
   if (is.null(variants) || length(variants) == 0) {
@@ -75,8 +77,11 @@ enrich_variants_with_clinvar_traits <- function(variants) {
         }))
       }
 
+      status <- "complete"
+
       # Cap at 1000 IDs to avoid excessive latency on extreme outlier genes
       if (length(unique_vids) > 1000) {
+        status <- "truncated"
         unique_vids <- unique_vids[seq_len(1000)]
       }
 
@@ -111,12 +116,22 @@ enrich_variants_with_clinvar_traits <- function(variants) {
           req_user_agent("SysNDD/1.0 (https://sysndd.dbmr.unibe.ch)") %>%
           req_error(is_error = ~FALSE)
 
-        resp <- req_perform(req)
-        if (resp_status(resp) != 200) {
+        # No answer at all (timeout, connection refused): the next batch would
+        # wait just as long, so stop here.
+        resp <- tryCatch(req_perform(req), error = function(e) NULL)
+        if (is.null(resp)) {
+          status <- "partial"
+          break
+        }
+        # An unusable answer only costs its own batch.
+        doc <- tryCatch(
+          if (resp_status(resp) == 200) resp_body_json(resp),
+          error = function(e) NULL
+        )
+        if (is.null(doc$result)) {
+          status <- "partial"
           next
         }
-
-        doc <- resp_body_json(resp)
         uids <- doc$result$uids %||% list()
 
         for (uid in uids) {
@@ -174,7 +189,7 @@ enrich_variants_with_clinvar_traits <- function(variants) {
       }
 
       # Inject traits back into variant objects
-      lapply(variants, function(v) {
+      enriched <- lapply(variants, function(v) {
         vid <- as.character(v$clinvar_variation_id %||% "")
         info <- trait_map[[vid]]
         v$conditions <- if (!is.null(info$conditions)) info$conditions else list()
@@ -182,15 +197,21 @@ enrich_variants_with_clinvar_traits <- function(variants) {
         v$omim_ids <- if (!is.null(info$omim_ids)) info$omim_ids else list()
         v
       })
+      if (!identical(status, "complete")) {
+        attr(enriched, "conditions_status") <- status
+      }
+      enriched
     },
     error = function(e) {
       message(paste0("[external-proxy] ClinVar traits enrichment fallback: ", conditionMessage(e)))
-      lapply(variants, function(v) {
+      unenriched <- lapply(variants, function(v) {
         v$conditions <- v$conditions %||% list()
         v$mondo_ids <- v$mondo_ids %||% list()
         v$omim_ids <- v$omim_ids %||% list()
         v
       })
+      attr(unenriched, "conditions_status") <- "partial"
+      unenriched
     }
   )
 }

@@ -12,5 +12,5 @@ test('ViewLogs shows an inline loader while logs are loading', async ({ loggedIn
 
   await expect(page.getByTestId('logs-loading-state')).toBeVisible();
   await expect(page.getByTestId('logs-loading-state')).toBeHidden({ timeout: 15_000 });
-  await expect(page.getByText(/Loaded 10\//)).toBeVisible();
+  await expect(page.getByText(/^[\d,.]+ log entries$/)).toBeVisible();
 });

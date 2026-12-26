@@ -12,29 +12,7 @@ import {
   listVariationOntologyTree,
   listStatusCategoriesTree,
 } from '@/api/list';
-
-/**
- * Transform the modifier tree so all modifiers become selectable children.
- * The API returns "present: X" as a parent with [uncertain, variable, ...] as
- * children; we want "X" as the parent with [present, uncertain, ...] children.
- */
-export function transformModifierTree(nodes: any[]): any[] {
-  return nodes.map((node) => {
-    const phenotypeName = node.label.replace(/^present:\s*/, '');
-    const ontologyCode = node.id.replace(/^\d+-/, '');
-    return {
-      id: `parent-${ontologyCode}`,
-      label: phenotypeName,
-      children: [
-        { id: node.id, label: `present: ${phenotypeName}` },
-        ...(node.children || []).map((child: any) => {
-          const modifier = child.label.replace(/:\s*.*$/, '');
-          return { id: child.id, label: `${modifier}: ${phenotypeName}` };
-        }),
-      ],
-    };
-  });
-}
+import { transformModifierTree } from '@/utils/modifierTree';
 
 export interface UseModifyEntityLookupsOptions {
   onToast?: (...args: unknown[]) => void;

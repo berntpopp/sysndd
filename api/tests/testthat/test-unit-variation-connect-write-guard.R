@@ -334,7 +334,7 @@ test_that("entity-rename-service.R carries provenance forward on the rename tran
 })
 
 test_that("the dead connect helpers stay deleted (#612)", {
-  # review-service.R once defined four helpers that wrote the phenotype and
+  # The deleted review-service.R defined four helpers that wrote the phenotype and
   # variation-ontology connect tables through the sanctioned repository
   # functions. All four had zero callers, so they were removed -- but the reason
   # they had to go is not tidiness. They call the repository functions DIRECTLY,
@@ -353,15 +353,16 @@ test_that("the dead connect helpers stay deleted (#612)", {
     "put_post_db_var_ont_con"
   )
 
-  service_path <- file.path(get_api_dir(), "services", "review-service.R")
-  expect_true(file.exists(service_path))
-  src <- paste(readLines(service_path, warn = FALSE), collapse = "\n")
+  files <- list.files(
+    file.path(get_api_dir(), c("functions", "services")), pattern = "[.]R$", full.names = TRUE
+  )
+  src <- paste(unlist(lapply(files, readLines, warn = FALSE)), collapse = "\n")
 
   for (fn in removed) {
     expect_false(
       grepl(paste0("(?m)^\\s*", fn, "\\s*<-\\s*function"), src, perl = TRUE),
       info = paste0(
-        fn, "() is defined again in services/review-service.R. It bypasses ",
+        fn, "() is defined again. It bypasses ",
         "review_write_mutate(), so it writes curated ontology terms without ",
         "provenance reconciliation. Route it through review_write_mutate() or ",
         "leave it deleted."

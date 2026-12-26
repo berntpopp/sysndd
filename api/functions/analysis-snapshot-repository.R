@@ -49,6 +49,7 @@ analysis_snapshot_json <- function(value) {
   as.character(jsonlite::toJSON(
     value,
     auto_unbox = TRUE,
+    digits = NA, # full precision; the default rounds small p-values to 0
     null = "null",
     na = "null",
     dataframe = "rows",

@@ -5,6 +5,30 @@ require(httr2) # HTTP client for GraphQL queries
 require(jsonlite) # JSON parsing
 
 
+#' Message of a gnomAD GraphQL failure, or NULL for a usable answer
+#'
+#' gnomAD answers HTTP 200 with `data.gene = null` both for an unknown gene
+#' (error message "Gene not found") and for its own failures. Only the former
+#' is a fact about the gene that may be cached.
+#'
+#' @param response_data Parsed GraphQL response.
+#' @return Character scalar or NULL.
+gnomad_graphql_failure <- function(response_data) {
+  messages <- vapply(
+    response_data$errors %||% list(),
+    function(e) as.character(e$message %||% "unspecified GraphQL error")[[1]],
+    character(1)
+  )
+  other <- messages[!grepl("gene not found", messages, ignore.case = TRUE)]
+  if (length(other) > 0) {
+    return(paste("gnomAD GraphQL error:", other[[1]]))
+  }
+  if (length(messages) == 0 && !"data" %in% names(response_data)) {
+    return("gnomAD response carries no data")
+  }
+  NULL
+}
+
 #' Fetch gnomAD constraint scores for a gene
 #'
 #' @description
@@ -50,6 +74,7 @@ fetch_gnomad_constraints <- function(gene_symbol) {
   if (!validate_gene_symbol(gene_symbol)) {
     return(list(
       error = TRUE,
+      status = 400L,
       source = "gnomad",
       message = "Invalid gene symbol"
     ))
@@ -126,6 +151,12 @@ fetch_gnomad_constraints <- function(gene_symbol) {
       response_data <- resp_body_json(response)
 
       # Check if gene was found (data$gene is NULL if not found)
+      if (is.null(response_data$data$gene$gnomad_constraint)) {
+        failure <- gnomad_graphql_failure(response_data)
+        if (!is.null(failure)) {
+          return(list(error = TRUE, status = 503L, source = "gnomad", message = failure))
+        }
+      }
       if (is.null(response_data$data$gene)) {
         return(list(found = FALSE, source = "gnomad"))
       }
@@ -165,7 +196,8 @@ fetch_gnomad_constraints <- function(gene_symbol) {
 #'
 #' @return List with ClinVar variant data or error information:
 #' \describe{
-#'   \item{Success}{list(source = "gnomad_clinvar", gene_symbol, gene_id, variants = [...], variant_count)}
+#'   \item{Success}{list(source = "gnomad_clinvar", gene_symbol, gene_id, variants = [...], variant_count,
+#'     conditions_status = "complete" | "truncated" | "partial")}
 #'   \item{Gene not found}{list(found = FALSE, source = "gnomad")}
 #'   \item{Invalid symbol}{list(error = TRUE, source = "gnomad", message = "Invalid gene symbol")}
 #'   \item{Error}{list(error = TRUE, source = "gnomad", message = <details>)}
@@ -201,6 +233,7 @@ fetch_gnomad_clinvar_variants <- function(gene_symbol) {
   if (!validate_gene_symbol(gene_symbol)) {
     return(list(
       error = TRUE,
+      status = 400L,
       source = "gnomad",
       message = "Invalid gene symbol"
     ))
@@ -268,6 +301,12 @@ fetch_gnomad_clinvar_variants <- function(gene_symbol) {
       response_data <- resp_body_json(response)
 
       # Check if gene was found
+      if (is.null(response_data$data$gene$clinvar_variants)) {
+        failure <- gnomad_graphql_failure(response_data)
+        if (!is.null(failure)) {
+          return(list(error = TRUE, status = 503L, source = "gnomad", message = failure))
+        }
+      }
       if (is.null(response_data$data$gene)) {
         return(list(found = FALSE, source = "gnomad"))
       }
@@ -282,13 +321,21 @@ fetch_gnomad_clinvar_variants <- function(gene_symbol) {
       }
 
       # Return structured result
-      return(list(
+      # `partial`: failed trait lookups are tried again after a few minutes.
+      conditions_status <- attr(variants, "conditions_status") %||% "complete"
+      attr(variants, "conditions_status") <- NULL
+      result <- list(
         source = "gnomad_clinvar",
         gene_symbol = gene_data$symbol,
         gene_id = gene_data$gene_id,
         variants = variants,
-        variant_count = length(variants)
-      ))
+        variant_count = length(variants),
+        conditions_status = conditions_status
+      )
+      if (identical(conditions_status, "partial")) {
+        result$partial <- TRUE
+      }
+      return(result)
     },
     error = function(e) {
       # Catch network errors, timeouts, JSON parsing failures

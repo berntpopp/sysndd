@@ -44,8 +44,8 @@ explains the mechanics only.
 :::
 
 ::: {.marker-legend}
-1. **Approve all**: approves every pending review; the button shows how many. See the
-   warning below.
+1. **Approve all**: approves the newest pending review of every entity; the button shows
+   how many reviews are pending. See the warning below.
 2. **Search any field**, **All Categories**, **All Users**, **From**, **To**: narrow the
    queue.
 3. **Toggle details**: shows the review identifier, ontology, full synopsis and comment.
@@ -80,6 +80,9 @@ the status queue.
 
 The message "The new review for this entity has been submitted successfully." confirms the
 save. The corrected review stays in the queue; approve it as a separate step.
+
+An approved review is never changed in place. Editing one, here or anywhere else, creates a new
+pending review, and the public page keeps showing the approved one until you approve the new one.
 
 If you close the dialog with unsaved changes, SysNDD asks you to **Keep editing** or
 **Discard changes**.
@@ -121,6 +124,8 @@ dialog warns: "Other pending reviews for this entity will be automatically dismi
 the other review holds something worth keeping, copy it into the one you approve with
 **Edit review** first.
 
+A submitted re-review whose review or status is dismissed this way is closed.
+
 ## Approve all pending reviews
 
 ::: {.steps}
@@ -133,8 +138,10 @@ the other review holds something worth keeping, copy it into the one you approve
 :::
 
 ::: {.callout-warning title="Approve all ignores your filters"}
-**Approve all** approves every pending review in SysNDD, including rows hidden by the
-search or filters. Use it only after you have checked the whole queue.
+**Approve all** decides every pending review in SysNDD, including rows hidden by the
+search or filters. Use it only after you have checked the whole queue. If an entity has several
+pending reviews, only the newest is approved and the older ones are dismissed; compare such rows
+first.
 :::
 
 ## Approve a status
@@ -153,7 +160,7 @@ search or filters. Use it only after you have checked the whole queue.
 :::
 
 ::: {.marker-legend}
-1. **Approve all**: approves every pending status; clear the filters first.
+1. **Approve all**: approves the newest pending status of every entity; clear the filters first.
 2. **Category**: the evidence category that was submitted.
 3. **Flag**: **No problems**, or **Problematic** when removal was suggested. The icon's
    tooltip then reads "Entity status marked problematic".
@@ -175,7 +182,8 @@ The status queue works like the review queue:
   Approve it in the review queue.
 - **Approve all** [1]{.marker} opens **Approve All Statuses**, which warns "This action
   cannot be undone." Clear the search and all filters first: the number on the button and
-  in the dialog counts every pending status, including rows the filters hide. Turn the
+  in the dialog counts every pending status, including rows the filters hide. If an entity has
+  several, only the newest is approved and the older ones are dismissed. Turn the
   switch to **Yes, approve all**, then select **Approve All**.
 
 ## Decide on a suggested removal
@@ -201,9 +209,19 @@ What to do depends on why removal was suggested:
   time.
 - **A row is still in the queue after approval.** Select the refresh button at the top of
   the table.
+- **"The review (...) was already approved" or "already dismissed".** Somebody decided on this
+  row after your page was loaded. Nothing was changed. Reload the page. To use a dismissed
+  review or status anyway, save it again, which returns it to the queue, and approve it.
 - **You approved too much with Approve all.** There is no undo. Correct each entity in
   [Modify an entity](curator-modify-entity.qmd); your corrections go through the queues
   again.
+- **The message after Approve all names entities with a dismissed row.** These entities had
+  several pending reviews or statuses, and only the newest was approved. Check whether the
+  older ones held something you want to keep. The message stays until you close it.
+- **You were signed out while editing.** The text of an open review or status is kept in this
+  browser for your account for seven days. Sign in again, open the same entity and select
+  **Restore my changes**. If somebody changed the record in the meantime, the notice says so:
+  compare before you save.
 - **You cannot tell two pending reviews apart.** Open both with **Toggle details** and
   compare the **Review ID** and the synopsis.
 

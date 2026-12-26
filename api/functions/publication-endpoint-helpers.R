@@ -232,39 +232,6 @@ pubtator_enrichment_status_response <- function(query_fn = db_execute_query) {
   )
 }
 
-#' Collect a lazy table, pushing a user filter down to SQL when possible
-#'
-#' Shared list-endpoint pattern: when a non-empty filter expression is present,
-#' push it to SQL and collect; on a dbplyr translation error fall back to
-#' collect-then-filter in R (emitting one diagnostic). Sorting is intentionally
-#' left to the caller so endpoints can apply custom (e.g. numeric) ordering
-#' after collection.
-#'
-#' @param lazy_tbl A dbplyr lazy table (e.g. `pool %>% dplyr::tbl("publication")`).
-#' @param filter_exprs Character vector from `generate_filter_expressions()`.
-#' @param source_label Short label used in the fallback diagnostic message.
-#' @return A collected tibble (unsorted).
-#' @export
-collect_with_filter_pushdown <- function(lazy_tbl, filter_exprs, source_label) {
-  has_filter <- length(filter_exprs) > 0 && nzchar(filter_exprs[[1]])
-  if (!has_filter) {
-    return(dplyr::collect(lazy_tbl))
-  }
-  tryCatch(
-    lazy_tbl %>%
-      dplyr::filter(!!!rlang::parse_exprs(filter_exprs)) %>%
-      dplyr::collect(),
-    error = function(e) {
-      message(sprintf(
-        "[%s] SQL filter pushdown failed (%s); falling back",
-        source_label, conditionMessage(e)
-      ))
-      dplyr::collect(lazy_tbl) %>%
-        dplyr::filter(!!!rlang::parse_exprs(filter_exprs))
-    }
-  )
-}
-
 #' Build the standard cursor-pagination meta tibble for list endpoints
 #'
 #' @param pag_meta The `meta` tibble from `generate_cursor_pag_inf()`.
@@ -344,25 +311,19 @@ build_cursor_links <- function(pag_links, resource_path, sort, filter, fields,
 #'
 #' @param query PubTator query string.
 #' @param page Page number to fetch.
-#' @param max_pages Max pages for the pmids request (default 1).
 #' @return A list with `pmids` and `total_pages` (plus timing metadata), or a
 #'   degraded `list(error = TRUE, status = 503L, ...)` on failure / ceiling.
-pubtator_public_search <- function(query, page, max_pages = 1L) {
+#'   A page past the end is a valid, empty result: only real upstream failures
+#'   may count towards the circuit breaker, not what a visitor asked for.
+pubtator_public_search <- function(query, page) {
   budget <- external_proxy_budget("pubtator")
   old_timeout <- options(timeout = budget$max_seconds)
   on.exit(options(old_timeout), add = TRUE)
+  # One request, no retry loop: its backoff sleeps would hold a worker past the
+  # budget. A raised error becomes a 503 in external_proxy_with_timing().
   external_proxy_with_timing("pubtator", function() {
-    # Public path: cap retries to a single attempt so the raw client's internal
-    # retry-with-sleep loop cannot hold a worker past the budget (Codex #6). The
-    # fetchers return NULL on post-retry failure (not an error), so treat a NULL
-    # result as a degraded upstream rather than a 200 with empty data.
-    pmids <- pubtator_v3_pmids_from_request(query, page, max_pages, max_retries = 0)
-    total_pages <- pubtator_v3_total_pages_from_query(query)
-    if (is.null(pmids) || is.null(total_pages)) {
-      return(list(error = TRUE, status = 503L, source = "pubtator",
-                  message = "PubTator returned no result"))
-    }
-    list(pmids = pmids, total_pages = total_pages)
+    result <- pubtator_fetch_search_page(query, page)
+    list(pmids = result$data, total_pages = result$total_pages)
   })
 }
 

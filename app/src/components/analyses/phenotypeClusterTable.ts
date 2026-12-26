@@ -149,6 +149,13 @@ export function phenotypeClusterVariableLabel(variable: unknown): string {
   return PHENOTYPE_CLUSTER_VARIABLE_LABELS[key] ?? key;
 }
 
+/** Format a v-test (a z-like statistic) for the table; missing values show a dash. */
+export function formatVTest(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '—';
+  const n = Number(value);
+  return Number.isFinite(n) ? n.toFixed(2) : String(value);
+}
+
 /**
  * Build the rows the Excel export writes.
  *

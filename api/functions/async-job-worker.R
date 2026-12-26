@@ -12,6 +12,15 @@ if (!exists("create_async_job_progress_reporter", mode = "function")) {
   }
 }
 
+if (!exists("async_job_heartbeat_start", mode = "function")) {
+  for (path in c("functions/async-job-heartbeat.R", "/app/functions/async-job-heartbeat.R")) {
+    if (file.exists(path)) {
+      source(path, local = FALSE)
+      break
+    }
+  }
+}
+
 if (!exists("async_job_get_handler", mode = "function")) {
   network_layout_handler_candidates <- c(
     "functions/async-job-network-layout-handlers.R",
@@ -131,27 +140,14 @@ if (!exists("async_job_get_handler", mode = "function")) {
   value
 }
 
-.async_job_worker_job_field <- function(claimed_job, field) {
-  value <- claimed_job[[field]]
-
-  if (is.null(value) || length(value) == 0) {
-    return(NULL)
-  }
-
-  if (is.list(value)) {
-    return(value[[1]])
-  }
-
-  value[[1]]
-}
-
 .async_job_worker_encode_result <- function(result) {
   jsonlite::toJSON(
     result,
     auto_unbox = TRUE,
     null = "null",
     dataframe = "rows",
-    POSIXt = "ISO8601"
+    POSIXt = "ISO8601",
+    digits = NA # full precision: the default rounds 0.00012345 to 0.0001
   )
 }
 
@@ -251,21 +247,6 @@ async_job_worker_config_from_env <- function() {
     queues = queues,
     drain_file = Sys.getenv("ASYNC_JOB_DRAIN_FILE", "/tmp/sysndd_async_worker_drain")
   )
-}
-
-.async_job_worker_lease_seconds <- function(worker_config) {
-  run_lease <- suppressWarnings(as.integer(worker_config$job_run_lease_seconds))
-  default_lease <- suppressWarnings(as.integer(worker_config$lease_seconds))
-
-  if (length(default_lease) != 1L || is.na(default_lease) || default_lease < 1L) {
-    default_lease <- 60L
-  }
-
-  if (length(run_lease) != 1L || is.na(run_lease) || run_lease < 1L) {
-    return(default_lease)
-  }
-
-  max(default_lease, run_lease)
 }
 
 #' Create mutable state for a durable async worker process
@@ -374,9 +355,9 @@ async_job_worker_heartbeat <- function(
   heartbeat_fn = async_job_repository_heartbeat
 ) {
   heartbeat_fn(
-    job_id = .async_job_worker_job_field(claimed_job, "job_id"),
-    lease_seconds = .async_job_worker_lease_seconds(worker_config),
-    claim_token = .async_job_worker_job_field(claimed_job, "claim_token")
+    job_id = .async_job_claim_field(claimed_job, "job_id"),
+    lease_seconds = .async_job_run_lease_seconds(worker_config),
+    claim_token = .async_job_claim_field(claimed_job, "claim_token")
   )
 }
 

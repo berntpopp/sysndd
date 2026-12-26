@@ -56,6 +56,7 @@ test_that("every endpoint sub-router is mounted through mount_endpoint()", {
 # -----------------------------------------------------------------------------
 
 source_api_file("core/errors.R", local = FALSE)
+source_api_file("core/middleware.R", local = FALSE) # request_full_path()
 source_api_file("core/filters.R", local = FALSE)
 
 call_error_handler <- function(body, content_type = "application/json") {
@@ -76,6 +77,53 @@ test_that("errorHandler maps an invalid JSON request body to 400 problem+json", 
     expect_equal(r$status, 400, info = body)
     expect_equal(r$body$detail, "Malformed JSON request body")
   }
+})
+
+test_that("a path longer than any route needs is a 400 before a handler decodes it", {
+  sub <- plumber::pr_get(plumber::pr(), "/<name>", function(name) nchar(name))
+  router <- plumber::pr_mount(
+    plumber::pr_filter(plumber::pr(), "path_length", pathLengthFilter), "/api/gene", sub
+  )
+  router <- plumber::pr_set_error(router, errorHandler)
+  status <- function(length) {
+    req <- new.env()
+    req$REQUEST_METHOD <- "GET"
+    req$PATH_INFO <- paste0("/api/gene/", strrep("a", length))
+    req$QUERY_STRING <- ""
+    req$rook.input <- list(read = function() raw(0), rewind = function() NULL)
+    suppressMessages(router$call(req))$status
+  }
+  expect_equal(status(6000), 200)
+  expect_equal(status(9000), 400)
+
+  mounts <- readLines(file.path(get_api_dir(), "bootstrap", "mount_endpoints.R"), warn = FALSE)
+  expect_true(any(grepl('pr_filter("path_length", pathLengthFilter)', mounts, fixed = TRUE)))
+})
+
+test_that("a null byte in the query string is a 400", {
+  router <- plumber::pr_get(plumber::pr(), "/list", function(filter = "") filter)
+  router <- plumber::pr_set_error(router, errorHandler)
+  status <- function(query) {
+    req <- new.env()
+    req$REQUEST_METHOD <- "GET"
+    req$PATH_INFO <- "/list"
+    req$QUERY_STRING <- query
+    req$rook.input <- list(read = function() raw(0), rewind = function() NULL)
+    suppressMessages(router$call(req))$status
+  }
+  expect_equal(status("?filter=a"), 200)
+  expect_equal(status("?filter=a%00b"), 400)
+})
+
+test_that("errorHandler maps stop_for_conflict() to 409 problem+json with its message", {
+  res <- new.env(parent = emptyenv())
+  err <- tryCatch(stop_for_conflict("Already decided."), error = function(e) e)
+  expect_s3_class(err, c("error_409", "http_problem_error"), exact = FALSE)
+  out <- suppressMessages(errorHandler(list(REQUEST_METHOD = "PUT", PATH_INFO = "/x"), res, err))
+  expect_equal(res$status, 409)
+  expect_equal(out[c("title", "status", "detail")], list(
+    title = "Conflict", status = 409, detail = "Already decided."
+  ))
 })
 
 test_that("errorHandler maps invalid JSON sent without a content type to 400", {

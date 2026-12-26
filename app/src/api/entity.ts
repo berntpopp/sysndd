@@ -113,35 +113,6 @@ export interface EntityMutationResponse {
   error?: string | null;
 }
 
-export interface EntityRenamePayload {
-  entity: {
-    entity_id: number;
-    hgnc_id: string;
-    hpo_mode_of_inheritance_term: string;
-    ndd_phenotype: number | string;
-    disease_ontology_id_version: string;
-  };
-}
-
-export interface EntityRenameRequest {
-  rename_json: EntityRenamePayload;
-}
-
-export interface EntityDeactivatePayload {
-  entity: {
-    entity_id: number;
-    hgnc_id: string;
-    hpo_mode_of_inheritance_term: string;
-    ndd_phenotype: number | string;
-    is_active: number | string;
-    replaced_by?: number | string | null;
-  };
-}
-
-export interface EntityDeactivateRequest {
-  deactivate_json: EntityDeactivatePayload;
-}
-
 // ---------------------------------------------------------------------------
 // Per-entity nested resource types
 // ---------------------------------------------------------------------------
@@ -356,42 +327,6 @@ export async function createEntity(
     ...config,
     params: { ...(config?.params as object | undefined), ...params },
   });
-}
-
-/**
- * POST /api/entity/rename
- * Mirrors api/endpoints/entity_endpoints.R:409 (handler `@post /rename`).
- *
- * Curator-only. Replaces an entity's `disease_ontology_id_version`. Only
- * accepts disease-ontology renames; any other field change returns 400.
- */
-export async function renameEntity(
-  body: EntityRenameRequest,
-  config?: AxiosRequestConfig
-): Promise<EntityMutationResponse> {
-  return apiClient.post<EntityMutationResponse, EntityRenameRequest>(
-    '/api/entity/rename',
-    body,
-    config
-  );
-}
-
-/**
- * POST /api/entity/deactivate
- * Mirrors api/endpoints/entity_endpoints.R:616 (handler `@post /deactivate`).
- *
- * Curator-only. Deactivates an entity (sets `is_active = 0` and optional
- * `replaced_by`). Any other entity-field mutation returns 400.
- */
-export async function deactivateEntity(
-  body: EntityDeactivateRequest,
-  config?: AxiosRequestConfig
-): Promise<EntityMutationResponse> {
-  return apiClient.post<EntityMutationResponse, EntityDeactivateRequest>(
-    '/api/entity/deactivate',
-    body,
-    config
-  );
 }
 
 /**

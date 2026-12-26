@@ -6,7 +6,7 @@
  * This composable owns ONLY the ManageUser page orchestration: wiring the
  * five owning composables together, the cross-page bulk-selection helpers,
  * the mount/URL-restore lifecycle (including the one-time filter-preset
- * seed), the filter/sort watchers, and the legacy-named action aliases the
+ * seed), and the legacy-named action aliases the
  * pre-existing `ManageUser.spec.ts` pins.
  *
  * It deliberately does NOT own table data fetching/URL sync (`useUserData`),
@@ -16,18 +16,18 @@
  * remain the single owners of their respective responsibilities and are only
  * wired together here.
  */
-import { computed, nextTick, onMounted, shallowRef, watch } from 'vue';
+import { computed, nextTick, onMounted, watch } from 'vue';
 import { useHead } from '@unhead/vue';
 import useToast from '@/composables/useToast';
 import { useBulkSelection } from '@/composables';
 import { useUiStore } from '@/stores/ui';
 
 import { useUserData } from './useUserData';
-import type { ManageUserFilter } from './useUserData';
 import { useUserMutations } from './useUserMutations';
 import type { UpdateUserPayload } from './useUserMutations';
 import { useBulkUserActions } from './useBulkUserActions';
 import { useUserModals } from './useUserModals';
+import type { UserSummary } from './useUserModals';
 import { useUserTablePresentation } from './useUserTablePresentation';
 
 export function useManageUserPage() {
@@ -121,6 +121,35 @@ export function useManageUserPage() {
     }
   }
 
+  // The selection spans pages but `users` holds one page, so remember every row
+  // that was listed. A bulk dialog can then name, and check the role of, each
+  // selected user.
+  const seenUsers = new Map<number, UserSummary>();
+  watch(
+    data.users,
+    (rows) => {
+      for (const row of rows as unknown as UserSummary[]) seenUsers.set(row.user_id, row);
+    },
+    { immediate: true }
+  );
+  const openForSelection =
+    (open: (userIds: number[], allUsers: UserSummary[]) => void) => (): void => {
+      try {
+        open(bulkSelection.getSelectedArray(), [...seenUsers.values()]);
+      } catch {
+        // Nothing selected, or the selection holds an Administrator; already toasted.
+      }
+    };
+  const openBulkApproveDialog = openForSelection(modals.openBulkApprove);
+  const openBulkDeleteDialog = openForSelection(modals.openBulkDelete);
+  const openBulkRoleDialog = openForSelection(modals.openBulkRole);
+
+  // Opening, closing or switching the edit dialog always starts with empty
+  // password fields.
+  watch([modals.isUpdateOpen, modals.userToUpdate], () => mutations.clearPasswordChange(), {
+    flush: 'sync',
+  });
+
   function handleRowSelect(userId: number): void {
     const success = bulkSelection.toggleSelection(userId);
     if (!success)
@@ -130,24 +159,12 @@ export function useManageUserPage() {
   // ── Lifecycle ─────────────────────────────────────────────────────────────
   onMounted(() => {
     const urlParams = new URLSearchParams(window.location.search);
-    if (urlParams.get('sort')) {
-      const sortObj = data.sortStringToVariables(urlParams.get('sort')!);
-      data.sortBy.value = sortObj.sortBy;
-      data.sort.value = urlParams.get('sort') as string;
-    }
-    if (urlParams.get('filter')) {
-      data.filter.value = data.filterStrToObj(
-        urlParams.get('filter'),
-        data.filter.value
-      ) as ManageUserFilter;
-      data.filter_string.value = urlParams.get('filter') as string;
-    }
-    if (urlParams.get('page_after')) {
-      data.currentItemID.value = parseInt(urlParams.get('page_after') as string, 10) || 0;
-    }
-    if (urlParams.get('page_size')) {
-      data.perPage.value = parseInt(urlParams.get('page_size') as string, 10) || 25;
-    }
+    data.hydrate({
+      sortInput: urlParams.get('sort'),
+      filterInput: urlParams.get('filter'),
+      pageAfterInput: urlParams.get('page_after'),
+      pageSizeInput: parseInt(urlParams.get('page_size') ?? '', 10) || undefined,
+    });
 
     data.loadRoleList();
     data.loadUserList();
@@ -173,27 +190,21 @@ export function useManageUserPage() {
     });
   });
 
-  // ── Watchers ──────────────────────────────────────────────────────────────
-  watch(
-    data.filter,
-    () => {
-      if (!data.isInitializing.value) data.filtered();
-    },
-    { deep: true }
-  );
-  watch(
-    data.sortBy,
-    () => {
-      if (!data.isInitializing.value) data.handleSortByOrDescChange();
-    },
-    { deep: true }
-  );
-
   // ── Exposed actions (plan aliases + legacy aliases for existing spec) ──────
   // Composables re-throw after toasting; swallow at the orchestration layer
   // so callers don't see unhandled rejections (toast already covers UX).
-  const onConfirmDelete = () =>
-    mutations.deleteUser(modals.userToDelete.value as { user_id: number }).catch(() => {});
+  const onConfirmDelete = async (): Promise<void> => {
+    const user = modals.userToDelete.value as { user_id: number };
+    if (mutations.isDeleting.value) return;
+    try {
+      await mutations.deleteUser(user);
+    } catch {
+      return;
+    }
+    // A deleted user must not stay counted, and be sent, in the next bulk action.
+    if (bulkSelection.isSelected(user.user_id)) bulkSelection.toggleSelection(user.user_id);
+    seenUsers.delete(user.user_id);
+  };
   // updateUserData reads from modals.userToUpdate.value so the spec can set
   // wrapper.vm.userToUpdate = {...} and then call wrapper.vm.updateUserData()
   // with no args (matching original ManageUser.vue behaviour).
@@ -208,20 +219,18 @@ export function useManageUserPage() {
         : mutations.updateUser(modals.userToUpdate.value as unknown as UpdateUserPayload);
     return p.catch(() => {});
   };
-  // Use a shallowRef so the spec can override wrapper.vm.getSelectedArray and
-  // the confirm handlers pick up the override (same dynamic dispatch as the
-  // original Options-API `this.getSelectedArray()`).
-  const getSelectedArray = shallowRef<() => number[]>(bulkSelection.getSelectedArray);
-  const onConfirmBulkApprove = () => bulk.bulkApprove(getSelectedArray.value()).catch(() => {});
+  const onConfirmBulkApprove = () => bulk.bulkApprove(modals.bulkUserIds.value).catch(() => {});
   const onConfirmBulkRole = () =>
-    bulk.bulkAssignRole(getSelectedArray.value(), modals.bulkRoleSelection.value).catch(() => {});
-  const onConfirmBulkDelete = () => bulk.bulkDelete(getSelectedArray.value()).catch(() => {});
+    bulk.bulkAssignRole(modals.bulkUserIds.value, modals.bulkRoleSelection.value).catch(() => {});
+  const onConfirmBulkDelete = () => bulk.bulkDelete(modals.bulkUserIds.value).catch(() => {});
   const onChangePassword = () =>
-    mutations.changePassword({
-      userId: modals.userToUpdate.value.user_id as number,
-      newPassword: mutations.passwordChange.value.newPassword,
-      confirmPassword: mutations.passwordChange.value.confirmPassword,
-    });
+    mutations
+      .changePassword({
+        userId: modals.userToUpdate.value.user_id as number,
+        newPassword: mutations.passwordChange.value.newPassword,
+        confirmPassword: mutations.passwordChange.value.confirmPassword,
+      })
+      .catch(() => {});
 
   return {
     // ── data composable ──
@@ -234,11 +243,6 @@ export function useManageUserPage() {
     ...bulk,
     // ── bulk selection composable ──
     ...bulkSelection,
-    // Override the plain getSelectedArray from bulkSelection with the shallowRef
-    // so that spec assignments like `wrapper.vm.getSelectedArray = () => [1,2]`
-    // flow through Vue's ref-unwrap setter and update getSelectedArray.value,
-    // which the confirm handlers then pick up (matches Options-API `this.*` dispatch).
-    getSelectedArray,
     // ── local computed ──
     fields,
     hasActiveFilters,
@@ -247,6 +251,9 @@ export function useManageUserPage() {
     // ── local functions ──
     toggleSelectAllOnPage,
     handleRowSelect,
+    openBulkApproveDialog,
+    openBulkDeleteDialog,
+    openBulkRoleDialog,
     getRoleBadgeVariant,
     getRoleIcon,
     // ── plan-named actions ──

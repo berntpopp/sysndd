@@ -298,6 +298,10 @@
       :dismiss-title="dismissTitle"
       :approve-has-duplicates="approveHasDuplicates"
       :loading-edit="loadingEdit"
+      :edit-load-failed="editLoadFailed"
+      :saving-edit="savingEdit"
+      :edit-draft="editDraft"
+      :confirming="confirming"
       :status-info="statusInfo"
       :entity-info="entityInfo"
       :status-options="statusOptions"
@@ -331,6 +335,8 @@ import DiseaseBadge from '@/components/ui/DiseaseBadge.vue';
 import InheritanceBadge from '@/components/ui/InheritanceBadge.vue';
 import CategoryIcon from '@/components/ui/CategoryIcon.vue';
 import ReviewRowCells from '@/components/review/ReviewRowCells.vue';
+import type { ModalHideEvent } from '@/utils/modalEvents';
+import type { EditorDraft } from '@/views/curate/composables/useEditorDraft';
 import StatusApprovalModals from '@/components/review/StatusApprovalModals.vue';
 import type {
   StatusInfoShape,
@@ -369,6 +375,14 @@ const props = defineProps({
   approveHasDuplicates: { type: Boolean, default: false },
   /** EditStatus loading flag. */
   loadingEdit: { type: Boolean, default: false },
+  /** The status to edit could not be loaded. */
+  editLoadFailed: { type: Boolean, default: false },
+  /** The edited status is being saved. */
+  savingEdit: { type: Boolean, default: false },
+  /** Unsaved text of an earlier session, offered in the edit-status modal. */
+  editDraft: { type: Object as PropType<EditorDraft | null>, default: null },
+  /** An approve or dismiss request is running. */
+  confirming: { type: Boolean, default: false },
   /** EditStatus body data. */
   statusInfo: {
     type: Object as PropType<StatusInfoShape>,
@@ -414,7 +428,7 @@ const emit = defineEmits<{
   (e: 'approve-ok'): void;
   (e: 'dismiss-ok'): void;
   (e: 'edit-ok'): void;
-  (e: 'edit-hide', event: unknown): void;
+  (e: 'edit-hide', event: ModalHideEvent): void;
   (e: 'approve-all-ok'): void;
   (e: 'refresh'): void;
   (e: 'update:approveAllSelected', value: boolean): void;

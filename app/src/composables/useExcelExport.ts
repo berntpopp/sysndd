@@ -6,7 +6,7 @@
  * Useful for analysis components where data is already loaded client-side.
  */
 
-import { ref } from 'vue';
+import { ref, type Ref } from 'vue';
 import { saveAs } from 'file-saver';
 
 export interface ExcelExportOptions {
@@ -20,7 +20,7 @@ export interface ExcelExportOptions {
 
 export interface UseExcelExportReturn {
   /** Whether export is in progress */
-  isExporting: ReturnType<typeof ref<boolean>>;
+  isExporting: Ref<boolean>;
   /** Export data to Excel file */
   exportToExcel: <T extends Record<string, unknown>>(
     data: T[],

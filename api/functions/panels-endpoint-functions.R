@@ -156,27 +156,36 @@ generate_panels_list <- function(
   sysndd_db_disease_genes <- sysndd_db_ndd_entity_view %>%
     left_join(sysndd_db_non_alt_loci_set, by = c("hgnc_id"))
 
+  sort_rows <- function(rows) apply_sort_expressions(rows, sort_exprs)
+  one_row_per_gene <- function(rows) {
+    rows %>%
+      dplyr::select(-inheritance_filter) %>%
+      # When max_category=TRUE, replace category column with max_category
+      # This ensures arrange, mutate, and output use the max category per gene
+      {
+        if (max_category) {
+          dplyr::select(., -category) %>%
+            rename(category = max_category)
+        } else {
+          .
+        }
+      } %>%
+      unique() %>%
+      arrange(symbol, category, inheritance) %>%
+      group_by(symbol) %>%
+      mutate(inheritance = str_c(unique(inheritance), collapse = "; ")) %>%
+      mutate(category = str_c(unique(category), collapse = "; ")) %>%
+      ungroup() %>%
+      unique()
+  }
+
   disease_genes_filter <- sysndd_db_disease_genes %>%
-    dplyr::filter(!!!rlang::parse_exprs(filter_exprs)) %>%
-    dplyr::select(-inheritance_filter) %>%
-    # When max_category=TRUE, replace category column with max_category
-    # This ensures arrange, mutate, and output use the max category per gene
-    {
-      if (max_category) {
-        dplyr::select(., -category) %>%
-          rename(category = max_category)
-      } else {
-        .
-      }
-    } %>%
-    unique() %>%
-    arrange(symbol, category, inheritance) %>%
-    group_by(symbol) %>%
-    mutate(inheritance = str_c(unique(inheritance), collapse = "; ")) %>%
-    mutate(category = str_c(unique(category), collapse = "; ")) %>%
-    ungroup() %>%
-    unique() %>%
-    arrange(!!!rlang::parse_exprs(sort_exprs))
+    apply_filter_expressions(filter_exprs) %>%
+    one_row_per_gene() %>%
+    sort_rows()
+  page_after <- resolve_page_after(
+    disease_genes_filter, page_after, "symbol", one_row_per_gene(sysndd_db_disease_genes), sort_rows, page_size
+  )
 
   # select fields from table based on input using
   # the helper function "select_tibble_fields"

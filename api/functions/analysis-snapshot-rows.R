@@ -47,7 +47,9 @@ analysis_snapshot_metadata_json <- function(row, excluded_names) {
     return(NA_character_)
   }
 
-  as.character(jsonlite::toJSON(metadata, auto_unbox = TRUE, null = "null", na = "null"))
+  # digits = NA keeps full precision. The default of 4 decimal places stores an
+  # FDR of 4e-5 as exactly 0, which then ranks as the most significant term.
+  as.character(jsonlite::toJSON(metadata, auto_unbox = TRUE, digits = NA, null = "null", na = "null"))
 }
 
 analysis_snapshot_build_network_rows <- function(network) {

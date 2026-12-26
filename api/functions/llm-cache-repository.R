@@ -148,7 +148,8 @@ get_cached_summary <- function(cluster_hash, require_validated = FALSE,
     result <- db_execute_query(
       "SELECT * FROM llm_cluster_summary_cache
        WHERE cluster_hash = ? AND is_current = TRUE
-         AND prompt_version = ?",
+         AND prompt_version = ?
+       ORDER BY (validation_status = 'validated') DESC, cache_id DESC",
       list(cluster_hash, prompt_version)
     )
   }
@@ -165,8 +166,8 @@ get_cached_summary <- function(cluster_hash, require_validated = FALSE,
 
 #' Save summary to cache
 #'
-#' Saves a new LLM-generated summary to the cache. Atomically marks any
-#' existing current summaries for this cluster as non-current before inserting.
+#' Saves a new LLM-generated summary to the cache and decides, in the same
+#' transaction, which row is the current one for this cluster membership.
 #'
 #' @param cluster_type Character, "functional" or "phenotype"
 #' @param cluster_number Integer, cluster number
@@ -175,14 +176,21 @@ get_cached_summary <- function(cluster_hash, require_validated = FALSE,
 #' @param prompt_version Character, version of the prompt template (default: "1.0")
 #' @param summary_json Character or list, the structured LLM response (will be serialized to JSON)
 #' @param tags Character vector or NULL, extracted tags for search/filtering
+#' @param validation_status Character, "pending", "validated" or "rejected"
 #'
 #' @return Integer, the cache_id of the newly inserted row
 #'
 #' @details
-#' - Uses db_with_transaction() for atomicity
-#' - First marks existing current summaries for this cluster as is_current = FALSE
-#' - Then inserts new row with is_current = TRUE, validation_status = 'pending'
-#' - summary_json and tags are serialized to JSON if not already strings
+#' Readers are served the validated current row of a `cluster_hash`, so:
+#' - a validated summary replaces every current row of its hash;
+#' - a pending or rejected one replaces only other non-validated rows. While a
+#'   validated summary of the same prompt version is current, the new row is
+#'   stored as history (`is_current = FALSE`) and the published one stays;
+#' - rows of any other hash are never touched here. They belong to a different
+#'   cluster membership and are retired by `retire_orphan_cluster_summaries()`
+#'   when the snapshot that contained them is replaced.
+#'
+#' summary_json and tags are serialized to JSON if not already strings
 #'
 #' @examples
 #' \dontrun{
@@ -221,7 +229,7 @@ save_summary_to_cache <- function(
   summary_json_str <- if (is.character(summary_json) && length(summary_json) == 1) {
     summary_json
   } else {
-    as.character(jsonlite::toJSON(summary_json, auto_unbox = TRUE))
+    as.character(jsonlite::toJSON(summary_json, auto_unbox = TRUE, digits = NA))
   }
 
   # Convert NULL to NA_character_ for DBI binding (NULL has length 0, NA has length 1)
@@ -233,34 +241,44 @@ save_summary_to_cache <- function(
     as.character(jsonlite::toJSON(tags, auto_unbox = FALSE))
   }
 
+  is_validated <- identical(validation_status, "validated")
+
   result <- db_with_transaction(function(txn_conn) {
-    # Mark any existing current summaries as non-current
-    affected <- db_execute_statement(
-      "UPDATE llm_cluster_summary_cache
-       SET is_current = FALSE
-       WHERE cluster_type = ? AND cluster_number = ? AND is_current = TRUE",
-      list(cluster_type, cluster_number),
+    # Lock the rows of this hash, so two writers agree on which one is current.
+    current <- db_execute_query(
+      "SELECT validation_status, prompt_version FROM llm_cluster_summary_cache
+       WHERE cluster_hash = ? AND cluster_type = ? AND is_current = TRUE
+       FOR UPDATE",
+      list(cluster_hash, cluster_type),
+      conn = txn_conn
+    )
+    published <- any(
+      current$validation_status == "validated" & current$prompt_version == prompt_version
+    )
+
+    db_execute_statement(
+      paste(
+        "UPDATE llm_cluster_summary_cache SET is_current = FALSE",
+        "WHERE cluster_hash = ? AND cluster_type = ? AND is_current = TRUE",
+        if (!is_validated) "AND validation_status <> 'validated'"
+      ),
+      list(cluster_hash, cluster_type),
       conn = txn_conn
     )
 
-    if (affected > 0) {
-      log_debug("Marked {affected} existing summary/summaries as non-current")
-    }
-
-    # Insert new summary with specified validation status
     db_execute_statement(
       "INSERT INTO llm_cluster_summary_cache
        (cluster_type, cluster_number, cluster_hash, model_name, prompt_version,
         summary_json, tags, is_current, validation_status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, TRUE, ?)",
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       list(cluster_type, cluster_number, cluster_hash, model_name, prompt_version,
-           summary_json_str, tags_json_str, validation_status),
+           summary_json_str, tags_json_str,
+           as.integer(is_validated || !published), validation_status),
       conn = txn_conn
     )
 
-    # Get the inserted cache_id
     id_result <- db_execute_query("SELECT LAST_INSERT_ID() AS id", conn = txn_conn)
-    id_result$id[1]
+    as.integer(id_result$id[1])
   })
 
   log_info("Saved summary with cache_id={result}")
@@ -271,11 +289,11 @@ save_summary_to_cache <- function(
 #' Retire orphaned current cluster-summary rows after a re-clustering (#485)
 #'
 #' When a snapshot is rebuilt and the cluster layout changes (e.g. phenotype
-#' clustering 5 -> 3 clusters), the `is_current = TRUE` cache rows for cluster
-#' numbers / hashes that no longer exist in the published snapshot become
-#' orphans that are never cleaned up (`save_summary_to_cache` only retires by
-#' `(cluster_type, cluster_number)`). This helper marks any current row whose
-#' `cluster_hash` is NOT in the just-published set as non-current.
+#' clustering 5 -> 3 clusters), the `is_current = TRUE` cache rows for hashes
+#' that no longer exist in the published snapshot become orphans
+#' (`save_summary_to_cache` only touches rows of its own hash). This helper marks
+#' any current row whose `cluster_hash` is NOT in the just-published set as
+#' non-current.
 #'
 #' IMPORTANT: retirement is by HASH membership only, never by validation_status.
 #' A rejected-but-live hash that IS in the snapshot is deliberately KEPT current
@@ -402,7 +420,7 @@ log_generation_attempt <- function(
   } else if (is.character(response_json) && length(response_json) == 1) {
     response_json
   } else {
-    as.character(jsonlite::toJSON(response_json, auto_unbox = TRUE))
+    as.character(jsonlite::toJSON(response_json, auto_unbox = TRUE, digits = NA))
   }
 
   # Convert NULL to NA for DBI binding (NULL has length 0, NA has length 1)
@@ -413,22 +431,23 @@ log_generation_attempt <- function(
   latency_ms_val <- if (is.null(latency_ms)) NA_integer_ else as.integer(latency_ms)
   error_message_val <- if (is.null(error_message)) NA_character_ else error_message
 
-  db_execute_statement(
-    "INSERT INTO llm_generation_log
-     (cluster_type, cluster_number, cluster_hash, model_name, prompt_text,
-      response_json, validation_errors, tokens_input, tokens_output,
-      latency_ms, status, error_message)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    list(
-      cluster_type, cluster_number, cluster_hash, model_name, prompt_text,
-      response_json_str, validation_errors_val, tokens_input_val, tokens_output_val,
-      latency_ms_val, status, error_message_val
+  # One transaction, so LAST_INSERT_ID() is read on the inserting connection.
+  log_id <- db_with_transaction(function(txn_conn) {
+    db_execute_statement(
+      "INSERT INTO llm_generation_log
+       (cluster_type, cluster_number, cluster_hash, model_name, prompt_text,
+        response_json, validation_errors, tokens_input, tokens_output,
+        latency_ms, status, error_message)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      list(
+        cluster_type, cluster_number, cluster_hash, model_name, prompt_text,
+        response_json_str, validation_errors_val, tokens_input_val, tokens_output_val,
+        latency_ms_val, status, error_message_val
+      ),
+      conn = txn_conn
     )
-  )
-
-  # Get the inserted log_id
-  id_result <- db_execute_query("SELECT LAST_INSERT_ID() AS id")
-  log_id <- id_result$id[1]
+    as.integer(db_execute_query("SELECT LAST_INSERT_ID() AS id", conn = txn_conn)$id[1])
+  })
 
   if (status != "success") {
     log_warn("Generation attempt logged with status={status}, log_id={log_id}")
@@ -440,53 +459,6 @@ log_generation_attempt <- function(
 }
 
 
-#' Get generation history for a cluster
-#'
-#' Retrieves the generation attempt history for a specific cluster.
-#' Useful for debugging and analyzing prompt improvements.
-#'
-#' @param cluster_type Character, "functional" or "phenotype"
-#' @param cluster_number Integer, cluster number
-#' @param limit Integer, maximum number of records to return (default: 50)
-#'
-#' @return Tibble with generation log entries, ordered by created_at DESC
-#'
-#' @export
-get_generation_history <- function(cluster_type, cluster_number, limit = 50) {
-  db_execute_query(
-    "SELECT * FROM llm_generation_log
-     WHERE cluster_type = ? AND cluster_number = ?
-     ORDER BY created_at DESC
-     LIMIT ?",
-    list(cluster_type, cluster_number, as.integer(limit))
-  )
-}
-
-
-#' Get generation statistics
-#'
-#' Retrieves aggregate statistics about generation attempts.
-#' Useful for monitoring LLM usage and error rates.
-#'
-#' @return Tibble with status counts and average latency/tokens
-#'
-#' @export
-get_generation_stats <- function() {
-  db_execute_query(
-    "SELECT
-       status,
-       COUNT(*) as count,
-       AVG(latency_ms) as avg_latency_ms,
-       AVG(tokens_input) as avg_tokens_input,
-       AVG(tokens_output) as avg_tokens_output,
-       SUM(tokens_input) as total_tokens_input,
-       SUM(tokens_output) as total_tokens_output
-     FROM llm_generation_log
-     GROUP BY status"
-  )
-}
-
-
 #' Update validation status of a cached summary
 #'
 #' Allows admins to manually update validation status.
@@ -494,14 +466,23 @@ get_generation_stats <- function() {
 #'
 #' @param cache_id Integer, the cache_id to update
 #' @param validation_status Character, new status ("pending", "validated", "rejected")
-#' @param validated_by Character or NULL, admin user who validated
+#' @param validated_by Integer or NULL, user_id of the admin who decided
 #'
-#' @return Logical, TRUE if update succeeded
+#' @return Character: "updated", "not_found" when `cache_id` does not exist,
+#'   "superseded" when the row was replaced by a newer one, or "invalid_status".
+#'   Database errors propagate to the caller.
+#'
+#' @details
+#' Two kinds of rows can be decided on: the current row of a cluster, and a
+#' `pending` or `rejected` row that is newer than it (a forced regeneration the
+#' judge did not accept, kept next to the published summary). A rejection can
+#' therefore be taken back until a newer summary is published. Validating either makes it the
+#' only current row of its cluster, in one transaction.
 #'
 #' @examples
 #' \dontrun{
 #' # Manually validate a pending summary
-#' update_validation_status(cache_id = 123, validation_status = "validated", validated_by = "admin")
+#' update_validation_status(cache_id = 123, validation_status = "validated", validated_by = 1L)
 #'
 #' # Mark a summary as rejected
 #' update_validation_status(cache_id = 456, validation_status = "rejected")
@@ -512,26 +493,54 @@ update_validation_status <- function(cache_id, validation_status, validated_by =
   valid_statuses <- c("pending", "validated", "rejected")
   if (!validation_status %in% valid_statuses) {
     log_error("Invalid validation_status: {validation_status}")
-    return(FALSE)
+    return("invalid_status")
   }
+  cache_id <- suppressWarnings(as.integer(cache_id))
+  user_id <- if (is.null(validated_by)) NA_integer_ else as.integer(validated_by)
 
-  tryCatch(
-    {
-      db_execute_statement(
-        "UPDATE llm_cluster_summary_cache
-         SET validation_status = ?,
-             validated_at = CASE WHEN ? = 'validated' THEN NOW() ELSE NULL END,
-             validated_by = ?
-         WHERE cache_id = ?",
-        list(validation_status, validation_status, validated_by, as.integer(cache_id))
-      )
-
-      log_info("Updated cache_id={cache_id} to validation_status={validation_status}")
-      return(TRUE)
-    },
-    error = function(e) {
-      log_error("Failed to update validation status: {e$message}")
-      return(FALSE)
+  outcome <- db_with_transaction(function(txn_conn) {
+    # Lock every row of the cluster, like save_summary_to_cache().
+    rows <- db_execute_query(
+      "SELECT r.cache_id, r.cluster_hash, r.cluster_type, r.is_current, r.validation_status
+       FROM llm_cluster_summary_cache r
+       JOIN llm_cluster_summary_cache t
+         ON t.cluster_hash = r.cluster_hash AND t.cluster_type = r.cluster_type
+       WHERE t.cache_id = ?
+       FOR UPDATE",
+      list(cache_id),
+      conn = txn_conn
+    )
+    row <- rows[rows$cache_id == cache_id, ]
+    if (nrow(row) == 0L) {
+      return("not_found")
     }
-  )
+    current_ids <- rows$cache_id[rows$is_current == 1]
+    is_candidate <- row$validation_status %in% c("pending", "rejected") &&
+      any(current_ids < cache_id)
+    if (row$is_current != 1 && !is_candidate) {
+      return("superseded")
+    }
+
+    if (validation_status == "validated") {
+      db_execute_statement(
+        "UPDATE llm_cluster_summary_cache SET is_current = (cache_id = ?)
+         WHERE cluster_hash = ? AND cluster_type = ? AND (is_current = TRUE OR cache_id = ?)",
+        list(cache_id, row$cluster_hash, row$cluster_type, cache_id),
+        conn = txn_conn
+      )
+    }
+    db_execute_statement(
+      "UPDATE llm_cluster_summary_cache
+       SET validation_status = ?,
+           validated_at = CASE WHEN ? = 'validated' THEN NOW() ELSE NULL END,
+           validated_by = ?
+       WHERE cache_id = ?",
+      list(validation_status, validation_status, user_id, cache_id),
+      conn = txn_conn
+    )
+    "updated"
+  })
+
+  log_info("Validation status {validation_status} for cache_id={cache_id}: {outcome}")
+  outcome
 }

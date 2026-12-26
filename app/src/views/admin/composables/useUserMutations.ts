@@ -4,6 +4,7 @@ import { changePassword as apiChangePassword } from '@/api/auth';
 import { deleteUser as apiDeleteUser, updateUser as apiUpdateUser } from '@/api/user';
 import type { UpdateUserRequest } from '@/api/user';
 import { extractApiErrorMessage } from '@/utils/api-errors';
+import { approvalMailWarning, mailFailed } from '@/utils/mailNotice';
 
 export interface UseUserMutationsOptions {
   onToast?: (...args: unknown[]) => void;
@@ -25,9 +26,22 @@ export interface UpdateUserPayload {
   family_name: string;
   user_role: string;
   approved: boolean | number;
-  orcid?: string;
+  orcid?: string | null;
   comment?: string;
 }
+
+/** Uniform index below `length` (at most 256) from the browser's secure generator. */
+function randomIndex(length: number): number {
+  // Bytes above the largest multiple of `length` would favour the first indexes.
+  const limit = 256 - (256 % length);
+  const byte = new Uint8Array(1);
+  do {
+    crypto.getRandomValues(byte);
+  } while (byte[0] >= limit);
+  return byte[0] % length;
+}
+
+const emptyPasswordChange = () => ({ newPassword: '', confirmPassword: '', showPassword: false });
 
 export function useUserMutations(options: UseUserMutationsOptions = {}) {
   const { onToast, onSuccess } = options;
@@ -35,11 +49,12 @@ export function useUserMutations(options: UseUserMutationsOptions = {}) {
   const isDeleting = ref(false);
   const isChangingPassword = ref(false);
 
-  const passwordChange = ref({
-    newPassword: '',
-    confirmPassword: '',
-    showPassword: false,
-  });
+  const passwordChange = ref(emptyPasswordChange());
+
+  /** A typed or generated password belongs to one user and one opened dialog. */
+  function clearPasswordChange(): void {
+    passwordChange.value = emptyPasswordChange();
+  }
 
   const passwordValidation = computed(() => {
     const pw = passwordChange.value.newPassword;
@@ -58,6 +73,7 @@ export function useUserMutations(options: UseUserMutationsOptions = {}) {
   });
 
   async function deleteUser(user: { user_id: number }): Promise<void> {
+    if (isDeleting.value) return;
     isDeleting.value = true;
     try {
       await apiDeleteUser(user.user_id);
@@ -72,6 +88,7 @@ export function useUserMutations(options: UseUserMutationsOptions = {}) {
   }
 
   async function updateUser(payload: UpdateUserPayload): Promise<void> {
+    if (isUpdating.value) return;
     isUpdating.value = true;
     const updatePayload: Record<string, unknown> = {
       user_id: payload.user_id,
@@ -85,14 +102,20 @@ export function useUserMutations(options: UseUserMutationsOptions = {}) {
     };
     // Send orcid/comment unconditionally so an admin clearing an existing
     // value to empty is persisted (the API maps these to user table columns).
-    // `?? ''` lets a cleared field reach the API as '' instead of being dropped.
-    if (payload.orcid !== undefined) updatePayload.orcid = payload.orcid ?? '';
+    // A cleared ORCID is null: the column is unique, so a second user with ''
+    // could not be saved. A cleared comment is the empty string.
+    if (payload.orcid !== undefined) updatePayload.orcid = payload.orcid?.trim() || null;
     if (payload.comment !== undefined) updatePayload.comment = payload.comment ?? '';
     try {
-      await apiUpdateUser({
+      const result = await apiUpdateUser({
         user_details: updatePayload as UpdateUserRequest['user_details'],
       });
-      onToast?.('User updated successfully', 'Success', 'success');
+      if (mailFailed(result)) {
+        const warning = approvalMailWarning([payload.user_name]);
+        onToast?.(warning, 'Approved, but email not sent', 'warning', false);
+      } else {
+        onToast?.('User updated successfully', 'Success', 'success');
+      }
       onSuccess?.();
     } catch (e) {
       onToast?.(extractApiErrorMessage(e, 'Failed to update the user.'), 'Error', 'danger');
@@ -108,6 +131,7 @@ export function useUserMutations(options: UseUserMutationsOptions = {}) {
       onToast?.(err.message, 'Validation Error', 'warning');
       throw err;
     }
+    if (isChangingPassword.value) return;
     isChangingPassword.value = true;
     try {
       await apiChangePassword({
@@ -117,8 +141,7 @@ export function useUserMutations(options: UseUserMutationsOptions = {}) {
         new_pass_2: args.confirmPassword,
       });
       onToast?.(`Password changed successfully`, 'Password Changed', 'success', true, 5000);
-      passwordChange.value.newPassword = '';
-      passwordChange.value.confirmPassword = '';
+      clearPasswordChange();
     } catch (e) {
       const errorMsg = extractApiErrorMessage(e, 'Failed to change password');
       onToast?.(errorMsg, 'Password Change Failed', 'danger');
@@ -134,15 +157,15 @@ export function useUserMutations(options: UseUserMutationsOptions = {}) {
     const numbers = '0123456789';
     const special = '!@#$%^&*';
     const required = [
-      lower[Math.floor(Math.random() * lower.length)],
-      upper[Math.floor(Math.random() * upper.length)],
-      numbers[Math.floor(Math.random() * numbers.length)],
-      special[Math.floor(Math.random() * special.length)],
+      lower[randomIndex(lower.length)],
+      upper[randomIndex(upper.length)],
+      numbers[randomIndex(numbers.length)],
+      special[randomIndex(special.length)],
     ];
     const all = lower + upper + numbers + special;
-    while (required.length < 16) required.push(all[Math.floor(Math.random() * all.length)]);
+    while (required.length < 16) required.push(all[randomIndex(all.length)]);
     for (let i = required.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
+      const j = randomIndex(i + 1);
       [required[i], required[j]] = [required[j], required[i]];
     }
     const pw = required.join('');
@@ -161,6 +184,7 @@ export function useUserMutations(options: UseUserMutationsOptions = {}) {
     deleteUser,
     updateUser,
     changePassword,
+    clearPasswordChange,
     generatePassword,
   };
 }

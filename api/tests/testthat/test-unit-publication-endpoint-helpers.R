@@ -1,3 +1,5 @@
+source_api_file("core/errors.R", local = FALSE)
+source_api_file("functions/filter-apply.R", local = FALSE)
 source_api_file("functions/publication-endpoint-helpers.R", local = FALSE)
 
 test_that("publication_stats_response returns core publication counters", {

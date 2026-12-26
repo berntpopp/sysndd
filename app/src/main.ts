@@ -3,9 +3,6 @@ import type { App as VueApp, Component } from 'vue';
 import { createHead } from '@unhead/vue/client';
 import { createPinia } from 'pinia';
 
-// import custom js
-import './assets/js/functions';
-
 // Bootstrap-Vue-Next (Vue 3 native Bootstrap 5 components)
 import { createBootstrap, vBTooltip, vBToggle } from 'bootstrap-vue-next';
 
@@ -31,6 +28,7 @@ import * as BvnComponents from './bootstrap-vue-next-components';
 // Import vue-dompurify-html for sanitized HTML rendering
 import VueDOMPurifyHTML from 'vue-dompurify-html';
 
+import { removeStaleDrafts } from '@/composables/useFormDraft';
 import App from './App.vue';
 
 // import router
@@ -42,6 +40,9 @@ import './assets/css/custom.css';
 // Create Vue 3 app instance
 const pinia = createPinia();
 const head = createHead();
+// Kept form texts expire after seven days, also when nobody opens a form again.
+removeStaleDrafts();
+
 const app: VueApp = createApp(App);
 
 // Register axios on Vue 3 app instance (VueAxios via Vue.use doesn't fully transfer)
@@ -70,6 +71,11 @@ app.use(head);
 
 app.use(pinia);
 app.use(router);
-router.isReady().then(() => {
-  app.mount('#app');
-});
+router
+  .isReady()
+  // When the first page cannot be loaded, the shell still has to come up: it holds
+  // the navigation and the prompt to reload.
+  .catch(() => undefined)
+  .then(() => {
+    app.mount('#app');
+  });

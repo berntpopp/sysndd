@@ -342,4 +342,153 @@ describe('GeneView (v11.3 W2)', () => {
     expect(card.attributes('rgd-error')).toBe('Request failed with status code 503');
     w.unmount();
   });
+
+  it('says so when the gene record fails to load, and loads it on retry', async () => {
+    let status = 503;
+    server.use(
+      http.get('*/api/entity/', () =>
+        HttpResponse.json({ data: [], links: [], meta: [{ totalItems: 0 }] })
+      ),
+      http.get('*/api/gene/CHD8', () =>
+        status === 200
+          ? HttpResponse.json([{ symbol: ['CHD8'], hgnc_id: ['HGNC:20153'], name: ['helicase 8'] }])
+          : HttpResponse.json({}, { status })
+      ),
+      http.get('*/api/external/*/*/CHD8', () => HttpResponse.json({}))
+    );
+    const router = makeRouter('/Genes/CHD8');
+    await router.isReady();
+    const w = mount(GeneView, { global: { plugins: [router], stubs: heavyChildStubs } });
+    await vi.waitFor(() => expect(w.find('[data-testid="gene-record-error"]').exists()).toBe(true));
+    // An outage must not read as "this gene has no constraint data".
+    expect(w.text()).not.toContain('No gnomAD constraint data available');
+    expect(router.currentRoute.value.path).toBe('/Genes/CHD8');
+
+    status = 200;
+    await w.find('[data-testid="gene-record-error"] button').trigger('click');
+    await vi.waitFor(() => expect(w.text()).toContain('helicase 8'));
+    expect(w.find('[data-testid="gene-record-error"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('offers a retry on the ClinVar card when its counts fail to load', async () => {
+    let clinvarStatus = 503;
+    server.use(
+      http.get('*/api/entity/', () =>
+        HttpResponse.json({ data: [], links: [], meta: [{ totalItems: 0 }] })
+      ),
+      http.get('*/api/gene/CHD8', () =>
+        HttpResponse.json([{ symbol: ['CHD8'], hgnc_id: ['HGNC:20153'] }])
+      ),
+      http.get('*/api/external/gnomad/variants/CHD8', () =>
+        clinvarStatus === 200
+          ? HttpResponse.json({ counts: {}, variant_count: 42, summary: true })
+          : HttpResponse.json({}, { status: clinvarStatus })
+      ),
+      http.get('*/api/external/*/*/CHD8', () => HttpResponse.json({}))
+    );
+    const router = makeRouter('/Genes/CHD8');
+    await router.isReady();
+    const { GeneClinVarCard: _realCard, ...stubs } = heavyChildStubs as Record<string, unknown>;
+    const w = mount(GeneView, { global: { plugins: [router], stubs: stubs as never } });
+    const card = () => w.find('.clinvar-card');
+    await vi.waitFor(() => expect(card().text()).toContain('ClinVar counts could not be loaded'));
+    expect(card().text()).not.toContain('(0)');
+
+    clinvarStatus = 200;
+    await card().find('[role="alert"] button').trigger('click');
+    await vi.waitFor(() => expect(card().text()).toContain('ClinVar Variants (42)'));
+    w.unmount();
+  });
+
+  it('on an HGNC URL waits for the gene record before it reports on external sources', async () => {
+    let status = 503;
+    let answer!: () => void;
+    let arrived = new Promise<void>((resolve) => (answer = resolve));
+    server.use(
+      http.get('*/api/entity/', () =>
+        HttpResponse.json({ data: [], links: [], meta: [{ totalItems: 0 }] })
+      ),
+      http.get('*/api/gene/HGNC%3A11444', async () => {
+        await arrived;
+        return status === 200
+          ? HttpResponse.json([{ symbol: ['STXBP1'], hgnc_id: ['HGNC:11444'] }])
+          : HttpResponse.json({}, { status });
+      }),
+      http.get('*/api/external/gnomad/variants/STXBP1', () =>
+        HttpResponse.json({ counts: {}, variant_count: 0, variants: [] })
+      ),
+      http.get('*/api/external/*/*/STXBP1', () => HttpResponse.json({}, { status: 404 }))
+    );
+    const router = makeRouter('/Genes/HGNC:11444');
+    await router.isReady();
+    const w = mount(GeneView, { global: { plugins: [router], stubs: heavyChildStubs } });
+    await flushTablesDebounce();
+
+    // Nothing was asked yet: three cards and the plots are loading, none is empty.
+    expect(w.findAll('[data-testid="section-card-skeleton"]')).toHaveLength(4);
+    expect(w.text()).not.toContain('No ClinVar variants returned');
+
+    answer();
+    await vi.waitFor(() =>
+      expect(w.findAll('[data-testid="section-card-error"]').map((el) => el.text())).toEqual([
+        expect.stringContaining('Gene constraint scores could not be loaded.'),
+        expect.stringContaining('ClinVar counts could not be loaded.'),
+        expect.stringContaining('Model organism phenotypes could not be loaded.'),
+        expect.stringContaining('The genomic visualizations could not be loaded.'),
+      ])
+    );
+    expect(w.text()).not.toContain('No ClinVar variants returned');
+
+    status = 200;
+    arrived = Promise.resolve();
+    await w.findAll('[data-testid="section-card-error"]')[1].find('button').trigger('click');
+    await vi.waitFor(() => expect(w.text()).toContain('No ClinVar variants returned'));
+    expect(w.find('[data-testid="section-card-error"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('retries only the sources that failed', async () => {
+    const calls: string[] = [];
+    let uniprotStatus = 503;
+    server.use(
+      http.get('*/api/entity/', () =>
+        HttpResponse.json({ data: [], links: [], meta: [{ totalItems: 0 }] })
+      ),
+      http.get('*/api/gene/CHD2', () =>
+        HttpResponse.json([{ symbol: ['CHD2'], hgnc_id: ['HGNC:1917'] }])
+      ),
+      http.get('*/api/external/:source/:kind/CHD2', ({ params }) => {
+        calls.push(String(params.source));
+        if (params.source === 'uniprot') {
+          return HttpResponse.json({ domains: [] }, { status: uniprotStatus });
+        }
+        return HttpResponse.json({ counts: {}, variant_count: 0, variants: [], phenotypes: [] });
+      })
+    );
+    const router = makeRouter('/Genes/CHD2');
+    await router.isReady();
+    const stubs = {
+      ...heavyChildStubs,
+      GenomicVisualizationTabs: {
+        props: ['uniprotError', 'uniprotData'],
+        emits: ['retry'],
+        template: `<button data-testid="tabs" @click="$emit('retry')">{{ uniprotError ? 'failed' : uniprotData ? 'loaded' : '' }}</button>`,
+      },
+    };
+    const w = mount(GeneView, { global: { plugins: [router], stubs } });
+    const tabs = () => w.find('[data-testid="tabs"]');
+    await vi.waitFor(() => expect(tabs().text()).toBe('failed'));
+    await vi.waitFor(() =>
+      expect([...calls].sort()).toEqual(['gnomad', 'gnomad', 'mgi', 'rgd', 'uniprot'])
+    );
+    await flushPromises();
+
+    calls.length = 0;
+    uniprotStatus = 200;
+    await tabs().trigger('click');
+    await vi.waitFor(() => expect(tabs().text()).toBe('loaded'));
+    expect(calls).toEqual(['uniprot']);
+    w.unmount();
+  });
 });

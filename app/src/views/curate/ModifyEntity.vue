@@ -30,6 +30,7 @@
                 :display-value="entity_display"
                 :search-results="entity_search_results"
                 :loading="entity_search_loading"
+                :disabled="!!submitting"
                 @update:model-value="onEntitySelected"
                 @update:display-value="entity_display = $event"
                 @search="searchEntity"
@@ -142,11 +143,28 @@
                 </BButton>
               </div>
 
+              <DraftRestoreNotice :draft="reviewDraft" label="review" :disabled="!!submitting" />
+              <DraftRestoreNotice :draft="statusDraft" label="status" :disabled="!!submitting" />
+
+              <BAlert
+                v-if="workflowLoadFailed"
+                :model-value="true"
+                variant="danger"
+                class="mt-3 mb-0"
+              >
+                <p class="mb-2">The data for this entity could not be loaded.</p>
+                <BButton size="sm" variant="outline-danger" @click="retryWorkflow">
+                  Try again
+                </BButton>
+                <BButton size="sm" variant="link" @click="clearActiveWorkflow">Cancel</BButton>
+              </BAlert>
+
               <InlineEntityWorkflow
-                v-if="activeWorkflow && activeWorkflow !== 'combined'"
+                v-else-if="activeWorkflow && activeWorkflow !== 'combined'"
                 :workflow="activeWorkflow"
                 :loading="activeWorkflowLoading"
                 :submitting="submitting"
+                :submit-disabled="!canSubmitWorkflow"
                 :ontology-display="ontology_display"
                 :ontology-input="ontology_input"
                 :ontology-search-results="ontology_search_results"
@@ -172,8 +190,8 @@
                 @update:ontology-display="ontology_display = $event"
                 @search-ontology="searchOntology"
                 @select-ontology="onOntologySelected"
-                @update:deactivate-check="deactivate_check = $event"
-                @update:replace-check="replace_check = $event"
+                @update:deactivate-check="setDeactivateCheck"
+                @update:replace-check="setReplaceCheck"
                 @update:replace-display="replace_entity_display = $event"
                 @search-replacement="searchReplacementEntity"
                 @select-replacement="onReplacementEntitySelected"
@@ -191,9 +209,10 @@
               />
 
               <CombinedStatusReviewWorkflow
-                v-if="activeWorkflow === 'combined'"
+                v-else-if="activeWorkflow === 'combined'"
                 :loading="activeWorkflowLoading"
                 :submitting="submitting"
+                :submit-disabled="!canSubmitWorkflow"
                 :review="review_info"
                 :select-phenotype="select_phenotype"
                 :select-variation="select_variation"
@@ -256,12 +275,12 @@ import useStatusForm from './composables/useStatusForm';
 import { useEntityAutocomplete } from './composables/useEntityAutocomplete';
 import { useEntityInfo } from './composables/useEntityInfo';
 import { useEntityMutations } from './composables/useEntityMutations';
-import { useEntityModifyModals } from './composables/useEntityModifyModals';
 import { useModifyEntityLookups } from './composables/useModifyEntityLookups';
 import { useModifyEntityWorkflows } from './composables/useModifyEntityWorkflows';
 
 import EntityInfoHeader from './components/EntityInfoHeader.vue';
 import EntitySearchPanel from './components/EntitySearchPanel.vue';
+import DraftRestoreNotice from './components/DraftRestoreNotice.vue';
 import InlineEntityWorkflow from './components/InlineEntityWorkflow.vue';
 import ReactivateEntityPanel from './components/ReactivateEntityPanel.vue';
 import CombinedStatusReviewWorkflow from './components/CombinedStatusReviewWorkflow.vue';
@@ -274,6 +293,7 @@ export default defineComponent({
     AuthenticatedPageShell,
     EntityInfoHeader,
     EntitySearchPanel,
+    DraftRestoreNotice,
     InlineEntityWorkflow,
     ReactivateEntityPanel,
     CombinedStatusReviewWorkflow,
@@ -295,7 +315,6 @@ export default defineComponent({
       getCurrentEntityId: () => info.entity_info.value.entity_id,
     });
     const mutations = useEntityMutations({ onToast: toastFn, onAnnounce: announce });
-    const modals = useEntityModifyModals();
     const statusForm = useStatusForm();
     const { hasMinRole } = useAuth();
 
@@ -314,7 +333,6 @@ export default defineComponent({
       info,
       search,
       mutations,
-      modals,
       statusForm,
       deactivate_check,
       replace_check,
@@ -333,11 +351,10 @@ export default defineComponent({
     // ConfirmDiscardDialog ref — needed to programmatically show it
     const confirmDiscardDialogRef = ref<any>(null);
 
-    // Watch pendingDiscardTarget to show/hide the confirm dialog
     watch(
-      () => modals.pendingDiscardTarget.value,
-      (target) => {
-        if (target) {
+      () => workflows.discardPending.value,
+      (pending) => {
+        if (pending) {
           confirmDiscardDialogRef.value?.show();
         } else {
           confirmDiscardDialogRef.value?.hide();
@@ -352,8 +369,6 @@ export default defineComponent({
       ...search,
       // mutations composable
       ...mutations,
-      // modals composable
-      ...modals,
       // workflow orchestration (rename/deactivate/review/status/combined)
       ...workflows,
       // statusForm composable

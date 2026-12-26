@@ -1,7 +1,9 @@
 -- Migration: 020_add_async_job_schema
 -- Description: Adds durable async job and event storage for MySQL-backed workers
+--
+-- IF NOT EXISTS keeps the file re-runnable after a crash between the two tables.
 
-CREATE TABLE async_jobs (
+CREATE TABLE IF NOT EXISTS async_jobs (
     job_id CHAR(36) NOT NULL PRIMARY KEY,
     job_type VARCHAR(64) NOT NULL,
     queue_name VARCHAR(64) NOT NULL DEFAULT 'default',
@@ -48,7 +50,7 @@ CREATE TABLE async_jobs (
         FOREIGN KEY (submitted_by) REFERENCES user(user_id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE async_job_events (
+CREATE TABLE IF NOT EXISTS async_job_events (
     event_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     job_id CHAR(36) NOT NULL,
     event_type VARCHAR(64) NOT NULL,

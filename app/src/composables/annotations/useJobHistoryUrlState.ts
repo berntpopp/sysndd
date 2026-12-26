@@ -4,13 +4,13 @@
  * Extracted from the view (Phase E.E4) so the view can focus on
  * orchestration.
  *
- * Reads from `vue-router`'s `route.query` on init and writes back via
- * `history.replaceState` (same as the original view — we do not want a
- * new history entry for every pagination change).
+ * Reads from `vue-router`'s `route.query` on init and rewrites the current
+ * history entry, so a pagination change does not add a new one.
  */
 
 import { ref, computed, type Ref, type ComputedRef } from 'vue';
 import type { RouteLocationNormalizedLoaded } from 'vue-router';
+import { replaceBrowserUrl } from '@/utils/tableUrl';
 
 export interface JobHistoryUrlStateOptions {
   defaultPageSize?: number;
@@ -86,9 +86,10 @@ export function useJobHistoryUrlState(
       query.sort = `${prefix}${sortField.value}`;
     }
     if (searchFilter.value.trim()) query.search = searchFilter.value.trim();
-    const url = new URL(window.location.href);
-    url.search = new URLSearchParams(query).toString();
-    window.history.replaceState({}, '', url.toString());
+    const search = new URLSearchParams(query).toString();
+    replaceBrowserUrl(
+      `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`
+    );
   }
 
   function handlePageChange(page: number): void {

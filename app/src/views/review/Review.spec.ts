@@ -170,20 +170,6 @@ vi.mock('@/router', () => ({
   },
 }));
 
-// useFormDraft pokes localStorage and setTimeout — stub it so the reactive
-// watch inside useReviewForm doesn't schedule async draft saves across tests.
-vi.mock('@/composables/useFormDraft', () => ({
-  default: vi.fn(() => ({
-    hasDraft: { value: false },
-    lastSavedFormatted: { value: '' },
-    isSaving: { value: false },
-    loadDraft: vi.fn(() => null),
-    clearDraft: vi.fn(),
-    checkForDraft: vi.fn(() => false),
-    scheduleSave: vi.fn(),
-  })),
-}));
-
 // The announce spy is shared across all tests; Review.vue destructures it
 // once in setup(). We mock the whole @/composables barrel to keep the view's
 // imports stable. NOTE: `useAuth` is NOT re-exported from the barrel — it is
@@ -792,7 +778,8 @@ describe('Review.vue — classification wizard (functional)', () => {
     await flushPromises();
 
     const refuseCall = axiosMock.put.mock.calls.find(
-      (c: unknown[]) => (c[0] as string) === `/api/re_review/refuse/${sampleRow.re_review_entity_id}`
+      (c: unknown[]) =>
+        (c[0] as string) === `/api/re_review/refuse/${sampleRow.re_review_entity_id}`
     );
     expect(refuseCall).toBeDefined();
     expect((refuseCall as [string, { reason?: string }])[1].reason).toBe(
@@ -1138,8 +1125,12 @@ describe('Review.vue — v11.0 closeout F2c migration', () => {
     expectBearerHeader(simulatedRequest, token);
 
     // Success side effects on the batch-apply path: toast + aria-live
-    // announcement (the handler reports "Application send.").
-    expect(makeToastSpy).toHaveBeenCalledWith('Application send.', 'Success', 'success');
+    // announcement (one message for both).
+    expect(makeToastSpy).toHaveBeenCalledWith(
+      'Batch application sent successfully',
+      'Success',
+      'success'
+    );
     expect(announceSpy).toHaveBeenCalledWith('Batch application sent successfully');
   });
 

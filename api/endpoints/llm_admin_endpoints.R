@@ -27,7 +27,9 @@ function(req, res) {
 
 #* Update LLM model selection
 #*
-#* Changes the session-only Gemini model for summary generation.
+#* Stores the Gemini model used for summary generation. The choice applies to the
+#* API and all workers, survives restarts and takes precedence over GEMINI_MODEL
+#* and the configuration file.
 #* Restricted to Administrator role.
 #*
 #* @tag llm-admin
@@ -36,9 +38,23 @@ function(req, res) {
 function(req, res, model) {
   require_role(req, res, "Administrator")
 
-  outcome <- svc_llm_admin_update_config(model)
+  outcome <- svc_llm_admin_update_config(model, user_id = req$user_id)
   res$status <- outcome$http_status
   outcome$body
+}
+
+#* Remove the stored model selection
+#*
+#* The model from GEMINI_MODEL, the configuration file or the built-in default
+#* applies again. Restricted to Administrator role.
+#*
+#* @tag llm-admin
+#* @serializer unboxedJSON
+#* @delete /config/model
+function(req, res) {
+  require_role(req, res, "Administrator")
+
+  svc_llm_admin_reset_config()
 }
 
 ## -------------------------------------------------------------------##
@@ -74,7 +90,9 @@ function(req, res) {
 #* Get cached summaries (paginated)
 #*
 #* Returns paginated list of cached summaries for admin browser.
-#* Supports filtering by cluster type and validation status.
+#* Supports filtering by cluster type and validation status. Besides the current
+#* entry of each cluster the list holds proposed replacements: newer entries that
+#* wait for review and have `is_current` 0.
 #*
 #* # `Query Parameters`
 #* @param cluster_type:character Filter by "functional" or "phenotype"
@@ -97,7 +115,7 @@ function(req, res) {
 #* - per_page: Items per page
 #*
 #* @tag llm-admin
-#* @serializer json list(na="string")
+#* @serializer json list(na="string", digits=NA)
 #* @get /cache/summaries
 function(req, res, cluster_type = NULL, validation_status = NULL,
          page = NULL, per_page = NULL, limit = NULL, offset = NULL) {
@@ -167,9 +185,13 @@ function(req, res, cluster_type = "all") {
 #* Restricted to Administrator role.
 #*
 #* # `Return (202 Accepted)`
-#* - job_id: UUID of the created job
+#* - job_id: UUID of the first active job
 #* - status: "accepted"
-#* - status_url: URL to poll for job status
+#* - status_url: URL to poll for the status of that job
+#* - results: per cluster type its job_id, status and status_url, or
+#*   `skipped` with a `reason`. `duplicate` marks a job that was already active.
+#*
+#* When no job could be queued the status is 200 with `status: "skipped"`.
 #*
 #* @tag llm-admin
 #* @serializer unboxedJSON
@@ -180,8 +202,7 @@ function(req, res, cluster_type = "all", force = FALSE) {
   # Snapshot-driven (#488): never recompute clustering here.
   outcome <- svc_llm_admin_regenerate(
     cluster_type = cluster_type,
-    force = force,
-    regenerate_from_snapshot = llm_regenerate_from_snapshot
+    force = force
   )
   res$status <- outcome$http_status
   outcome$body
@@ -219,7 +240,7 @@ function(req, res, cluster_type = "all", force = FALSE) {
 #* - per_page: Items per page
 #*
 #* @tag llm-admin
-#* @serializer json list(na="string")
+#* @serializer json list(na="string", digits=NA)
 #* @get /logs
 function(req, res, cluster_type = NULL, status = NULL, from_date = NULL, to_date = NULL,
          page = NULL, per_page = NULL, limit = NULL, offset = NULL) {
@@ -243,7 +264,10 @@ function(req, res, cluster_type = NULL, status = NULL, from_date = NULL, to_date
 
 #* Manual validation of cache entry
 #*
-#* Allows admin to manually validate or reject a cached summary.
+#* Allows admin to manually validate or reject a cached summary. Validating a
+#* proposed replacement (`is_current` 0) publishes it and retires the summary
+#* that was published before. An entry that was replaced by a newer one can no
+#* longer be changed (409, `CACHE_ENTRY_SUPERSEDED`).
 #*
 #* # `Path Parameters`
 #* @param cache_id:int ID of the cache entry to validate
@@ -278,73 +302,30 @@ function(req, res, cache_id, action) {
 }
 
 ## -------------------------------------------------------------------##
-## LLM Prompt Template Endpoints
+## LLM Prompt Endpoint
 ## -------------------------------------------------------------------##
 
-#* Get all prompt templates
+#* Get the LLM prompts
 #*
-#* Returns all prompt templates for each type (functional and phenotype,
-#* generation and judge). Fetches from database with fallback to hardcoded defaults.
+#* Returns the four prompts (functional and phenotype, generation and judge) as
+#* they are sent to Gemini, filled with example data. Prompts are part of the
+#* application code and are read-only.
 #*
 #* # `Authorization`
 #* Restricted to Administrator role.
 #*
 #* # `Return`
 #* Object keyed by prompt type, each containing:
-#* - template_id: Integer or null
+#* - template_id: always "NA", prompts are not stored
 #* - prompt_type: String
 #* - version: String
-#* - template_text: String, full prompt template
-#* - description: String or null
+#* - template_text: String, full prompt with example data
+#* - description: String
 #*
 #* @tag llm-admin
 #* @serializer json list(na="string", auto_unbox=TRUE)
 #* @get /prompts
 function(req, res) {
   require_role(req, res, "Administrator")
-
   svc_llm_admin_get_prompts()
-}
-
-#* Update a prompt template
-#*
-#* Saves a new version of a prompt template. Currently not persisted
-#* to database (templates are built into the code).
-#*
-#* # `Path Parameters`
-#* @param type:character Template type (functional_generation, functional_judge,
-#*                       phenotype_generation, phenotype_judge)
-#*
-#* # `Request Body`
-#* {
-#*   "template": "Your new prompt template...",
-#*   "version": "1.1",
-#*   "description": "Updated template with better instructions"
-#* }
-#*
-#* # `Authorization`
-#* Restricted to Administrator role.
-#*
-#* # `Return`
-#* - success: Boolean
-#* - message: String
-#* - type: String, the template type
-#* - version: String, the new version
-#*
-#* @tag llm-admin
-#* @serializer unboxedJSON
-#* @put /prompts/<type>
-function(req, res, type, template = NULL, version = NULL, description = NULL) {
-  require_role(req, res, "Administrator")
-
-  if (is.null(template)) { # fall back to the JSON body when query params are absent
-    body <- req$body
-    template <- body$template
-    version <- body$version %||% version
-    description <- body$description %||% description
-  }
-
-  outcome <- svc_llm_admin_update_prompt(type, template, version, description)
-  res$status <- outcome$http_status
-  outcome$body
 }

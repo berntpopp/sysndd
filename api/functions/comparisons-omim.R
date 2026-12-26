@@ -82,16 +82,10 @@ adapt_genemap2_for_comparisons <- function(genemap2_data, phenotype_to_genes_pat
   }
   ndd_terms <- unique(c(seed_term, as.character(ndd_terms)))
 
-  # Read phenotype_to_genes.txt (tab-delimited, 1 header line starting with #)
-  ptg <- read_tsv(
+  # A header line without a leading "#" is dropped by the HPO id filter below.
+  ptg <- read_omim_table(
     phenotype_to_genes_path,
-    comment = "#",
-    col_names = c(
-      "hpo_id", "hpo_name", "ncbi_gene_id",
-      "gene_symbol", "disease_id"
-    ),
-    col_types = cols(.default = col_character()),
-    show_col_types = FALSE
+    col_names = c("hpo_id", "hpo_name", "ncbi_gene_id", "gene_symbol", "disease_id")
   )
 
   # Filter for any NDD term (seed + descendants) and OMIM diseases only

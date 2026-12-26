@@ -10,25 +10,64 @@
 -- already carry their own lifecycle columns and are refreshed from source, so
 -- they are NOT touched here.
 --
--- Columns are added with plain `ADD COLUMN`: the migration runner applies each
--- migration at most once (schema_version ledger) and the target DB is MySQL 8.4,
--- which does NOT support the MariaDB-only `ADD COLUMN IF NOT EXISTS` shortcut.
+-- MySQL 8.4 has no `ADD COLUMN IF NOT EXISTS` (that is MariaDB syntax), so each
+-- column is added through a guarded prepared statement.
+--
+-- Re-runnable: MySQL commits every DDL statement on its own, so a crash between
+-- two statements leaves the file half applied and unrecorded. Each step checks
+-- information_schema first, so the next start continues instead of failing.
 
 -- modifier_list: phenotype/variation modifiers (present, uncertain, ...).
 -- SysNDD-managed; previously had no soft-delete or ordering column.
-ALTER TABLE `modifier_list`
-  ADD COLUMN `is_active` tinyint NOT NULL DEFAULT 1 AFTER `allowed_variation`;
+SET @step_done := (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'modifier_list' AND COLUMN_NAME = 'is_active'
+);
+SET @ddl := IF(@step_done > 0, 'SELECT 1',
+  'ALTER TABLE `modifier_list`
+  ADD COLUMN `is_active` tinyint NOT NULL DEFAULT 1 AFTER `allowed_variation`');
+PREPARE stmt FROM @ddl;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
 
-ALTER TABLE `modifier_list`
-  ADD COLUMN `sort` int DEFAULT NULL AFTER `is_active`;
+SET @step_done := (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'modifier_list' AND COLUMN_NAME = 'sort'
+);
+SET @ddl := IF(@step_done > 0, 'SELECT 1',
+  'ALTER TABLE `modifier_list`
+  ADD COLUMN `sort` int DEFAULT NULL AFTER `is_active`');
+PREPARE stmt FROM @ddl;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
 
 -- ndd_entity_status_categories_list: classification categories
 -- (Definitive, Moderate, Limited, Refuted, not applicable). SysNDD-managed.
-ALTER TABLE `ndd_entity_status_categories_list`
-  ADD COLUMN `is_active` tinyint NOT NULL DEFAULT 1 AFTER `category`;
+SET @step_done := (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'ndd_entity_status_categories_list' AND COLUMN_NAME = 'is_active'
+);
+SET @ddl := IF(@step_done > 0, 'SELECT 1',
+  'ALTER TABLE `ndd_entity_status_categories_list`
+  ADD COLUMN `is_active` tinyint NOT NULL DEFAULT 1 AFTER `category`');
+PREPARE stmt FROM @ddl;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
 
-ALTER TABLE `ndd_entity_status_categories_list`
-  ADD COLUMN `sort` int DEFAULT NULL AFTER `is_active`;
+SET @step_done := (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'ndd_entity_status_categories_list' AND COLUMN_NAME = 'sort'
+);
+SET @ddl := IF(@step_done > 0, 'SELECT 1',
+  'ALTER TABLE `ndd_entity_status_categories_list`
+  ADD COLUMN `sort` int DEFAULT NULL AFTER `is_active`');
+PREPARE stmt FROM @ddl;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
 
 -- Backfill `sort` from the existing primary keys so the admin table has a
 -- stable initial ordering (NULLs sort last in the API query otherwise).

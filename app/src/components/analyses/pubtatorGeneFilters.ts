@@ -19,6 +19,15 @@ export function createDefaultPubtatorGeneFilter(): PubtatorGeneFilter {
   };
 }
 
+/** Select value for a linked filter that none of the offered choices stands for. */
+export const CUSTOM_CHOICE = 'custom';
+
+function cutoffDate(years: string, today: Date = new Date()): string {
+  const cutoff = new Date(today);
+  cutoff.setFullYear(cutoff.getFullYear() - parseInt(years, 10));
+  return cutoff.toISOString().split('T')[0];
+}
+
 export function applyPubtatorGenePrioritizationFilters(
   filter: PubtatorGeneFilter,
   options: {
@@ -33,16 +42,42 @@ export function applyPubtatorGenePrioritizationFilters(
     oldest_pub_date: { ...filter.oldest_pub_date },
   };
 
-  nextFilter.publication_count.content =
-    options.minPublications === 'all' ? null : options.minPublications;
-
+  // CUSTOM_CHOICE keeps the value that came with the link.
+  if (options.minPublications !== CUSTOM_CHOICE) {
+    nextFilter.publication_count.content =
+      options.minPublications === 'all' ? null : options.minPublications;
+  }
   if (options.dateRangeYears === 'all') {
     nextFilter.oldest_pub_date.content = null;
-  } else {
-    const cutoffDate = new Date(options.today ?? new Date());
-    cutoffDate.setFullYear(cutoffDate.getFullYear() - parseInt(options.dateRangeYears, 10));
-    nextFilter.oldest_pub_date.content = cutoffDate.toISOString().split('T')[0];
+  } else if (options.dateRangeYears !== CUSTOM_CHOICE) {
+    nextFilter.oldest_pub_date.content = cutoffDate(options.dateRangeYears, options.today);
   }
 
   return nextFilter;
+}
+
+/** Values the prioritization selects offer besides "all". */
+export const MIN_PUBLICATION_CHOICES = ['2', '5', '10'];
+export const DATE_RANGE_YEAR_CHOICES = ['1', '2', '5'];
+
+/**
+ * The select values that stand for a filter opened from a link. The inverse of
+ * `applyPubtatorGenePrioritizationFilters`: without it, changing one select
+ * would drop the other half of the linked filter.
+ */
+export function readPubtatorGenePrioritization(
+  filter: PubtatorGeneFilter,
+  today: Date = new Date()
+): { minPublications: string; dateRangeYears: string } {
+  const count = String(filter.publication_count.content ?? '');
+  const since = String(filter.oldest_pub_date.content ?? '');
+  const years = DATE_RANGE_YEAR_CHOICES.find((choice) => cutoffDate(choice, today) === since);
+  return {
+    minPublications: MIN_PUBLICATION_CHOICES.includes(count)
+      ? count
+      : count
+        ? CUSTOM_CHOICE
+        : 'all',
+    dateRangeYears: years ?? (since ? CUSTOM_CHOICE : 'all'),
+  };
 }

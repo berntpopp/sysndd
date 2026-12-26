@@ -142,7 +142,7 @@ interface ReleaseLockUnavailableBody {
 export interface SnapshotPresetState {
   analysis_type: string;
   parameter_hash: string;
-  state: 'available' | 'stale' | 'source_version_mismatch' | 'missing';
+  state: 'available' | 'stale' | 'source_version_mismatch' | 'schema_version_mismatch' | 'missing';
   generated_at: string | null;
   activated_at: string | null;
   stale_after: string | null;
@@ -242,21 +242,6 @@ export async function listAdminReleases(
     ...config,
     params: { ...(config?.params as object | undefined), ...params },
   });
-}
-
-/**
- * GET /api/admin/analysis/releases/<release_id>
- * Mirrors api/endpoints/admin_analysis_snapshot_endpoints.R (handler `@get /releases/<release_id>`).
- *
- * Administrator-only. Resolves a draft release too (`include_draft = true`).
- * Throws AxiosError 404 for an unknown id.
- */
-export async function getAdminRelease(
-  releaseId: string,
-  config?: AxiosRequestConfig
-): Promise<AdminReleaseHead> {
-  const path = `/api/admin/analysis/releases/${encodeURIComponent(releaseId)}`;
-  return apiClient.get<AdminReleaseHead>(path, config);
 }
 
 /**

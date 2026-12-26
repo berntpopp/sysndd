@@ -1,4 +1,9 @@
-ANALYSIS_SNAPSHOT_SCHEMA_VERSION <- "1.2"
+# Stamped on every snapshot by the worker that builds it. Raise it when stored
+# results of the previous code must not be served any more, also when only the
+# computation changed: a worker of the previous release can finish a build after an
+# upgrade, and the source version cannot tell its result apart. A raise needs a
+# migration that changes the value in the view mcp_public_analysis_manifest too.
+ANALYSIS_SNAPSHOT_SCHEMA_VERSION <- "1.3"
 
 analysis_snapshot_unsupported_parameter <- function(message, fields = list()) {
   rlang::abort(
@@ -102,7 +107,12 @@ analysis_snapshot_preset_depends_on <- function(analysis_type) {
 }
 
 analysis_snapshot_canonical_json <- function(value) {
-  as.character(jsonlite::toJSON(value, auto_unbox = TRUE, null = "null", dataframe = "rows"))
+  # digits = NA: the default rounds to 4 decimal places, so two payloads that differ
+  # only in a small p-value would share a hash and a release file would hold 0.
+  as.character(jsonlite::toJSON(
+    value,
+    auto_unbox = TRUE, digits = NA, null = "null", dataframe = "rows"
+  ))
 }
 
 analysis_snapshot_parameter_hash <- function(analysis_type, params) {

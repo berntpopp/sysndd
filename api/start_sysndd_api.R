@@ -83,7 +83,7 @@ api_spec <- fromJSON("config/api_spec.json", flatten = TRUE)
 log_dir <- "logs"
 if (!dir_exists(log_dir)) fs::dir_create(log_dir)
 logging_temp_file <- tempfile("plumber_", log_dir, ".log")
-log_appender(appender_file(logging_temp_file))
+configure_api_logging(logging_temp_file)
 
 ## -------------------------------------------------------------------##
 # 5) Database pool + migrations.
@@ -122,16 +122,12 @@ gen_mca_clust_obj_mem          <- memoised$gen_mca_clust_obj_mem
 gen_network_edges_mem          <- memoised$gen_network_edges_mem
 generate_phenotype_correlations_mem <-
   memoised$generate_phenotype_correlations_mem
-read_log_files_mem             <- memoised$read_log_files_mem
 nest_pubtator_gene_tibble_mem  <- memoised$nest_pubtator_gene_tibble_mem
 
 ## -------------------------------------------------------------------##
 # 8) Mirai daemon pool + worker-side source files.
 ## -------------------------------------------------------------------##
 worker_context <- bootstrap_setup_workers()
-
-# Hourly job cleanup (schedule_cleanup defined in functions/job-manager.R).
-schedule_cleanup(3600)
 
 ## -------------------------------------------------------------------##
 # 9) Mount endpoints + filters onto the root router.

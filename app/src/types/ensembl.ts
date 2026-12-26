@@ -40,6 +40,12 @@ export interface EnsemblTranscript {
   biotype: string;
   /** Array of exons in this transcript */
   exons: EnsemblExon[];
+  /**
+   * Genomic bounds of the coding region, start codon to stop codon (start < end on
+   * both strands). Absent for non-coding transcripts.
+   */
+  cds_start?: number;
+  cds_end?: number;
 }
 
 /**
@@ -67,9 +73,10 @@ export interface EnsemblGeneStructure {
 
 /**
  * Exon classification for rendering
- * Distinguishes coding exons from UTR regions
+ * Distinguishes coding exons from UTR regions; `unknown` when the transcript has
+ * no reported coding region.
  */
-export type ExonType = 'coding' | '5_utr' | '3_utr';
+export type ExonType = 'coding' | '5_utr' | '3_utr' | 'unknown';
 
 /**
  * Processed exon with type classification
@@ -82,9 +89,11 @@ export interface ClassifiedExon {
   start: number;
   /** Genomic end coordinate */
   end: number;
-  /** Exon type (coding vs UTR) */
+  /** Exon type (coding vs UTR); an exon is `coding` when any part of it is */
   type: ExonType;
-  /** 1-based exon number in genomic order (left-to-right, regardless of strand) */
+  /** The coding part of the exon, null when it has none (or it is unknown) */
+  codingPart: { start: number; end: number } | null;
+  /** 1-based exon number in transcript order: exon 1 holds the transcript's 5' end */
   exonNumber: number;
 }
 
@@ -126,22 +135,16 @@ export interface GeneStructureRenderData {
 }
 
 /**
- * Classify exons as coding or UTR based on CDS boundaries
+ * Classify exons as coding or UTR and number them
  *
  * @param exons - Array of exons from Ensembl API
  * @param strand - Strand direction (1 for +, -1 for -)
- * @param cdsStart - Optional CDS start coordinate (coding sequence start)
- * @param cdsEnd - Optional CDS end coordinate (coding sequence end)
- * @returns Array of classified exons with type and genomic order number
+ * @param cdsStart - Lower genomic bound of the coding region, if known
+ * @param cdsEnd - Upper genomic bound of the coding region, if known
+ * @returns Exons in genomic order (left-to-right, as they are drawn)
  *
- * Classification logic:
- * - If cdsStart/cdsEnd provided: classify relative to CDS boundaries
- *   - On + strand: exons before CDS are 5' UTR, after CDS are 3' UTR
- *   - On - strand: exons before CDS are 3' UTR, after CDS are 5' UTR
- *   - Exons overlapping CDS are classified as coding
- * - If CDS not provided: all exons classified as 'coding' (safe fallback)
- * - Exon numbers are assigned 1-based in genomic order (left-to-right ascending
- *   coordinates regardless of strand)
+ * On the - strand the transcript runs right to left, so the rightmost exon is
+ * exon 1 and exons left of the coding region are 3' UTR.
  */
 export function classifyExons(
   exons: EnsemblExon[],
@@ -149,50 +152,27 @@ export function classifyExons(
   cdsStart?: number,
   cdsEnd?: number
 ): ClassifiedExon[] {
-  // Sort exons by start coordinate (genomic order, left-to-right)
   const sortedExons = [...exons].sort((a, b) => a.start - b.start);
 
-  // If no CDS coordinates provided, classify all as coding
-  if (cdsStart === undefined || cdsEnd === undefined) {
-    return sortedExons.map((exon, index) => ({
-      id: exon.id,
-      start: exon.start,
-      end: exon.end,
-      type: 'coding' as ExonType,
-      exonNumber: index + 1,
-    }));
-  }
-
-  // Classify based on CDS boundaries and strand
-  return sortedExons.map((exon, index) => {
-    let type: ExonType = 'coding';
-
-    // Check if exon is entirely before CDS
-    if (exon.end < cdsStart) {
-      // On + strand: before CDS = 5' UTR
-      // On - strand: before CDS = 3' UTR (genes run 3'->5' on reverse strand)
-      type = strand === 1 ? '5_utr' : '3_utr';
+  const classify = (exon: EnsemblExon): Pick<ClassifiedExon, 'type' | 'codingPart'> => {
+    if (cdsStart === undefined || cdsEnd === undefined) {
+      return { type: 'unknown', codingPart: null };
     }
-    // Check if exon is entirely after CDS
-    else if (exon.start > cdsEnd) {
-      // On + strand: after CDS = 3' UTR
-      // On - strand: after CDS = 5' UTR
-      type = strand === 1 ? '3_utr' : '5_utr';
-    }
-    // Otherwise exon overlaps CDS boundaries -> coding
-    // (Simplification: we don't split exons that partially overlap CDS)
-    else {
-      type = 'coding';
-    }
-
+    if (exon.end < cdsStart) return { type: strand === 1 ? '5_utr' : '3_utr', codingPart: null };
+    if (exon.start > cdsEnd) return { type: strand === 1 ? '3_utr' : '5_utr', codingPart: null };
     return {
-      id: exon.id,
-      start: exon.start,
-      end: exon.end,
-      type,
-      exonNumber: index + 1,
+      type: 'coding',
+      codingPart: { start: Math.max(exon.start, cdsStart), end: Math.min(exon.end, cdsEnd) },
     };
-  });
+  };
+
+  return sortedExons.map((exon, index) => ({
+    id: exon.id,
+    start: exon.start,
+    end: exon.end,
+    ...classify(exon),
+    exonNumber: strand === -1 ? sortedExons.length - index : index + 1,
+  }));
 }
 
 /**
@@ -257,29 +237,18 @@ export function formatGenomicCoordinate(value: number): string {
  * Process Ensembl gene structure response into render-ready format
  *
  * @param data - Raw Ensembl gene structure from backend proxy
- * @param cdsStart - Optional CDS start coordinate for UTR classification
- * @param cdsEnd - Optional CDS end coordinate for UTR classification
  * @returns Fully processed data ready for D3 visualization
  *
  * Orchestrates the full processing pipeline:
- * 1. Classify exons (with optional CDS boundaries)
+ * 1. Classify exons against the transcript's coding region
  * 2. Calculate introns from exon gaps
  * 3. Convert strand from 1/-1 to '+'/'-' string
  * 4. Compute derived metrics (gene length, exon count)
  * 5. Return structured data for D3 rendering
  */
-export function processEnsemblResponse(
-  data: EnsemblGeneStructure,
-  cdsStart?: number,
-  cdsEnd?: number
-): GeneStructureRenderData {
-  // Classify exons
-  const classifiedExons = classifyExons(
-    data.canonical_transcript.exons,
-    data.strand,
-    cdsStart,
-    cdsEnd
-  );
+export function processEnsemblResponse(data: EnsemblGeneStructure): GeneStructureRenderData {
+  const { exons, cds_start: cdsStart, cds_end: cdsEnd } = data.canonical_transcript;
+  const classifiedExons = classifyExons(exons, data.strand, cdsStart, cdsEnd);
 
   // Calculate introns
   const introns = calculateIntrons(classifiedExons);
@@ -288,7 +257,7 @@ export function processEnsemblResponse(
   const strand: '+' | '-' = data.strand === 1 ? '+' : '-';
 
   // Compute gene length
-  const geneLength = data.end - data.start;
+  const geneLength = data.end - data.start + 1;
 
   return {
     geneSymbol: data.gene_symbol,

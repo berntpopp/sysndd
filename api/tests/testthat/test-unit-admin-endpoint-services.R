@@ -225,80 +225,6 @@ test_that("svc_admin_force_apply_ontology_prepare does NOT marshal db_config int
 })
 
 ## -------------------------------------------------------------------##
-## Ontology: HGNC transactional / FK-disabled behavior
-## -------------------------------------------------------------------##
-
-test_that("svc_admin_hgnc_update runs the delete+insert inside the FK-disabled transaction", {
-  hgnc_data <- data.frame(hgnc_id = c("HGNC:1", "HGNC:2"), symbol = c("A1", "A2"),
-                           stringsAsFactors = FALSE)
-  executed <- list()
-  transaction_calls <- 0L
-  fk_guard_calls <- 0L
-
-  result <- svc_admin_hgnc_update(
-    req = list(), res = fake_res(),
-    fetch_hgnc_fn = function() hgnc_data,
-    transaction_fn = function(work) {
-      transaction_calls <<- transaction_calls + 1L
-      work("fake-txn-conn")
-    },
-    fk_guard_fn = function(conn, work) {
-      fk_guard_calls <<- fk_guard_calls + 1L
-      expect_equal(conn, "fake-txn-conn")
-      work()
-    },
-    execute_fn = function(sql, params = list(), conn = NULL) {
-      executed[[length(executed) + 1L]] <<- list(sql = sql, params = params, conn = conn)
-      invisible(0L)
-    }
-  )
-
-  expect_equal(transaction_calls, 1L)
-  expect_equal(fk_guard_calls, 1L)
-  # DELETE, then one INSERT per row
-  expect_equal(length(executed), 3L)
-  expect_match(executed[[1]]$sql, "DELETE FROM non_alt_loci_set")
-  expect_match(executed[[2]]$sql, "INSERT INTO non_alt_loci_set")
-  expect_equal(executed[[2]]$params, list("HGNC:1", "A1"))
-  expect_equal(executed[[3]]$params, list("HGNC:2", "A2"))
-  expect_equal(result$status, "Success")
-})
-
-test_that("svc_admin_hgnc_update skips the insert loop for an empty HGNC fetch", {
-  executed <- list()
-
-  result <- svc_admin_hgnc_update(
-    req = list(), res = fake_res(),
-    fetch_hgnc_fn = function() data.frame(hgnc_id = character(0), symbol = character(0)),
-    transaction_fn = function(work) work("fake-txn-conn"),
-    fk_guard_fn = function(conn, work) work(),
-    execute_fn = function(sql, params = list(), conn = NULL) {
-      executed[[length(executed) + 1L]] <<- sql
-      invisible(0L)
-    }
-  )
-
-  expect_equal(length(executed), 1L) # DELETE only, no INSERT
-  expect_equal(result$status, "Success")
-})
-
-test_that("svc_admin_hgnc_update rolls back to a 500 when the transaction throws", {
-  res <- fake_res()
-
-  result <- svc_admin_hgnc_update(
-    req = list(), res = res,
-    fetch_hgnc_fn = function() data.frame(hgnc_id = "HGNC:1", symbol = "A1"),
-    transaction_fn = function(work) stop("db unavailable"),
-    fk_guard_fn = function(conn, work) work(),
-    execute_fn = function(...) invisible(0L)
-  )
-
-  expect_equal(res$status, 500)
-  expect_match(result$error, "Transaction rolled back")
-  expect_match(result$details, "db unavailable")
-})
-
-## -------------------------------------------------------------------##
 ## Ontology: deprecated entities
 ## -------------------------------------------------------------------##
 
@@ -347,6 +273,39 @@ test_that("svc_admin_deprecated_entities reports zero affected when no entities 
 
   expect_equal(result$deprecated_count, 1)
   expect_equal(result$affected_entity_count, 0)
+})
+
+test_that("svc_admin_deprecated_entities lists entities MONDO knows nothing about", {
+  data_dir <- withr::local_tempdir()
+  file.create(file.path(data_dir, "mim2gene.2026-01-01.txt"))
+  affected <- tibble::tibble(
+    entity_id = 1:3, symbol = "A", hgnc_id = "HGNC:1",
+    disease_ontology_id = c("OMIM:1", "OMIM:2", "OMIM:2"),
+    disease_ontology_id_version = c("OMIM:1", "OMIM:2_1", "OMIM:2_2"),
+    disease_ontology_name = "d", category = "Definitive", ndd_phenotype = 1
+  )
+  asked <- NULL
+  res <- fake_res()
+  result <- svc_admin_deprecated_entities(
+    req = list(), res = res, pool = "pool", data_dir = data_dir,
+    mim2gene_fn = function(...) NULL,
+    deprecated_mims_fn = function(data) c("1", "2"),
+    check_entities_fn = function(pool, deprecated_mims) affected,
+    mondo_info_fn = function(conn, omim_ids) {
+      asked <<- omim_ids
+      data.frame(
+        disease_ontology_id = "OMIM:2", mondo_id = "MONDO:0000002", mondo_label = "obsolete d",
+        deprecation_reason = "Obsolete in MONDO", replacement_mondo_id = NA_character_,
+        replacement_mondo_label = NA_character_, replacement_omim_id = NA_character_
+      )
+    }
+  )
+  expect_null(result$error)
+  expect_equal(asked, c("OMIM:1", "OMIM:2"))
+  expect_equal(result$affected_entity_count, 3)
+  expect_true(is.na(result$affected_entities[[1]]$mondo_id))
+  expect_equal(result$affected_entities[[3]]$mondo_id, "MONDO:0000002")
+  expect_true(is.na(result$affected_entities[[3]]$replacement_mondo_id))
 })
 
 test_that("svc_admin_deprecated_entities returns a 500 when the lookup chain errors", {
@@ -502,21 +461,6 @@ test_that("submit returns 'already_running' when a duplicate job exists", {
 
   expect_equal(result$status, "already_running")
   expect_equal(result$job_id, "existing-job")
-})
-
-test_that("submit returns 503 when job submission reports capacity exceeded", {
-  res <- fake_res()
-
-  result <- svc_admin_publication_refresh_submit(
-    req = list(body = list(pmids = list("12345"))), res = res,
-    duplicate_check_fn = function(...) list(duplicate = FALSE),
-    create_job_fn = function(operation, params, ...) {
-      list(error = "CAPACITY_EXCEEDED", message = "Too many jobs", retry_after = 60)
-    }
-  )
-
-  expect_equal(res$status, 503)
-  expect_equal(result$error, "CAPACITY_EXCEEDED")
 })
 
 test_that("submit succeeds with 202 and the 350ms-per-PMID estimate", {

@@ -10,9 +10,7 @@
 #   /api/health/ready: they never write to any SysNDD table. The ready
 #   endpoint reads migration and pool status via its own connection
 #   (outside the test process), so there is no test-owned DB session
-#   to roll back. No rollback scope is applicable. The C9 orphan
-#   absorption keeps this file green under
-#   `scripts/verify-test-gate.sh --extended`.
+#   to roll back. No rollback scope is applicable.
 
 library(testthat)
 library(httr)
@@ -42,14 +40,7 @@ json_scalar <- function(value) {
 
 # Helper to check if API is running
 skip_if_no_api <- function() {
-  tryCatch({
-    resp <- api_get("/health/", timeout(5))
-    if (httr::status_code(resp) != 200) {
-      skip("API not responding (health check failed)")
-    }
-  }, error = function(e) {
-    skip(paste("API not available:", e$message))
-  })
+  skip_if_test_api_unavailable(api_url(""))
 }
 
 describe("/health endpoint", {

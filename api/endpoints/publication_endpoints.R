@@ -206,7 +206,13 @@ function(req,
          page_size = "10",
          fspec = "gene_name,gene_symbol,gene_normalized_id,hgnc_id,publication_count,entities_count,is_novel,oldest_pub_date,observed,background_count,enrichment_ratio,npmi,fisher_p,fdr_bh,pmids", # nolint: line_length_linter
          format = "json") {
-  res$serializer <- serializers[[format]]
+  # fisher_p and fdr_bh are often far below 0.0001, which the shared JSON serializer
+  # would send as 0.
+  res$serializer <- if (identical(format, "json")) {
+    plumber::serializer_json(digits = NA)
+  } else {
+    serializers[[format]]
+  }
   final_list <- svc_publication_pubtator_genes(
     req, res,
     sort = sort, filter = filter, fields = fields,
@@ -269,41 +275,13 @@ function(req, res, query = "") {
 }
 
 
-#* Trigger PubTator search and store results
-#*
-#* Initiates a new PubTator search for the given query, fetches results with
-#* annotations, and stores them. Soft update (default) fetches only pages not
-#* already cached; `clear_old=true` clears cached data first. Use
-#* `/pubtator/cache-status` first to check what's cached.
-#*
-#* @tag publication
-#* @serializer json list(na="string", auto_unbox=TRUE)
-#*
-#* @param query:str The search query for PubTator (e.g., "epilepsy gene variant")
-#* @param max_pages:int Maximum pages to fetch (default 10, each page has 10 results)
-#* @param clear_old:bool Hard update - clear existing cache first (default false)
-#*
-#* @response 200 OK - returns query_id and statistics
-#* @response 400 Bad request - missing query parameter
-#* @post /pubtator/update
-function(req, res, query = "", max_pages = 10, clear_old = FALSE) {
-  require_role(req, res, "Administrator")
-
-  if (query == "") {
-    res$status <- 400
-    return(list(error = "Query parameter is required"))
-  }
-
-  svc_publication_pubtator_update(req, res, query, max_pages, clear_old)
-}
-
-
 #* Submit Async PubTator Update Job
 #*
-#* Non-blocking version of `/pubtator/update`: submits an async job and
-#* returns immediately with a job_id for status polling via
-#* `/api/jobs/<job_id>/status`. Use for large page counts to avoid request
-#* timeouts.
+#* Submits an async job and returns immediately with a job_id for status
+#* polling via `/api/jobs/<job_id>/status`. The job adds publications newer
+#* than the cached ones and fills the cache up to `max_pages`;
+#* `clear_old=true` rebuilds the cached results, and keeps the old ones if
+#* PubTator fails part way.
 #*
 #* @tag publication
 #* @serializer json list(na="string", auto_unbox=TRUE)
@@ -315,7 +293,6 @@ function(req, res, query = "", max_pages = 10, clear_old = FALSE) {
 #* @response 202 Accepted - job submitted, returns job_id
 #* @response 400 Bad request - missing query parameter
 #* @response 409 Conflict - duplicate job already running
-#* @response 503 Service unavailable - job queue full
 #* @post /pubtator/update/submit
 function(req, res, query = "", max_pages = 10, clear_old = FALSE) {
   require_role(req, res, "Administrator")

@@ -46,7 +46,8 @@ genereviews_entity_gene_set <- function() {
 #'
 #' Reads `gene_review`-typed rows from `ndd_review_publication_join` joined to
 #' the `publication` table for the NBK accession (stored in
-#' `other_publication_id` as "Bookshelf_ID:NBK...").
+#' `other_publication_id` as "Bookshelf_ID:NBK..."). Only the entity's primary
+#' review counts: drafts and superseded reviews are not what the entity shows.
 #'
 #' @return Tibble: entity_id, publication_id (PMID), nbk_id, title.
 #' @export
@@ -54,6 +55,13 @@ svc_genereviews_existing_links <- function() {
   links <- pool %>%
     dplyr::tbl("ndd_review_publication_join") %>%
     dplyr::filter(publication_type == "gene_review") %>%
+    dplyr::inner_join(
+      pool %>%
+        dplyr::tbl("ndd_entity_review") %>%
+        dplyr::filter(is_primary == 1) %>%
+        dplyr::select(review_id),
+      by = "review_id"
+    ) %>%
     dplyr::select(entity_id, publication_id) %>%
     dplyr::distinct() %>%
     dplyr::collect()
@@ -248,11 +256,12 @@ svc_genereviews_attach_to_entity <- function(entity_id, pmid) {
   review_row <- if (nrow(primary) > 0L) primary[1, ] else reviews[1, ]
   review_id <- review_row$review_id
 
-  # Idempotency: already linked?
+  # Idempotency: already linked to this review? A link on a superseded review
+  # does not count, its replacement may have dropped the reference.
   already <- pool %>%
     dplyr::tbl("ndd_review_publication_join") %>%
     dplyr::filter(
-      entity_id == !!entity_id,
+      review_id == !!review_id,
       publication_id == !!publication_id,
       publication_type == "gene_review"
     ) %>%
@@ -284,19 +293,23 @@ svc_genereviews_attach_to_entity <- function(entity_id, pmid) {
   }
 
   # Link the publication to the entity's primary review.
-  link_result <- put_post_db_pub_con(
-    method = "POST",
-    publications = publications,
-    entity_id = entity_id,
-    review_id = review_id
+  linked <- tryCatch(
+    {
+      publication_connect_to_review(review_id, entity_id, publications)
+      TRUE
+    },
+    error = function(e) {
+      logger::log_error("GeneReviews attach failed for review {review_id}: {e$message}")
+      FALSE
+    }
   )
 
   list(
-    status = link_result$status,
-    message = if (link_result$status == 200) {
+    status = if (linked) 200 else 500,
+    message = if (linked) {
       "OK. GeneReviews reference attached to entity."
     } else {
-      link_result$message %||% "Failed to attach GeneReviews reference."
+      "Failed to attach GeneReviews reference."
     },
     review_id = review_id,
     publication_id = publication_id

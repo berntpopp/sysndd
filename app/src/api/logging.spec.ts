@@ -101,7 +101,7 @@ describe('api/logs — deleteLogs', () => {
     expect(result.deleted_count).toBe(100);
   });
 
-  it('returns the wipe-all envelope when older_than_days is omitted', async () => {
+  it('returns the wipe-all envelope for older_than_days = 0', async () => {
     server.use(
       http.delete('/api/logs/', () =>
         HttpResponse.json({
@@ -111,7 +111,7 @@ describe('api/logs — deleteLogs', () => {
       )
     );
 
-    const result = await deleteLogs();
+    const result = await deleteLogs({ older_than_days: 0 });
     expect(result.deleted_count).toBe(42);
   });
 });

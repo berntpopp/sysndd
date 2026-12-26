@@ -82,7 +82,11 @@ test_that("contract derives normalized trusted definitions from migration 044", 
 
 test_that("trusted normalization matches MySQL canonical VIEW_DEFINITION", {
   source(contract_path, local = FALSE)
-  trusted <- mcp_readonly_trusted_view_definitions(migration_path)
+  source(file.path(get_api_dir(), "functions", "analysis-snapshot-presets.R"), local = FALSE)
+  trusted <- mcp_readonly_trusted_view_definitions(
+    mcp_readonly_projection_migration_paths(migration_path)
+  )
+  # The view cannot read the R constant, so both carry the version.
   stored <- paste0(
     "select `m`.`snapshot_id` AS `snapshot_id`,`m`.`analysis_type` AS `analysis_type`,",
     "`m`.`parameter_hash` AS `parameter_hash`,`m`.`schema_version` AS `schema_version`,",
@@ -96,12 +100,17 @@ test_that("trusted normalization matches MySQL canonical VIEW_DEFINITION", {
     "`verify_a`.`sv`.`source_data_version`))) where ((`m`.`public_ready` = 1) and ",
     "(`m`.`status` = 'public_ready') and (`m`.`stale_after` is not null) and ",
     "(`m`.`stale_after` > utc_timestamp()) and (`m`.`source_data_version` = ",
-    "`verify_a`.`sv`.`source_data_version`) and (`m`.`schema_version` = '1.2'))"
+    "`verify_a`.`sv`.`source_data_version`) and (`m`.`schema_version` = '",
+    ANALYSIS_SNAPSHOT_SCHEMA_VERSION, "'))"
   )
 
   expect_identical(
     mcp_readonly_normalize_view_sql(stored, schema = "verify_a"),
     trusted[["mcp_public_analysis_manifest"]]
+  )
+  expect_identical(
+    as.character(unclass(mcp_readonly_canonical_view_hash(stored, schema = "verify_a"))),
+    mcp_readonly_canonical_view_hashes()[["mcp_public_analysis_manifest"]]
   )
 
   malicious <- sub("'public_ready'", "'pending'", stored, fixed = TRUE)
@@ -181,6 +190,73 @@ test_that("llm summary hash matches the MySQL 8.4 render of migration 054", {
   )
 })
 
+test_that("entity view hash matches the MySQL 8.4 render of migration 063", {
+  source(contract_path, local = FALSE)
+  # VIEW_DEFINITION as MySQL 8.4.8 stores it after migration 067.
+  stored <- paste0(
+    "select `e`.`entity_id` AS `entity_id`,`e`.`hgnc_id` AS `hgnc_id`,`nal`.`symbol` AS ",
+    "`symbol`,`e`.`disease_ontology_id_version` AS ",
+    "`disease_ontology_id_version`,`d`.`disease_ontology_name` AS ",
+    "`disease_ontology_name`,`e`.`hpo_mode_of_inheritance_term` AS ",
+    "`hpo_mode_of_inheritance_term`,`moi`.`hpo_mode_of_inheritance_term_name` AS ",
+    "`hpo_mode_of_inheritance_term_name`,`moi`.`inheritance_filter` AS ",
+    "`inheritance_filter`,`e`.`ndd_phenotype` AS `ndd_phenotype`,`b`.`word_english` AS ",
+    "`ndd_phenotype_word`,`e`.`entry_date` AS ",
+    "`entry_date`,greatest(`e`.`entry_date`,`s`.`status_date`,coalesce(`r`.`review_date`,",
+    "`e`.`entry_date`)) AS `last_update`,`sc`.`category` AS ",
+    "`category`,`sc`.`category_id` AS `category_id` from (((((((`sysndd_db`.`ndd_entity` ",
+    "`e` join `sysndd_db`.`non_alt_loci_set` `nal` on((`nal`.`hgnc_id` = ",
+    "`e`.`hgnc_id`))) join `sysndd_db`.`disease_ontology_set` `d` ",
+    "on((`d`.`disease_ontology_id_version` = `e`.`disease_ontology_id_version`))) join ",
+    "`sysndd_db`.`mode_of_inheritance_list` `moi` ",
+    "on((`moi`.`hpo_mode_of_inheritance_term` = `e`.`hpo_mode_of_inheritance_term`))) ",
+    "join `sysndd_db`.`ndd_entity_status` `s` on(((`s`.`entity_id` = `e`.`entity_id`) ",
+    "and (`s`.`is_active` = 1) and (`s`.`status_approved` = 1)))) join ",
+    "`sysndd_db`.`ndd_entity_status_categories_list` `sc` on((`sc`.`category_id` = ",
+    "`s`.`category_id`))) join `sysndd_db`.`boolean_list` `b` on((`b`.`logical` = ",
+    "`e`.`ndd_phenotype`))) left join `sysndd_db`.`ndd_entity_review` `r` ",
+    "on(((`r`.`entity_id` = `e`.`entity_id`) and (`r`.`is_primary` = 1) and ",
+    "(`r`.`review_approved` = 1)))) where ((`e`.`is_active` = 1) and (`nal`.`status` = ",
+    "'Approved') and (`moi`.`is_active` = 1) and ",
+    "(`sc`.`is_active` = 1))"
+  )
+  migration <- file.path(
+    get_api_dir(), "..", "db", "migrations", "067_mcp_public_entity_retired_diseases.sql"
+  )
+  # Tie the captured render to the migration that owns the view.
+  m067 <- paste(readLines(migration, warn = FALSE), collapse = "\n")
+  m067 <- sub("(?s).*VIEW `mcp_public_entity` AS\\s+(.*?);.*", "\\1", m067, perl = TRUE)
+  expect_identical(
+    mcp_readonly_normalize_view_sql(stored, schema = "sysndd_db"),
+    mcp_readonly_normalize_view_sql(m067)
+  )
+  expect_identical(
+    as.character(unclass(mcp_readonly_canonical_view_hash(stored, schema = "sysndd_db"))),
+    mcp_readonly_canonical_view_hashes()[["mcp_public_entity"]]
+  )
+})
+
+test_that("the last projection migration that names a view defines it", {
+  source(contract_path, local = FALSE)
+  paths <- mcp_readonly_projection_migration_paths(migration_path)
+  expect_true(all(file.exists(paths)))
+
+  # A migration that touches a projection must be on the list. Otherwise the
+  # provisioner and the live verifier work with an outdated definition.
+  all_migrations <- list.files(dirname(migration_path), pattern = "[.]sql$", full.names = TRUE)
+  defines_projection <- vapply(all_migrations, function(path) {
+    any(grepl("VIEW `mcp_public_", readLines(path, warn = FALSE), fixed = TRUE))
+  }, logical(1))
+  expect_identical(basename(all_migrations[defines_projection]), basename(paths))
+
+  current <- mcp_readonly_trusted_view_definitions(paths)
+  expect_setequal(names(current), mcp_readonly_projection_names())
+  expect_false(grepl("groupby", current[["mcp_public_entity"]], fixed = TRUE))
+  original <- mcp_readonly_trusted_view_definitions(migration_path)
+  expect_true(grepl("groupby", original[["mcp_public_entity"]], fixed = TRUE))
+  expect_identical(current[["mcp_public_review"]], original[["mcp_public_review"]])
+})
+
 test_that("migration enforces public lifecycle and confidentiality gates", {
   sql <- paste(readLines(migration_path, warn = FALSE), collapse = "\n")
 
@@ -211,13 +287,21 @@ test_that("source version formula and derived-content allowlists are frozen", {
   sql <- paste(readLines(migration_path, warn = FALSE), collapse = "\n")
   source(file.path(get_api_dir(), "functions", "llm-summary-config.R"), local = FALSE)
 
+  # Migration 060 owns the source-version view; 044 created the first form of it.
+  m060 <- paste(readLines(file.path(
+    get_api_dir(), "..", "db", "migrations", "060_analysis_source_version_row_identity.sql"
+  ), warn = FALSE), collapse = "\n")
+  m060 <- gsub("(?m)^\\s*--.*$", "", m060, perl = TRUE)
   source_formula <- c(
-    "(SELECT COUNT(*) FROM `ndd_entity_view`)",
+    "FROM `ndd_entity_view` e",
     "r.`is_primary` = 1 AND r.`review_approved` = 1",
     "rpc.`is_active` = 1",
     "s.`is_active` = 1 AND s.`status_approved` = 1"
   )
-  for (fragment in source_formula) expect_match(sql, fragment, fixed = TRUE)
+  for (fragment in source_formula) expect_match(m060, fragment, fixed = TRUE)
+  # One order-independent digest per source; GROUP_CONCAT would be cut silently.
+  expect_length(gregexpr("BIT_XOR(UNHEX(SHA2(", m060, fixed = TRUE)[[1]], 4L)
+  expect_false(grepl("GROUP_CONCAT", m060, ignore.case = TRUE))
   expect_match(sql, paste0("c.`prompt_version` = '", LLM_SUMMARY_PROMPT_VERSION, "'"), fixed = TRUE)
 
   allowed_json_keys <- c(
@@ -230,6 +314,6 @@ test_that("source version formula and derived-content allowlists are frozen", {
 })
 
 test_that("manifest advances contiguously to the latest migration", {
-  expect_identical(EXPECTED_LATEST_MIGRATION, "057_about_citation_preprint.sql")
-  expect_identical(EXPECTED_MIGRATION_COUNT, 55L)
+  expect_identical(EXPECTED_LATEST_MIGRATION, "067_mcp_public_entity_retired_diseases.sql")
+  expect_identical(EXPECTED_MIGRATION_COUNT, 64L)
 })

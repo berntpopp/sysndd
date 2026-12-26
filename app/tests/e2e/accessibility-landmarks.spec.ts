@@ -18,7 +18,10 @@ for (const viewport of viewports) {
       await page.addInitScript(() => {
         localStorage.setItem(
           'sysndd-disclaimer',
-          JSON.stringify({ isAcknowledged: true, acknowledgmentTimestamp: new Date().toISOString() })
+          JSON.stringify({
+            isAcknowledged: true,
+            acknowledgmentTimestamp: new Date().toISOString(),
+          })
         );
       });
     });
@@ -35,7 +38,7 @@ for (const viewport of viewports) {
       });
     }
 
-    test('MCP code regions are named and keyboard focusable', async ({ page }) => {
+    test('MCP code regions are named and wrap instead of scrolling', async ({ page }) => {
       await page.goto('/mcp');
 
       const codeRegions = page.locator('.mcp-code:visible');
@@ -43,9 +46,10 @@ for (const viewport of viewports) {
 
       for (let index = 0; index < 3; index += 1) {
         const region = codeRegions.nth(index);
-        await region.focus();
-        await expect(region).toBeFocused();
         await expect(region).toHaveAttribute('aria-label', /.+/);
+        // Without a scroll area nothing is out of reach of the keyboard.
+        const hidden = await region.evaluate((el) => el.scrollWidth - el.clientWidth);
+        expect(hidden).toBeLessThanOrEqual(0);
       }
     });
 
@@ -55,6 +59,12 @@ for (const viewport of viewports) {
       const separator = page.getByRole('separator', {
         name: 'Resize gene network and cluster table',
       });
+      if (viewport.name === 'mobile') {
+        // Phones stack the two panes, so there is nothing to resize.
+        await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
+        await expect(separator).toBeHidden();
+        return;
+      }
       await expect(separator).toBeVisible();
       await expect(separator).toHaveAttribute('aria-orientation', 'vertical');
       await expect(separator).toHaveAttribute('aria-valuemin', '25');

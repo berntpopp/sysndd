@@ -76,6 +76,18 @@ describe('useReviewModals', () => {
     expect(m.entity.value[0]).toEqual(row);
   });
 
+  it('openApprove starts with both switches off, whatever the last entity left behind', () => {
+    const m = useReviewModals();
+    m.openApprove({ entity_id: 11, re_review_entity_id: 211 } as never);
+    m.review_approved.value = true;
+    m.status_approved.value = true;
+
+    m.openApprove({ entity_id: 12, re_review_entity_id: 212 } as never);
+
+    expect(m.review_approved.value).toBe(false);
+    expect(m.status_approved.value).toBe(false);
+  });
+
   it('openSubmit replaces the previous targeted entity rather than appending', () => {
     const m = useReviewModals();
     m.openSubmit({ entity_id: 1 } as never);

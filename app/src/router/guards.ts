@@ -6,6 +6,7 @@
 
 import type { RouteLocationNormalized, RouteComponent } from 'vue-router';
 import { useAuth } from '@/composables/useAuth';
+import { markAuthGuard } from './signInRedirect';
 
 /**
  * Role-based route-guard factory (Phase E.E7).
@@ -27,10 +28,10 @@ import { useAuth } from '@/composables/useAuth';
  * otherwise identical to the pre-refactor guards.
  */
 export function createAuthGuard(allowed_roles: readonly string[]) {
-  return (to: RouteLocationNormalized, _from: RouteLocationNormalized) => {
+  const guard = (to: RouteLocationNormalized, _from: RouteLocationNormalized) => {
     const { isAuthenticated, isExpired, hasRole } = useAuth();
     if (!isAuthenticated.value || isExpired.value) {
-      return { name: 'Login' as const };
+      return { name: 'Login' as const, query: { redirect: to.fullPath } };
     }
     if (!allowed_roles.some((role) => hasRole(role))) {
       // Signed in but lacking the role: Login would sign them out, so go Home and say why.
@@ -42,6 +43,8 @@ export function createAuthGuard(allowed_roles: readonly string[]) {
     }
     return true;
   };
+  markAuthGuard(guard);
+  return guard;
 }
 
 export const nddScoreComponents = import.meta.glob('../components/nddscore/*.vue');

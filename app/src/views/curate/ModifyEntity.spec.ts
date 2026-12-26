@@ -85,7 +85,8 @@ vi.mock('@/composables', () => ({
 // `useStatusForm` is imported directly (not via the barrel), so mock it by
 // module path. The spec never triggers the "Modify status" button so the
 // returned stub only needs the members the setup() destructures.
-vi.mock('@/views/curate/composables/useStatusForm', () => ({
+vi.mock('@/views/curate/composables/useStatusForm', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   default: () => ({
     formData: {
       entity_id: null,
@@ -141,6 +142,7 @@ type ModifyEntityVM = InstanceType<typeof ModifyEntity> & {
   modify_entity_input: number | null;
   ontology_input: string | null;
   entity_loaded: boolean;
+  showEntityRename: () => Promise<void>;
   submitEntityRename: () => Promise<void>;
 };
 
@@ -203,12 +205,20 @@ const mountModifyEntity = async (axiosInstance: AxiosMock): Promise<VueWrapper> 
   return wrapper;
 };
 
-/** Seeds the view with a loaded entity fixture so rename flows can proceed. */
-const seedLoadedEntity = async (wrapper: VueWrapper) => {
+/** Seeds the view with a loaded entity fixture. */
+const seedEntity = async (wrapper: VueWrapper) => {
   const vm = wrapper.vm as unknown as ModifyEntityVM;
   vm.modify_entity_input = entityByIdOk.entity_id;
   vm.entity_info = { ...entityByIdOk };
   vm.entity_loaded = true;
+  await flushPromises();
+};
+
+/** Seeds an entity and opens the rename workflow with a new disease picked. */
+const seedLoadedEntity = async (wrapper: VueWrapper) => {
+  await seedEntity(wrapper);
+  const vm = wrapper.vm as unknown as ModifyEntityVM;
+  await vm.showEntityRename();
   vm.ontology_input = 'MONDO:0000456_2025-01-01';
   await flushPromises();
 };
@@ -393,13 +403,15 @@ describe('ModifyEntity — functional (Phase C/C4)', () => {
 
       const axiosMock = createAxiosMock();
       const wrapper = await mountModifyEntity(axiosMock);
-      await seedLoadedEntity(wrapper);
+      await seedEntity(wrapper);
 
       const vm = wrapper.vm as unknown as ModifyEntityVM & {
+        showEntityDeactivate: () => Promise<void>;
         submitEntityDeactivation: () => Promise<void>;
         deactivate_check: boolean;
         replace_entity_input: number | null;
       };
+      await vm.showEntityDeactivate();
       vm.deactivate_check = true;
       vm.replace_entity_input = null;
 
@@ -408,55 +420,35 @@ describe('ModifyEntity — functional (Phase C/C4)', () => {
       expect(sawBearer).toBe(true);
     });
 
-    it('submitReviewChange() carries Authorization: Bearer <token>', async () => {
+    it('onSubmitReview() carries Authorization: Bearer <token>', async () => {
       let sawBearer = false;
       server.use(
         http.post('/api/review/create', ({ request }) => {
           expectBearerHeader(request, 'modify-entity-token');
           sawBearer = true;
           return HttpResponse.json({ message: 'ok' });
-        })
+        }),
+        http.get('/api/entity/:id/review', () =>
+          HttpResponse.json([{ review_id: 1, entity_id: entityByIdOk.entity_id, synopsis: 's' }])
+        ),
+        http.get('/api/entity/:id/phenotypes', () => HttpResponse.json([])),
+        http.get('/api/entity/:id/variation', () => HttpResponse.json([])),
+        http.get('/api/entity/:id/publications', () => HttpResponse.json([]))
       );
 
       const axiosMock = createAxiosMock();
       const wrapper = await mountModifyEntity(axiosMock);
-      await seedLoadedEntity(wrapper);
+      await seedEntity(wrapper);
 
-      // Loose cast: the component exposes a narrower `review_info` type
-      // on its instance, but we only need to set the fields the view's
-      // `submitReviewChange()` reads before the POST. `unknown` as an
-      // intermediate escape hatch keeps vue-tsc quiet.
       const vm = wrapper.vm as unknown as {
-        submitReviewChange: () => Promise<void>;
-        hasReviewChanges: boolean;
-        review_info: unknown;
-        select_additional_references: string[];
-        select_gene_reviews: string[];
-        select_phenotype: string[];
-        select_variation: string[];
-        $refs: Record<string, { hide: () => void }>;
+        showReviewModify: () => Promise<void>;
+        onSubmitReview: () => Promise<void>;
+        review_info: { synopsis: string };
       };
-      // Bypass the silent-skip early return that fires when hasReviewChanges
-      // is false. We reach into the instance here (same pattern the happy-
-      // path test uses to seed `entity_info`).
-      Object.defineProperty(vm, 'hasReviewChanges', {
-        value: true,
-        configurable: true,
-      });
-      vm.review_info = {
-        entity_id: entityByIdOk.entity_id,
-        literature: {},
-        phenotypes: [],
-        variation_ontology: [],
-        synopsis: '',
-        comment: '',
-      };
-      vm.select_additional_references = [];
-      vm.select_gene_reviews = [];
-      vm.select_phenotype = [];
-      vm.select_variation = [];
+      await vm.showReviewModify();
+      vm.review_info.synopsis = 'edited';
 
-      await vm.submitReviewChange();
+      await vm.onSubmitReview();
       await flushPromises();
       expect(sawBearer).toBe(true);
     });

@@ -2,6 +2,7 @@
 import { ref } from 'vue';
 import { bulkApproveUsers, bulkAssignRole as apiBulkAssignRole, bulkDeleteUsers } from '@/api/user';
 import { extractApiErrorMessage } from '@/utils/api-errors';
+import { approvalMailWarning, mailFailedNames } from '@/utils/mailNotice';
 
 export interface UseBulkUserActionsOptions {
   onToast?: (...args: unknown[]) => void;
@@ -22,6 +23,7 @@ export function useBulkUserActions(options: UseBulkUserActionsOptions = {}) {
 
   async function bulkApprove(userIds: number[]): Promise<void> {
     ensureNonEmpty(userIds, 'Bulk Approve');
+    if (bulkActing.value) return;
     bulkActing.value = true;
     try {
       const result = await bulkApproveUsers({ user_ids: userIds });
@@ -33,6 +35,10 @@ export function useBulkUserActions(options: UseBulkUserActionsOptions = {}) {
         true,
         5000
       );
+      const notMailed = mailFailedNames(result.email_failed);
+      if (notMailed.length > 0) {
+        onToast?.(approvalMailWarning(notMailed), 'Approved, but email not sent', 'warning', false);
+      }
       onSuccess?.();
     } catch (e) {
       const errorMsg = extractApiErrorMessage(e, 'Failed to approve users');
@@ -50,6 +56,7 @@ export function useBulkUserActions(options: UseBulkUserActionsOptions = {}) {
       onToast?.(err.message, 'Invalid Role', 'warning');
       throw err;
     }
+    if (bulkActing.value) return;
     bulkActing.value = true;
     try {
       const result = await apiBulkAssignRole({ user_ids: userIds, role });
@@ -73,6 +80,7 @@ export function useBulkUserActions(options: UseBulkUserActionsOptions = {}) {
 
   async function bulkDelete(userIds: number[]): Promise<void> {
     ensureNonEmpty(userIds, 'Bulk Delete');
+    if (bulkActing.value) return;
     bulkActing.value = true;
     try {
       const result = await bulkDeleteUsers({ user_ids: userIds });

@@ -20,11 +20,14 @@ Core insight: almost every SysNDD vulnerability is **"bypassed a safe helper tha
 
 ### Authorization & privilege escalation
 - Every write / admin / curation endpoint must call `require_role(req, res, "<Role>")`. Auth is **per-endpoint** (no global deny filter) — a handler with no gate is reachable **unauthenticated**.
-- `direct_approval` escalates the gate to **Curator** server-side; never trust the client flag (re-checked in `svc_status_apply_direct_approval` / `review_apply_direct_approval`). The frontend `hasMinRole` is UX, not a control.
+- `direct_approval` escalates the gate to **Curator** server-side; never trust the client flag (the review and status write endpoints call `require_role(req, res, "Curator")` before they write). The frontend `hasMinRole` is UX, not a control.
+- **Curation writes check the row, not only the role.** A Reviewer may write their own drafts and the rows linked to a re-review assigned to them; `curation_resolve_target()` and `re_review_require_access()` (`functions/curation-write-target.R`) refuse the rest with 403. A missing role gets the Reviewer rules. Any new write route for reviews, statuses or re-reviews goes through them.
+- **`review_update()` / `status_update()` accept content columns only.** Approval state, authorship and `entity_id` are not updatable, so a request body cannot publish itself.
 - Attribution is server-set: `status_user_id <- req$user_id`. Never accept `*_user_id` from the request body.
 
 ### Injection (SQL / expression / RCE)
 - User `filter` / `sort` tokens must pass through `validate_query_column()` via `generate_filter_expressions()` / `generate_sort_expressions()` with `allowed_columns_for_view()`. **Never `paste0()` or raw input into `rlang::parse_exprs()`** — over a dbplyr `tbl` that is SQL injection **and** R-side RCE (local partial-eval runs `system(...)` etc.).
+- Filter values are literal text. Never match a user value as a regular expression: a short pattern can backtrack for minutes and block the API process. A filter that cannot be parsed is a 400, never a skipped clause. See `sysndd-r-plumber/references/list-endpoints.md`.
 - Parameterize SQL with `?` placeholders + `DBI::dbBind(stmt, unname(params))`. No string-interpolated values.
 - URL-encode external path/query segments: `utils::URLencode(x, reserved = TRUE)`.
 

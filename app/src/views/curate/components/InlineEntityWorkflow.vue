@@ -5,7 +5,14 @@
         <h3>{{ title }}</h3>
         <p>{{ description }}</p>
       </div>
-      <BButton variant="outline-secondary" size="sm" @click="$emit('cancel')"> Cancel </BButton>
+      <BButton
+        variant="outline-secondary"
+        size="sm"
+        :disabled="!!submitting"
+        @click="$emit('cancel')"
+      >
+        Cancel
+      </BButton>
     </header>
 
     <BOverlay :show="loading" rounded="sm">
@@ -223,7 +230,12 @@
                 <BFormSelectOption :value="null">Select status...</BFormSelectOption>
               </template>
             </BFormSelect>
-            <BAlert v-else-if="statusOptions !== null" variant="warning" class="mb-0">
+            <BAlert
+              v-else-if="statusOptions !== null"
+              :model-value="true"
+              variant="warning"
+              class="mb-0"
+            >
               No status options available.
             </BAlert>
           </div>
@@ -253,12 +265,20 @@
         </template>
 
         <footer class="inline-entity-workflow__footer">
-          <BButton variant="outline-secondary" size="sm" @click="$emit('cancel')">Cancel</BButton>
+          <BButton
+            variant="outline-secondary"
+            size="sm"
+            :disabled="!!submitting"
+            @click="$emit('cancel')"
+            >Cancel</BButton
+          >
           <BButton
             variant="primary"
             size="sm"
             type="submit"
-            :disabled="submitting === workflow || (workflow === 'deactivate' && !deactivateCheck)"
+            :disabled="
+              submitDisabled || !!submitting || (workflow === 'deactivate' && !deactivateCheck)
+            "
           >
             <BSpinner v-if="submitting === workflow" small class="me-1" />
             Submit
@@ -282,6 +302,8 @@ const props = defineProps<{
   workflow: Workflow;
   loading: boolean;
   submitting: string | null;
+  /** True until the workflow is loaded and complete enough to submit. */
+  submitDisabled?: boolean;
   ontologyDisplay: string;
   ontologyInput: string | null;
   ontologySearchResults: any[];

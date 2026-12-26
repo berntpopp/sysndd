@@ -8,7 +8,7 @@
 # function below.
 #
 # Sourced by api/bootstrap/load_modules.R after functions/db-helpers.R (dw),
-# functions/job-manager.R (create_job, check_duplicate_job),
+# functions/job-manager.R (create_job, check_active_job_by_type),
 # functions/job-progress.R (create_progress_reporter), and
 # functions/backup-functions.R (list_backup_files, get_backup_metadata,
 # is_valid_backup_filename). These svc_ functions only SUBMIT durable jobs:
@@ -18,15 +18,13 @@
 # The job payload carries NO DB credential (#535 P1-1); the worker resolves it
 # at run time via async_job_worker_db_config().
 
-#' Shared 202/503 response shaping for the /create and /restore job
-#' submissions, which differ only in the create_job() operation/params.
-.svc_backup_job_response <- function(res, result) {
-  if (!is.null(result$error)) {
-    res$status <- 503
-    res$setHeader("Retry-After", as.character(result$retry_after))
-    return(result)
+#' Shared response shaping for the /create and /restore job submissions, which
+#' differ only in the create_job() operation/params: 202, or 409 when another
+#' request of the same kind was stored first.
+.svc_backup_job_response <- function(res, operation, result) {
+  if (isTRUE(result$duplicate)) {
+    return(.svc_backup_busy_response(res, operation, result$job_id))
   }
-
   res$status <- 202
   res$setHeader("Location", paste0("/api/jobs/", result$job_id, "/status"))
   res$setHeader("Retry-After", "5")
@@ -37,6 +35,36 @@
     estimated_seconds = 120,
     status_url = paste0("/api/jobs/", result$job_id, "/status")
   )
+}
+
+#' 409 body naming the job that is in the way.
+.svc_backup_busy_response <- function(res, operation, job_id) {
+  res$status <- 409
+  list(
+    error = if (operation == "backup_restore") "RESTORE_IN_PROGRESS" else "BACKUP_IN_PROGRESS",
+    message = "A backup or restore operation is already running",
+    existing_job_id = job_id
+  )
+}
+
+#' Active backup or restore job, if any.
+#'
+#' Create and restore share one guard: a dump taken while a restore replays, or
+#' two restores in a row, is never what the operator meant. The lookup is by job
+#' type, not by payload hash: every backup payload carries its own filename.
+#'
+#' Two requests can pass this lookup at the same moment. So all backups, and all
+#' restores, share one `hash_payload`, and the unique index on active jobs lets
+#' only the first one in. A backup and a restore that meet this way both enter the
+#' maintenance queue, where one worker runs them one after the other.
+.svc_backup_active_job <- function() {
+  for (operation in c("backup_restore", "backup_create")) {
+    active <- check_active_job_by_type(operation)
+    if (isTRUE(active$duplicate)) {
+      return(list(operation = operation, job_id = active$existing_job_id))
+    }
+  }
+  NULL
 }
 
 # ---- Backup List: GET /list (paginated listing) ----
@@ -126,16 +154,13 @@ svc_backup_list <- function(req, res, page = 1, sort = "newest", limit = NULL, o
 
 # ---- Backup Creation: POST /create ----
 # Submits a durable `backup_create` job via create_job(); 409 when a backup is
-# already in progress, 503 when job capacity is exceeded.
+# already in progress. The check goes by job type: the payload holds a
+# time-stamped file name, so two submissions never have the same hash.
 svc_backup_create <- function(req, res) {
-  dup_check <- check_duplicate_job("backup_create", list())
-  if (dup_check$duplicate) {
-    res$status <- 409
-    return(list(
-      error = "BACKUP_IN_PROGRESS",
-      message = "A backup operation is already running",
-      existing_job_id = dup_check$existing_job_id
-    ))
+  active <- .svc_backup_active_job()
+  if (!is.null(active)) {
+    # The page asked for a backup, whatever kind of job is in the way.
+    return(.svc_backup_busy_response(res, "backup_create", active$job_id))
   }
 
   backup_filename <- sprintf("manual_%s.sql", format(Sys.time(), "%Y-%m-%d_%H-%M-%S"))
@@ -148,15 +173,17 @@ svc_backup_create <- function(req, res) {
     params = list(
       backup_dir = "/backup",
       backup_filename = backup_filename
-    )
+    ),
+    submitted_by = req$user_id,
+    hash_payload = list(operation = "backup_create")
   )
 
-  .svc_backup_job_response(res, result)
+  .svc_backup_job_response(res, "backup_create", result)
 }
 
 # ---- Backup Restore: POST /restore ----
 # Validates the filename (path-traversal + extension guard, existence),
-# guards against a concurrent restore for the same file, then submits a
+# refuses while any backup or restore is active, then submits a
 # backup_restore job whose executor always takes a pre-restore safety
 # backup before running the actual restore (BKUP-05).
 svc_backup_restore <- function(req, res) {
@@ -187,15 +214,9 @@ svc_backup_restore <- function(req, res) {
     ))
   }
 
-  # Check for duplicate restore job
-  dup_check <- check_duplicate_job("backup_restore", list(filename = filename))
-  if (dup_check$duplicate) {
-    res$status <- 409
-    return(list(
-      error = "RESTORE_IN_PROGRESS",
-      message = "A restore operation is already running for this backup",
-      existing_job_id = dup_check$existing_job_id
-    ))
+  active <- .svc_backup_active_job()
+  if (!is.null(active)) {
+    return(.svc_backup_busy_response(res, active$operation, active$job_id))
   }
 
   # No DB credential in the job payload (#535 P1-1): the durable handler
@@ -207,10 +228,12 @@ svc_backup_restore <- function(req, res) {
     params = list(
       restore_file = backup_path,
       backup_dir = "/backup"
-    )
+    ),
+    submitted_by = req$user_id,
+    hash_payload = list(operation = "backup_restore")
   )
 
-  .svc_backup_job_response(res, result)
+  .svc_backup_job_response(res, "backup_restore", result)
 }
 
 # ---- Backup Download: GET /download/<filename> ----

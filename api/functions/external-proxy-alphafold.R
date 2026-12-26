@@ -46,6 +46,7 @@ fetch_alphafold_structure <- function(gene_symbol) {
       if (!validate_gene_symbol(gene_symbol)) {
         return(list(
           error = TRUE,
+          status = 400L,
           source = "alphafold",
           message = paste("Invalid gene symbol format:", gene_symbol)
         ))
@@ -72,6 +73,7 @@ fetch_alphafold_structure <- function(gene_symbol) {
       if (isTRUE(uniprot_response$error)) {
         return(list(
           error = TRUE,
+          status = uniprot_response$status,
           source = "alphafold",
           message = paste("UniProt query failed:", uniprot_response$message)
         ))
@@ -107,6 +109,7 @@ fetch_alphafold_structure <- function(gene_symbol) {
       if (isTRUE(alphafold_response$error)) {
         return(list(
           error = TRUE,
+          status = alphafold_response$status,
           source = "alphafold",
           message = paste("AlphaFold query failed:", alphafold_response$message)
         ))

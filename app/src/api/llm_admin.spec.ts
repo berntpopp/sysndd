@@ -8,6 +8,7 @@ import { http, HttpResponse } from 'msw';
 import {
   getLlmConfig,
   updateLlmModel,
+  resetLlmModel,
   getLlmCacheStats,
   getLlmCacheSummaries,
   clearLlmCache,
@@ -15,7 +16,6 @@ import {
   getLlmLogs,
   validateLlmCacheEntry,
   getLlmPrompts,
-  updateLlmPrompt,
   type LlmConfig,
   type LlmCacheStats,
   type PaginatedCacheSummaries,
@@ -54,6 +54,17 @@ describe('api/llm — getLlmConfig', () => {
 
     const result = await getLlmConfig();
     expect(result.gemini_configured).toBe(true);
+  });
+});
+
+describe('api/llm — resetLlmModel', () => {
+  it('deletes the stored model and returns the one that applies', async () => {
+    server.use(
+      http.delete('/api/llm/config/model', () =>
+        HttpResponse.json({ success: true, message: 'Model reset', model: 'gemini-3.5-flash' })
+      )
+    );
+    expect((await resetLlmModel()).model).toBe('gemini-3.5-flash');
   });
 });
 
@@ -227,48 +238,5 @@ describe('api/llm — getLlmPrompts', () => {
     server.use(http.get('/api/llm/prompts', () => HttpResponse.json(ok)));
     const result = await getLlmPrompts();
     expect(result.functional_generation?.version).toBe('1.0');
-  });
-});
-
-describe('api/llm — updateLlmPrompt', () => {
-  it('PUTs the body and URL-encodes the type path param', async () => {
-    let receivedBody: unknown = null;
-    let observedPath: string | null = null;
-    server.use(
-      http.put('/api/llm/prompts/:type', async ({ request }) => {
-        observedPath = new URL(request.url).pathname;
-        receivedBody = await request.json();
-        return HttpResponse.json({
-          success: true,
-          message: 'OK',
-          type: 'functional_generation',
-          version: '1.1',
-        });
-      })
-    );
-
-    await updateLlmPrompt('functional_generation', {
-      template: 'new template',
-      version: '1.1',
-      description: 'updated',
-    });
-    expect(observedPath).toBe('/api/llm/prompts/functional_generation');
-    expect(receivedBody).toEqual({
-      template: 'new template',
-      version: '1.1',
-      description: 'updated',
-    });
-  });
-
-  it('throws AxiosError on 400 (missing template)', async () => {
-    server.use(
-      http.put('/api/llm/prompts/:type', () =>
-        HttpResponse.json({ error: 'MISSING_TEMPLATE' }, { status: 400 })
-      )
-    );
-
-    await expect(
-      updateLlmPrompt('functional_generation', { template: '', version: '1.0' })
-    ).rejects.toThrow();
   });
 });

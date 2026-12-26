@@ -121,6 +121,8 @@ build_statistics_sandbox <- function(service_file, pool_tables = list()) {
   env$generate_gene_news_tibble_mem <- function(n) {
     tibble::tibble(n_used = n)
   }
+  source_api_file("core/errors.R", local = FALSE, envir = env)
+  source_api_file("functions/filter-apply.R", local = FALSE, envir = env)
   source_api_file(service_file, local = FALSE, envir = env)
   env
 }
@@ -553,7 +555,7 @@ test_that("svc_statistics_admin_rereview_leaderboard returns expected fields and
   expect_equal(result$data$submitted_count, 1)
   expect_equal(result$data$approved_count, 1)
   expect_equal(result$meta$total_reviewers, 1)
-  expect_equal(result$meta$total_submitted, 2)
+  expect_equal(result$meta$total_submitted, 1) # one of the two assigned is submitted
   expect_equal(result$meta$total_approved, 1)
 })
 

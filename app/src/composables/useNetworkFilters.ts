@@ -11,7 +11,7 @@
  */
 
 import { ref, computed, type Ref, type ComputedRef } from 'vue';
-import type { Core } from 'cytoscape';
+import type { Core, NodeSingular } from 'cytoscape';
 import { CLUSTER_BOX_MARGIN } from './geneNetworkLayoutOptions';
 
 // Extend Cytoscape types with show/hide methods that exist at runtime
@@ -20,6 +20,11 @@ interface CytoscapeElementExtended {
   show(): void;
   hide(): void;
   visible(): boolean;
+}
+
+/** Cluster number of a gene; sub-clusters such as "1.2" belong to cluster 1. */
+function mainClusterNumber(cluster: number | string): number {
+  return typeof cluster === 'string' ? parseInt(cluster.split('.')[0], 10) : cluster;
 }
 
 /**
@@ -112,88 +117,71 @@ export function useNetworkFilters(): NetworkFiltersState {
   /**
    * Apply current filters to the Cytoscape instance
    *
-   * PERFORMANCE: Uses Cytoscape show()/hide() which is instant (<16ms)
-   * and preserves node positions (no re-layout needed).
+   * The wanted visibility is worked out from the node data first and then applied
+   * in one batch, touching only nodes whose state changes: every show()/hide()
+   * outside a batch restyles and notifies the renderer on its own, which takes
+   * hundreds of ms on the full network.
    *
-   * Handles compound nodes: cluster parent nodes are shown/hidden based on
-   * whether they have visible children.
+   * Edges are never switched: Cytoscape does not draw or report an edge as visible
+   * while one of its genes is hidden. Node positions are kept (no re-layout).
+   *
+   * Cluster nodes are shown while they have visible genes; plain cluster boxes
+   * (stored positions) are also sized to them, as compound parents do on their own.
    *
    * @param cy - Cytoscape instance to apply filters to
    */
   function applyFilters(cy: Core): void {
     if (!cy) return;
 
-    // First, show every hidden element; show() restyles each element it touches, so
-    // leave the visible ones (most of the graph) alone.
-    (cy.elements(':hidden') as unknown as CytoscapeElementExtended).show();
-
-    // Get gene nodes (non-parent nodes) and cluster parent nodes separately
-    const geneNodes = cy.nodes().filter((node) => !node.data('isClusterParent'));
-    const clusterParentNodes = cy.nodes().filter((node) => node.data('isClusterParent'));
-
-    // Filter gene nodes by category
-    geneNodes.forEach((node) => {
-      const category = node.data('category');
-      // Hide nodes with categories not in the included list
-      // Nodes without category default to visible (treat as Definitive)
-      if (category && !includedCategories.value.includes(category)) {
-        (node as unknown as CytoscapeElementExtended).hide();
-      }
-    });
-
-    // Filter gene nodes by cluster (only if not showing all clusters)
-    if (!showAllClusters.value && selectedClusters.value.size > 0) {
-      geneNodes.forEach((node) => {
-        const nodeExt = node as unknown as CytoscapeElementExtended;
-        if (!nodeExt.visible()) return; // Already hidden by category filter
-
-        const cluster = node.data('cluster');
-        // Parse cluster number (handles both number and string like "1.2")
-        const clusterNum =
-          typeof cluster === 'string' ? parseInt(cluster.split('.')[0], 10) : cluster;
-
-        if (!selectedClusters.value.has(clusterNum)) {
-          nodeExt.hide();
-        }
-      });
-    }
-
-    // Hide orphan edges (edges where source or target is hidden)
-    cy.edges().forEach((edge) => {
-      const source = edge.source() as unknown as CytoscapeElementExtended;
-      const target = edge.target() as unknown as CytoscapeElementExtended;
-      if (!source.visible() || !target.visible()) {
-        (edge as unknown as CytoscapeElementExtended).hide();
-      }
-    });
-
-    // Bounds [x1, y1, x2, y2] of each cluster's visible genes, keyed by cluster box id
+    const categories = new Set(includedCategories.value);
+    const clusters =
+      !showAllClusters.value && selectedClusters.value.size > 0 ? selectedClusters.value : null;
+    // Bounds [x1, y1, x2, y2] of each cluster's visible genes, keyed by cluster node id
     const visibleBounds = new Map<string, number[]>();
-    geneNodes.forEach((node) => {
-      if (!(node as unknown as CytoscapeElementExtended).visible()) return;
-      const cluster = node.data('cluster');
-      const clusterNum =
-        typeof cluster === 'string' ? parseInt(cluster.split('.')[0], 10) : cluster;
+    const clusterNodes: NodeSingular[] = [];
+    const changes: Array<[CytoscapeElementExtended, boolean]> = [];
+
+    const setVisible = (node: NodeSingular, wanted: boolean): void => {
+      const element = node as unknown as CytoscapeElementExtended;
+      if (element.visible() !== wanted) changes.push([element, wanted]);
+    };
+
+    cy.nodes().forEach((node) => {
+      const data = node.data();
+      if (data.isClusterParent) {
+        clusterNodes.push(node);
+        return;
+      }
+
+      const cluster = mainClusterNumber(data.cluster);
+      // Nodes without a category count as Definitive
+      const wanted =
+        (!data.category || categories.has(data.category)) && (!clusters || clusters.has(cluster));
+      setVisible(node, wanted);
+      if (!wanted) return;
+
       const { x, y } = node.position();
-      const r = (Number(node.data('size')) || 0) / 2 + CLUSTER_BOX_MARGIN;
-      const b = visibleBounds.get(`cluster-${clusterNum}`);
+      const r = (Number(data.size) || 0) / 2 + CLUSTER_BOX_MARGIN;
+      const b = visibleBounds.get(`cluster-${cluster}`);
       if (b) {
         b[0] = Math.min(b[0], x - r);
         b[1] = Math.min(b[1], y - r);
         b[2] = Math.max(b[2], x + r);
         b[3] = Math.max(b[3], y + r);
       } else {
-        visibleBounds.set(`cluster-${clusterNum}`, [x - r, y - r, x + r, y + r]);
+        visibleBounds.set(`cluster-${cluster}`, [x - r, y - r, x + r, y + r]);
       }
     });
+    clusterNodes.forEach((box) => setVisible(box, visibleBounds.has(box.id())));
 
-    // Hide clusters without visible genes; plain cluster boxes (stored positions) follow
-    // their visible genes as compound parents do on their own.
-    clusterParentNodes.forEach((box) => {
-      const b = visibleBounds.get(box.id());
-      if (!b) {
-        (box as unknown as CytoscapeElementExtended).hide();
-      } else if (box.data('boxWidth') !== undefined) {
+    cy.batch(() => {
+      for (const [element, wanted] of changes) {
+        if (wanted) element.show();
+        else element.hide();
+      }
+      for (const box of clusterNodes) {
+        const b = visibleBounds.get(box.id());
+        if (!b || box.data('boxWidth') === undefined) continue;
         box.position({ x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2 });
         box.data({ boxWidth: b[2] - b[0], boxHeight: b[3] - b[1] });
       }

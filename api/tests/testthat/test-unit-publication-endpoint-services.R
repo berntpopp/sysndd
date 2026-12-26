@@ -40,6 +40,9 @@ if (!exists("serializers")) {
 # --- dependency sourcing (pure/pagination helpers the services call) --------
 source_api_file("functions/logging-functions.R", local = FALSE)
 source_api_file("functions/pubtator-parser.R", local = FALSE)
+source_api_file("core/errors.R", local = FALSE)
+source_api_file("functions/filter-apply.R", local = FALSE)
+source_api_file("functions/filter-parser.R", local = FALSE)
 source_api_file("functions/response-helpers.R", local = FALSE)
 source_api_file("functions/response-fields-helpers.R", local = FALSE)
 source_api_file("functions/publication-endpoint-helpers.R", local = FALSE)
@@ -305,7 +308,7 @@ test_that("cache status reports remaining pages when partially cached", {
   )
   expect_true(out$cached)
   expect_equal(out$pages_remaining, 7)
-  expect_match(out$message, "Soft update will fetch 7 new pages")
+  expect_match(out$message, "up to 7 older pages")
 })
 
 test_that("cache status reports 'complete' when nothing remains", {
@@ -329,91 +332,17 @@ test_that("cache status reports 'complete' when nothing remains", {
 })
 
 # =============================================================================
-# svc_publication_pubtator_update
-# =============================================================================
-
-test_that("synchronous update reports failure when the updater returns NULL", {
-  res <- fake_res()
-  out <- svc_publication_pubtator_update(
-    list(), res, "epilepsy",
-    update_fn = function(...) NULL,
-    query_fn = function(sql, params = list()) data.frame()
-  )
-  expect_false(out$success)
-  expect_match(out$message, "No results found or error occurred")
-})
-
-test_that("synchronous update reports a fetched-pages message on a soft update", {
-  res <- fake_res()
-  query_fn <- function(sql, params = list()) {
-    if (grepl("queried_page_number FROM", sql)) return(data.frame(query_id = 1L, queried_page_number = 2L))
-    data.frame(queried_page_number = 5L, total_page_number = 10L)
-  }
-  out <- svc_publication_pubtator_update(
-    list(), res, "epilepsy", max_pages = 10, clear_old = FALSE,
-    update_fn = function(...) 42L,
-    query_fn = query_fn,
-    counts_fn = function(query_id) list(search_count = 30L, annotation_count = 90L)
-  )
-  expect_true(out$success)
-  expect_equal(out$update_type, "soft")
-  expect_false(out$cache_hit)
-  expect_equal(out$pages_fetched, 3)
-  expect_equal(out$publications_count, 30L)
-  expect_match(out$message, "Fetched 3 new pages")
-})
-
-test_that("synchronous update reports a cache-hit message when no new pages were fetched", {
-  res <- fake_res()
-  query_fn <- function(sql, params = list()) {
-    if (grepl("queried_page_number FROM", sql)) return(data.frame(query_id = 1L, queried_page_number = 5L))
-    data.frame(queried_page_number = 5L, total_page_number = 5L)
-  }
-  out <- svc_publication_pubtator_update(
-    list(), res, "epilepsy",
-    update_fn = function(...) 42L,
-    query_fn = query_fn,
-    counts_fn = function(query_id) list(search_count = 5L, annotation_count = 10L)
-  )
-  expect_true(out$cache_hit)
-  expect_match(out$message, "Cache hit")
-})
-
-test_that("synchronous update sets a 500 status and returns the error on failure", {
-  res <- fake_res()
-  out <- svc_publication_pubtator_update(
-    list(), res, "epilepsy",
-    update_fn = function(...) stop("upstream exploded"),
-    query_fn = function(sql, params = list()) data.frame()
-  )
-  expect_equal(res$status, 500)
-  expect_false(out$success)
-  expect_match(out$error, "upstream exploded")
-})
-
-# =============================================================================
 # svc_publication_pubtator_update_submit
 # =============================================================================
-
-test_that("async submit returns 503 + Retry-After on capacity exceeded", {
-  res <- fake_res()
-  out <- svc_publication_pubtator_update_submit(
-    list(), res, "epilepsy", 10L, FALSE, "hash123",
-    submit_fn = function(...) list(error = "CAPACITY_EXCEEDED", message = "queue full", retry_after = 42)
-  )
-  expect_equal(res$status, 503)
-  expect_equal(res$headers[["Retry-After"]], "42")
-  expect_equal(out$error, "CAPACITY_EXCEEDED")
-})
 
 test_that("async submit returns 202 with Location/Retry-After and the job body on success", {
   res <- fake_res()
   seen_args <- NULL
   out <- svc_publication_pubtator_update_submit(
     list(), res, "epilepsy", 10L, FALSE, "hash123",
-    submit_fn = function(operation, params) {
-      seen_args <<- list(operation = operation, params = params)
-      list(job_id = "job-abc", status = "accepted", estimated_seconds = 30)
+    submit_fn = function(job_type, request_payload, hash_payload, ...) {
+      seen_args <<- list(operation = job_type, params = request_payload, identity = hash_payload)
+      list(job = tibble::tibble(job_id = "job-abc", status = "queued"), duplicate = FALSE)
     }
   )
   expect_equal(res$status, 202)
@@ -430,6 +359,13 @@ test_that("async submit returns 202 with Location/Retry-After and the job body o
   expect_equal(seen_args$params$query, "epilepsy")
   expect_equal(seen_args$params$query_hash, "hash123")
   expect_null(seen_args$params$db_config)
+  # Exactly what the endpoint's duplicate check hashes; otherwise it never matches.
+  expect_equal(seen_args$identity, list(query_hash = "hash123", clear_old = FALSE))
+  endpoint <- readLines(file.path(get_api_dir(), "endpoints", "publication_endpoints.R"), warn = FALSE)
+  expect_match(
+    paste(endpoint, collapse = "\n"),
+    'check_duplicate_job\\("pubtator_update", list\\(\\s*query_hash = q_hash,\\s*clear_old = clear_old\\s*\\)\\)'
+  )
 })
 
 # =============================================================================
@@ -552,7 +488,7 @@ test_that("the endpoint shell delegates every mutation/status route to its named
   ep <- publication_endpoint_source()
   for (fn in c(
     "svc_publication_backfill_genes(", "svc_publication_pubtator_cache_status(",
-    "svc_publication_pubtator_update(", "svc_publication_pubtator_update_submit(",
+    "svc_publication_pubtator_update_submit(",
     "svc_publication_pubtator_clear_cache("
   )) {
     expect_true(grepl(fn, ep, fixed = TRUE), info = fn)
