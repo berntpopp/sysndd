@@ -63,6 +63,7 @@ fetch_uniprot_domains <- function(gene_symbol) {
   if (!validate_gene_symbol(gene_symbol)) {
     return(list(
       error = TRUE,
+      status = 400L,
       source = "uniprot",
       message = "Invalid gene symbol"
     ))

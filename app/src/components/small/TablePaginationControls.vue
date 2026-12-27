@@ -17,8 +17,8 @@
       />
     </BInputGroup>
 
-    <!-- Pagination: a 3-page window plus "Page x of y" so the position is always
-         stated; below sm only the active page number stays (see styles). A single
+    <!-- Pagination: a 3-page window (or just the moves a cursor allows) plus
+         "Page x of y" so the position is always stated; below sm only the active page number stays (see styles). A single
          page hides the buttons but keeps their height, so rows arriving after the
          count do not push the table down. The count sits left of the right-aligned
          buttons so its arrival does not move them. -->
@@ -38,7 +38,7 @@
         :per-page="localPerPage"
         size="sm"
         class="my-0"
-        limit="3"
+        :limit="cursorPaging ? 1 : 3"
         :aria-label="label"
         @update:model-value="handlePageUpdate"
       />
@@ -68,6 +68,12 @@ interface Props {
   label?: string;
   perPageLabel?: string;
   align?: 'start' | 'center' | 'end' | 'fill';
+  /**
+   * For tables on a cursor API, which can only go to the first, previous, next
+   * and last page: offer those four and no page numbers. The displayed page then
+   * follows `currentPage`, so it always names the rows on screen.
+   */
+  cursorPaging?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -78,6 +84,7 @@ const props = withDefaults(defineProps<Props>(), {
   label: 'Table pagination',
   perPageLabel: 'Items per page',
   align: 'end',
+  cursorPaging: false,
 });
 
 // Emits
@@ -102,21 +109,30 @@ watch(
   }
 );
 
+// The parent may only learn the page size (e.g. from the URL) after this mounts.
+watch(
+  () => props.initialPerPage,
+  (perPage) => {
+    localPerPage.value = perPage;
+  }
+);
+
 /**
  * Handle page update from BPagination
- * Always emit to parent - let parent decide if reload is needed
  */
 function handlePageUpdate(newPage: number) {
-  // Always update local state and emit - parent handles the logic
-  localCurrentPage.value = newPage;
+  // BPagination also asks for page 1 when the page size changes; that change has
+  // already been emitted.
+  if (newPage === localCurrentPage.value) return;
+  if (!props.cursorPaging) localCurrentPage.value = newPage;
   emit('page-change', newPage);
 }
 
 /**
  * Handle per-page update from BFormSelect
  */
-function handlePerPageUpdate(newPerPage: number | number[]) {
-  const perPage = Array.isArray(newPerPage) ? newPerPage[0] : newPerPage;
+function handlePerPageUpdate(selected: unknown) {
+  const perPage = Number(Array.isArray(selected) ? selected[0] : selected);
   if (!isNaN(perPage) && perPage !== localPerPage.value) {
     localPerPage.value = perPage;
     // Reset to page 1 when changing page size

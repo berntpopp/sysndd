@@ -2,14 +2,16 @@
 
 source_api_file("core/errors.R", local = FALSE)
 source_api_file("functions/response-helpers.R", local = FALSE)
+source_api_file("functions/curation-approval.R", local = FALSE)
+source_api_file("functions/curation-write-target.R", local = FALSE)
 source_api_file("functions/review-repository.R", local = FALSE)
 source_api_file("functions/publication-repository.R", local = FALSE)
 source_api_file("functions/phenotype-repository.R", local = FALSE)
 source_api_file("functions/ontology-repository.R", local = FALSE)
 
-test_that("review update and re-review marker use a supplied connection without nesting", {
+test_that("review update and re-review link use a supplied connection without nesting", {
   update_fn <- review_update
-  marker_fn <- review_update_re_review_status
+  marker_fn <- re_review_link_saved_row
   captured <- list()
 
   mockery::stub(update_fn, "db_with_transaction", function(...) {
@@ -25,7 +27,7 @@ test_that("review update and re-review marker use a supplied connection without 
   })
 
   expect_silent(update_fn(12L, list(synopsis = "updated"), conn = "caller-connection"))
-  expect_silent(marker_fn(4L, 12L, conn = "caller-connection"))
+  expect_silent(marker_fn("review", 4L, 12L, conn = "caller-connection"))
   expect_true(all(vapply(captured, identical, logical(1), "caller-connection")))
 })
 

@@ -66,8 +66,8 @@ export interface UserContributions {
 }
 
 export interface ApproveUserParams {
-  /** R coerces "TRUE"/"FALSE". */
-  status_approval?: boolean;
+  /** Required: the API refuses a request that does not say approve or reject. */
+  status_approval: boolean;
 }
 
 /**
@@ -83,8 +83,8 @@ export interface ApproveUserResponse {
   user_id: number;
   user_name?: string;
   email?: string;
-  email_sent?: boolean;
-  email_error?: string;
+  email_sent?: boolean | boolean[];
+  email_error?: string | string[];
 }
 
 export interface ChangeRoleParams {
@@ -118,6 +118,7 @@ export interface UserListRow {
  */
 export interface UpdateProfileRequest {
   email?: string;
+  /** `''` clears it. The route reads `null` as "not sent", so do not send that. */
   orcid?: string;
 }
 
@@ -164,13 +165,17 @@ export interface UpdateUserRequest {
     first_name?: string;
     family_name?: string;
     comment?: string;
-    orcid?: string;
+    /** `null` clears it; the column is unique, so '' must not be sent. */
+    orcid?: string | null;
     [key: string]: unknown;
   };
 }
 
 export interface UpdateUserResponse {
   message: string;
+  /** Present only when the update activated the account. */
+  email_sent?: boolean | boolean[];
+  email_error?: string | string[];
 }
 
 /**
@@ -179,6 +184,14 @@ export interface UpdateUserResponse {
 export interface BulkUserResponse {
   processed: number;
   message: string;
+}
+
+export interface BulkApproveUserResponse extends BulkUserResponse {
+  /**
+   * User names of approved accounts whose welcome mail could not be sent. New
+   * users among them have no known password until they request a reset.
+   */
+  email_failed: string[];
 }
 
 export interface BulkApproveRequest {
@@ -240,14 +253,14 @@ export async function getUserContributions(
  * Mirrors api/endpoints/user_endpoints.R:202 (handler `@put approval`).
  *
  * Curator+ only. `status_approval=true` approves and sends a welcome
- * email; `false` (or omitted) rejects + deletes the user.
+ * email; `false` rejects + deletes the user.
  *
- * Throws AxiosError on non-2xx (409 if user does not exist or is already
- * active).
+ * Throws AxiosError on non-2xx (400 without `status_approval`, 409 if user does
+ * not exist or is already active).
  */
 export async function approveUser(
   user_id: number | string,
-  params: ApproveUserParams = {},
+  params: ApproveUserParams,
   config?: AxiosRequestConfig
 ): Promise<ApproveUserResponse> {
   return apiClient.put<ApproveUserResponse>('/api/user/approval', undefined, {
@@ -416,8 +429,8 @@ export async function updateUser(
 export async function bulkApproveUsers(
   body: BulkApproveRequest,
   config?: AxiosRequestConfig
-): Promise<BulkUserResponse> {
-  return apiClient.post<BulkUserResponse, BulkApproveRequest>(
+): Promise<BulkApproveUserResponse> {
+  return apiClient.post<BulkApproveUserResponse, BulkApproveRequest>(
     '/api/user/bulk_approve',
     body,
     config

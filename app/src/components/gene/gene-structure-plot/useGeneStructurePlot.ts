@@ -20,7 +20,7 @@ import type {
   GeneStructurePlotLayout,
 } from './gene-structure-context';
 import { downloadPngFrom, downloadSvgFrom } from './gene-structure-export';
-import { renderGeneStructure, resetZoom as resetZoomFn } from './gene-structure-render';
+import { renderGeneStructure, renderVariantLayer, resetZoom } from './gene-structure-render';
 
 /**
  * Options for the useGeneStructurePlot composable.
@@ -45,8 +45,10 @@ export interface GeneStructurePlotState {
   isInitialized: Ref<boolean>;
   /** Current zoom domain (genomic range), null at full gene view */
   zoomDomain: Ref<[number, number] | null>;
-  /** Render/update the plot from the latest inputs */
+  /** Render the whole plot from the latest inputs */
   render: () => void;
+  /** Redraw only the variant markers from the latest inputs */
+  renderVariants: () => void;
   /** Reset zoom to the full gene view */
   resetZoom: () => void;
   /** Download the plot as an SVG file */
@@ -57,9 +59,7 @@ export interface GeneStructurePlotState {
   cleanup: () => void;
 }
 
-export function useGeneStructurePlot(
-  options: UseGeneStructurePlotOptions
-): GeneStructurePlotState {
+export function useGeneStructurePlot(options: UseGeneStructurePlotOptions): GeneStructurePlotState {
   const isInitialized = ref(false);
   const zoomDomain = ref<[number, number] | null>(null);
 
@@ -69,6 +69,7 @@ export function useGeneStructurePlot(
   const ctx: GeneStructureContext = {
     svg: null,
     mainGroup: null,
+    variantGroup: null,
     tooltipDiv: null,
     brush: null,
     xScale: null,
@@ -90,9 +91,9 @@ export function useGeneStructurePlot(
     renderGeneStructure(ctx, render);
   };
 
-  const resetZoom = (): void => {
+  const renderVariants = (): void => {
     ctx.inputs = options.getInputs();
-    resetZoomFn(ctx, render);
+    renderVariantLayer(ctx);
   };
 
   const cleanup = (): void => {
@@ -100,6 +101,8 @@ export function useGeneStructurePlot(
       ctx.svg.selectAll('*').remove();
       ctx.svg.remove();
       ctx.svg = null;
+      ctx.mainGroup = null;
+      ctx.variantGroup = null;
     }
     if (ctx.tooltipDiv) {
       ctx.tooltipDiv.remove();
@@ -112,7 +115,8 @@ export function useGeneStructurePlot(
     isInitialized,
     zoomDomain,
     render,
-    resetZoom,
+    renderVariants,
+    resetZoom: () => resetZoom(ctx, render),
     downloadSVG: () => downloadSvgFrom(ctx),
     downloadPNG: () => downloadPngFrom(ctx),
     cleanup,

@@ -125,3 +125,41 @@ test_that("pagination metadata structure is correct", {
   expect_type(pagination$total_count, "double")
   expect_type(pagination$has_more, "logical")
 })
+
+# The real paging helper, loaded from the endpoint file without its Plumber routes.
+load_cluster_paginator <- function() {
+  exprs <- parse(file.path(get_api_dir(), "endpoints", "analysis_endpoints.R"))
+  is_paginator <- vapply(exprs, function(e) {
+    is.call(e) && identical(e[[1]], as.name("<-")) &&
+      identical(e[[2]], as.name("analysis_paginate_snapshot_clusters"))
+  }, logical(1))
+  env <- new.env(parent = globalenv())
+  eval(exprs[is_paginator][[1]], envir = env)
+  env$analysis_paginate_snapshot_clusters
+}
+
+cluster_page_body <- function(ids) {
+  list(
+    categories = list(),
+    clusters = tibble::tibble(cluster = as.character(ids), hash_filter = paste0("hash_", ids)),
+    meta = list(algorithm = "leiden")
+  )
+}
+
+test_that("cluster pages follow the numeric cluster order", {
+  paginate <- load_cluster_paginator()
+  body <- cluster_page_body(sample(1:12))
+  first <- paginate(body, "", 5L, res = new.env())
+  expect_identical(as.character(first$clusters$cluster), as.character(1:5))
+  second <- paginate(body, first$pagination$next_cursor, 5L, res = new.env())
+  expect_identical(as.character(second$clusters$cluster), as.character(6:10))
+})
+
+test_that("a cursor of another clustering is rejected instead of restarting at page one", {
+  paginate <- load_cluster_paginator()
+  res <- new.env()
+  out <- paginate(cluster_page_body(1:12), "hash_from_an_older_snapshot", 5L, res = res)
+  expect_identical(res$status, 400L)
+  expect_identical(out$code, "invalid_page_cursor")
+  expect_null(out$clusters)
+})

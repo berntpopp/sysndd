@@ -66,6 +66,15 @@ describe('useUrlParsing', () => {
       expect(result).toBe('');
     });
 
+    it('filters out blank content', () => {
+      const { filterObjToStr } = useUrlParsing();
+      const field = (content: string | string[]) => ({ content, operator: 'any', join_char: ',' });
+      expect(filterObjToStr({ any: field('  '), symbol: field([' ', '']) })).toBe('');
+      expect(filterObjToStr({ any: field(' '), symbol: field([' ', 'x']) })).toBe(
+        'any(symbol, ,x)'
+      );
+    });
+
     it('filters out "null" string content', () => {
       const { filterObjToStr } = useUrlParsing();
 
@@ -365,6 +374,102 @@ describe('useUrlParsing', () => {
       const result = filterStrToObj(str, standard);
 
       expect(result.categories.content).toEqual(['1', '2', '3']);
+    });
+
+    it.each([
+      ['parentheses', 'Epilepsy (early onset)'],
+      ['a comma', 'deafness, autosomal recessive'],
+      ['a comma without a space', '10,000'],
+      ['an unbalanced parenthesis', 'del(5'],
+      ['a closing parenthesis', 'q13)'],
+      ['text that looks like the next clause', 'a),contains(symbol,b'],
+      ['a leading quote', "'quoted' text"],
+      ['an apostrophe', "Rett's syndrome"],
+      ['an apostrophe in front of a parenthesis', "a'),b"],
+    ])('keeps a search text with %s', (_label, text) => {
+      const { filterObjToStr, filterStrToObj } = useUrlParsing();
+      const empty = {
+        any: { content: null, operator: 'contains', join_char: null },
+        symbol: { content: null, operator: 'contains', join_char: null },
+      };
+      const filter = {
+        any: { content: text, operator: 'contains', join_char: null },
+        symbol: { content: 'ARID', operator: 'contains', join_char: null },
+      };
+
+      const str = filterObjToStr(filter);
+
+      expect(filterStrToObj(str, empty)).toEqual(filter);
+      // The same text in the last clause, where the string ends right after it.
+      const last = { symbol: filter.symbol, any: filter.any };
+      expect(filterStrToObj(filterObjToStr(last), empty)).toEqual(filter);
+    });
+
+    it('keeps list values that contain commas', () => {
+      const { filterObjToStr, filterStrToObj } = useUrlParsing();
+      const filter = {
+        inheritance: {
+          content: ['X-linked, dominant', 'a,b', "patients',and", 'c'],
+          operator: 'any',
+          join_char: ',',
+        },
+      };
+
+      const str = filterObjToStr(filter);
+
+      expect(str).toBe("any(inheritance,'X-linked, dominant','a,b','patients'',and',c)");
+      expect(filterStrToObj(str, {})).toEqual(filter);
+    });
+  });
+
+  describe('quotes next to a comma or bracket', () => {
+    it.each(["a'),b", "a'),equals(b,c", "a',b", "'a'", "it''s", "a')", "'", "''"])(
+      'keeps the text %j',
+      (text) => {
+        const { filterObjToStr, filterStrToObj } = useUrlParsing();
+        const filter = {
+          any: { content: text, operator: 'contains', join_char: null },
+          symbol: { content: 'ARID1B', operator: 'contains', join_char: null },
+        };
+        const empty = {
+          any: { content: null, operator: 'contains', join_char: null },
+          symbol: { content: null, operator: 'contains', join_char: null },
+        };
+        expect(filterStrToObj(filterObjToStr(filter), empty)).toEqual(filter);
+      }
+    );
+
+    it("writes a'),b and the list value patients', and with doubled quotes", () => {
+      const { filterObjToStr, filterStrToObj } = useUrlParsing();
+      const text = { x: { content: "a'),b", operator: 'contains', join_char: null } };
+      expect(filterObjToStr(text)).toBe("contains(x,'a''),b')");
+
+      const list = { x: { content: ["patients', and", "a',b"], operator: 'any', join_char: ',' } };
+      expect(filterObjToStr(list)).toBe("any(x,'patients'', and','a'',b')");
+      expect(filterStrToObj(filterObjToStr(list), {})).toEqual(list);
+    });
+
+    it('reads a long text without a closing quote in linear time', () => {
+      const { filterStrToObj } = useUrlParsing();
+      const start = performance.now();
+      filterStrToObj(`contains(x,'${"''a".repeat(5000)}`, {});
+      expect(performance.now() - start).toBeLessThan(1000);
+    });
+  });
+
+  describe('links written by hand or by older versions', () => {
+    it('reads unquoted list labels that contain a comma and a space', () => {
+      const { filterStrToObj } = useUrlParsing();
+      expect(filterStrToObj('any(term,X-linked, dominant,c)', {}).term.content).toEqual([
+        'X-linked, dominant',
+        'c',
+      ]);
+    });
+
+    it('ignores groups, which have no single column', () => {
+      const { filterStrToObj } = useUrlParsing();
+      const standard = { symbol: { content: null, operator: 'contains', join_char: null } };
+      expect(filterStrToObj('or(equals(symbol,A),equals(symbol,B))', standard)).toEqual(standard);
     });
   });
 });

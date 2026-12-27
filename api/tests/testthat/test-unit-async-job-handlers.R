@@ -238,6 +238,8 @@ test_that("registry entries have the exact expected cancel_mode", {
 
 test_that("registry entries have the exact expected after_success hook", {
   noop_job_types <- c(
+    # Public job types: a follow-up here would let a visitor start LLM generation.
+    "clustering", "phenotype_clustering",
     "ontology_update", "hgnc_update", "comparisons_update", "pubtator_update",
     "pubtator_enrichment_refresh", "pubtatornidd_nightly",
     "disease_ontology_mapping_refresh", "nddscore_import", "llm_generation",
@@ -250,16 +252,6 @@ test_that("registry entries have the exact expected after_success hook", {
     expect_identical(
       async_job_handler_registry[[job_type]]$after_success,
       .async_job_after_success_noop,
-      info = job_type
-    )
-  }
-
-  # clustering / phenotype_clustering chain LLM generation via a custom closure,
-  # not the noop.
-  for (job_type in c("clustering", "phenotype_clustering")) {
-    expect_true(is.function(async_job_handler_registry[[job_type]]$after_success), info = job_type)
-    expect_false(
-      identical(async_job_handler_registry[[job_type]]$after_success, .async_job_after_success_noop),
       info = job_type
     )
   }

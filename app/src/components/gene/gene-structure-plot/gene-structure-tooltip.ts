@@ -4,12 +4,15 @@
  * Tooltip show/hide/lock + positioning functions for the D3 gene-structure
  * plot. Each function takes the shared GeneStructureContext and reads/mutates
  * `ctx.<prop>` directly to preserve the original closure semantics.
+ *
+ * Tooltips are built as HTML strings: escape every value that comes from a provider.
  */
 
-import type { ClassifiedExon } from '@/types/ensembl';
+import type { ClassifiedExon, ExonType } from '@/types/ensembl';
 import { formatGenomicCoordinate } from '@/types/ensembl';
 import { PATHOGENICITY_COLORS } from '@/types/protein';
-import type { GenomicVariant } from '../GenomicVisualizationTabs.vue';
+import { escapeHtml } from '@/utils/escapeHtml';
+import type { GenomicVariant } from '../genomicVisualizationData';
 import type { AggregatedGenomicVariant, GeneStructureContext } from './gene-structure-context';
 
 export type TooltipTriggerEvent = MouseEvent | KeyboardEvent;
@@ -32,6 +35,20 @@ export function hideTooltip(ctx: GeneStructureContext): void {
   ctx.tooltipDiv.style('opacity', 0);
 }
 
+const EXON_TYPE_LABELS: Record<ExonType, string> = {
+  coding: 'Coding exon',
+  '5_utr': "5' UTR",
+  '3_utr': "3' UTR",
+  unknown: 'No coding region reported',
+};
+
+function exonTypeLabel(exon: ClassifiedExon): string {
+  const { codingPart } = exon;
+  const partial =
+    codingPart !== null && (codingPart.start > exon.start || codingPart.end < exon.end);
+  return partial ? 'Coding exon, partly UTR' : EXON_TYPE_LABELS[exon.type];
+}
+
 /**
  * Show exon tooltip
  */
@@ -40,17 +57,13 @@ export function showExonTooltip(
   event: MouseEvent,
   exon: ClassifiedExon
 ): void {
-  if (!ctx.tooltipDiv || !ctx.container.value) return;
-
-  const typeLabel =
-    exon.type === 'coding' ? 'Coding exon' : exon.type === '5_utr' ? "5' UTR" : "3' UTR";
-  const exonSize = exon.end - exon.start;
+  if (!ctx.tooltipDiv || !ctx.container.value || ctx.isTooltipLocked) return;
 
   const html = `
     <div style="font-weight: bold; margin-bottom: 4px;">Exon ${exon.exonNumber}</div>
-    <div style="color: #ccc; margin-bottom: 4px;">${typeLabel}</div>
+    <div style="color: #ccc; margin-bottom: 4px;">${exonTypeLabel(exon)}</div>
     <div style="color: #aaa; font-size: 11px;">
-      Size: ${formatGenomicCoordinate(exonSize)}
+      Size: ${formatGenomicCoordinate(exon.end - exon.start + 1)}
     </div>
     <div style="color: #aaa; font-size: 11px;">
       ${exon.start.toLocaleString()} - ${exon.end.toLocaleString()}
@@ -89,7 +102,7 @@ export function showVariantTooltip(
   const clinvarLink =
     locked && variant.clinvarId
       ? `<div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #444;">
-         <a href="https://www.ncbi.nlm.nih.gov/clinvar/variation/${variant.clinvarId}/"
+         <a href="https://www.ncbi.nlm.nih.gov/clinvar/variation/${encodeURIComponent(variant.clinvarId)}/"
             target="_blank"
             rel="noopener noreferrer"
             style="color: #6ea8fe; text-decoration: none;">
@@ -103,14 +116,17 @@ export function showVariantTooltip(
     ? '<div style="margin-top: 6px; font-size: 10px; color: #888;">Click elsewhere to dismiss</div>'
     : '<div style="margin-top: 6px; font-size: 10px; color: #888;">Click to pin</div>';
 
+  const positionNote =
+    variant.positionSource === 'estimated' ? ' (estimated from the variant name)' : '';
+
   const html = `
-    <div style="font-weight: bold; margin-bottom: 4px;">${variant.proteinHGVS}</div>
-    <div style="color: #ccc;">${variant.codingHGVS}</div>
-    <div style="${colorStyle} margin-top: 4px;">${variant.classification}</div>
+    <div style="font-weight: bold; margin-bottom: 4px;">${escapeHtml(variant.proteinHGVS)}</div>
+    <div style="color: #ccc;">${escapeHtml(variant.codingHGVS)}</div>
+    <div style="${colorStyle} margin-top: 4px;">${escapeHtml(variant.classification)}</div>
     <div style="margin-top: 4px;">Review: ${starsDisplay}</div>
-    <div style="color: #aaa; font-size: 11px;">${variant.reviewStatus}</div>
+    <div style="color: #aaa; font-size: 11px;">${escapeHtml(variant.reviewStatus)}</div>
     <div style="margin-top: 4px; color: #aaa; font-size: 11px;">
-      Genomic pos: ${variant.genomicPosition.toLocaleString()}
+      Genomic pos: ${variant.genomicPosition.toLocaleString()}${positionNote}
     </div>
     ${clinvarLink}
     ${dismissHint}
@@ -127,7 +143,14 @@ export function showAggregatedTooltip(
   event: MouseEvent,
   agg: AggregatedGenomicVariant
 ): void {
-  if (!ctx.tooltipDiv || !ctx.container.value) return;
+  if (!ctx.tooltipDiv || !ctx.container.value || ctx.isTooltipLocked) return;
+
+  const [first, last] = agg.positionRange;
+  const positionLabel =
+    first === last
+      ? `Genomic pos: ${first.toLocaleString()}`
+      : `Genomic range: ${first.toLocaleString()} - ${last.toLocaleString()}`;
+  const estimatedCount = agg.variants.filter((v) => v.positionSource === 'estimated').length;
 
   // Build classification breakdown. Every non-zero class is listed: there are
   // now seven possible display classes (Conflicting and other included), so a
@@ -142,9 +165,9 @@ export function showAggregatedTooltip(
     .join('');
 
   const html = `
-    <div style="font-weight: bold; margin-bottom: 4px;">${agg.count} variants at this position</div>
+    <div style="font-weight: bold; margin-bottom: 4px;">${agg.count} variant${agg.count === 1 ? '' : 's'} in this region</div>
     <div style="color: #aaa; font-size: 11px; margin-bottom: 4px;">
-      Genomic pos: ${agg.genomicPosition.toLocaleString()}
+      ${positionLabel}${estimatedCount > 0 ? ` (${estimatedCount} estimated)` : ''}
     </div>
     <div style="margin-top: 4px; border-top: 1px solid #444; padding-top: 4px;">
       ${classificationLines}

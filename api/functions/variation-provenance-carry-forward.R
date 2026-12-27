@@ -50,6 +50,10 @@
 
 #' Copy the evidence rows attached to one assertion onto another assertion
 #'
+#' Every column is copied, including `origin_review_id` and `created_at`: the copy
+#' records the same evidence, so it must not look newer than it is or lose the
+#' review it was imported into.
+#'
 #' Idempotent via the destination's own UNIQUE key (assertion_id, source_key,
 #' batch_id): a pre-existing destination row is left untouched, not duplicated.
 #'
@@ -57,7 +61,8 @@
 .variation_provenance_carry_forward_evidence <- function(old_assertion_id, new_assertion_id, conn) {
   evidence <- db_execute_query(
     "SELECT source_type, source_key, batch_id, source_version,
-            evidence_summary, evidence_strength, evidence_json
+            evidence_summary, evidence_strength, evidence_json,
+            origin_review_id, created_at
        FROM variation_ontology_evidence
       WHERE assertion_id = ?",
     list(old_assertion_id),
@@ -85,8 +90,9 @@
     db_execute_statement(
       "INSERT INTO variation_ontology_evidence
          (assertion_id, source_type, source_key, batch_id, source_version,
-          evidence_summary, evidence_strength, evidence_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          evidence_summary, evidence_strength, evidence_json,
+          origin_review_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       list(
         new_assertion_id,
         evidence$source_type[[index]],
@@ -95,7 +101,9 @@
         evidence$source_version[[index]],
         evidence$evidence_summary[[index]],
         evidence$evidence_strength[[index]],
-        evidence$evidence_json[[index]]
+        evidence$evidence_json[[index]],
+        evidence$origin_review_id[[index]],
+        evidence$created_at[[index]]
       ),
       conn = conn
     )

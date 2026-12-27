@@ -37,7 +37,6 @@
           </div>
           <NetworkVisualization
             ref="networkVisualization"
-            @cluster-selected="handleClusterSelected"
             @clusters-changed="handleClustersChanged"
             @network-ready="handleNetworkReady"
             @node-hover="handleNetworkNodeHover"
@@ -170,24 +169,12 @@ export default {
         term_enrichment: [],
       },
 
-      /* --------------------------------------
-       * Clustering logic
-       * ------------------------------------ */
-      selectOptions: [{ value: 'clusters', text: 'Clusters' }],
-      selectType: 'clusters',
       activeParentCluster: 1,
-      activeSubCluster: 1,
 
       loading: true,
       // Snapshot still building (503 snapshot_missing) — render a friendly
       // "being prepared" panel rather than a raw error toast (#440).
       isPreparing: false,
-      loadingStage: 'initializing', // 'initializing' | 'submitting' | 'processing' | 'loading_data'
-      loadingProgress: 0,
-      estimatedSeconds: 15,
-      jobId: null,
-      algorithm: 'leiden',
-      algorithmOptions: [{ value: 'leiden', text: 'Leiden' }],
 
       // Resizable pane size (percentage)
       leftPaneSize: 42,
@@ -219,13 +206,6 @@ export default {
       },
     },
 
-    /**
-     * Whether we're showing combined data from multiple clusters
-     */
-    isShowingCombinedData() {
-      return this.showAllClustersInTable || this.displayedClusters.length > 1;
-    },
-
     firstAvailableCluster() {
       const firstCluster = this.itemsCluster?.[0]?.cluster;
       return firstCluster == null ? null : Number(firstCluster);
@@ -250,12 +230,7 @@ export default {
   },
   watch: {
     activeParentCluster() {
-      if (this.selectType === 'clusters') {
-        this.setActiveCluster();
-      }
-    },
-    selectType() {
-      this.resetCluster();
+      this.setActiveCluster();
     },
   },
   mounted() {
@@ -273,15 +248,6 @@ export default {
     },
 
     async loadClusterData() {
-      await this.loadClusterDataSync();
-    },
-
-    /**
-     * Fallback: Synchronous data loading (for when async fails)
-     */
-    async loadClusterDataSync() {
-      this.loadingStage = 'loading_data';
-      this.loadingProgress = 50;
       this.isPreparing = false;
 
       try {
@@ -326,28 +292,6 @@ export default {
       this.loadClusterData();
     },
 
-    /**
-     * Reload with different algorithm
-     * Note: v-model already updates this.algorithm before @change fires,
-     * so we just trigger a reload with the current (already updated) algorithm
-     */
-    async reloadWithAlgorithm() {
-      // Set loading first - Vue will hide D3 container and show loading spinner
-      this.loading = true;
-      this.loadingProgress = 0;
-      this.loadingStage = 'loading_data';
-      this.clusterTableLoadStarted = true;
-
-      // Wait for Vue to swap from D3 container to loading spinner
-      await this.$nextTick();
-
-      // v-model already updated this.algorithm, and :key="'graph-' + algorithm"
-      // will force container recreation when loading finishes
-
-      // Load new data with updated algorithm
-      await this.loadClusterData();
-    },
-
     setActiveCluster() {
       // Handle "All Clusters" mode - combine data from all clusters
       if (this.showAllClustersInTable) {
@@ -364,21 +308,9 @@ export default {
       this.selectedCluster = clusterRowsWithNumber(match, clusterNum);
     },
 
-    resetCluster() {
-      this.activeParentCluster = 1;
-      this.activeSubCluster = 1;
-      this.setActiveCluster();
-    },
-
     /* --------------------------------------
      * Network visualization event handlers
      * ------------------------------------ */
-    handleClusterSelected(hgncId) {
-      // Handle node click from NetworkVisualization
-      // This can be used for table synchronization or other interactions
-      console.log('Gene selected from network:', hgncId);
-    },
-
     /**
      * Handle the `select-cluster` emit from FunctionalClusterSummaryPanel's
      * "select a cluster" cue button. Cluster selection stays owned here
@@ -422,8 +354,6 @@ export default {
      * Updates the table to show data for selected cluster(s)
      */
     handleClustersChanged(clusters, showAll) {
-      console.log('Clusters changed:', clusters, 'showAll:', showAll);
-
       // Track which clusters are displayed for the label
       this.displayedClusters = [...clusters];
       this.showAllClustersInTable = showAll || clusters.length === 0;

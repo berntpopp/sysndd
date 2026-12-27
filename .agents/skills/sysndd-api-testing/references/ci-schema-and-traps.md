@@ -10,11 +10,22 @@ container but an EMPTY one, so all 28 files used to SKIP — silently and
 permanently, which is how the entity-rename suite stayed dormant long enough to
 hide two production defects (#638). `api/scripts/ci-load-test-schema.R` now
 applies the project's own migrations before the test step in all three R jobs.
-It is not a mock: the same 51 migrations the API runs at startup, on the same
-`mysql:8.4.8` image, verified as the unprivileged service user under MySQL 8.4's
+It is not a mock: the same migrations the API runs at startup, on the same
+MySQL image as production, verified as the unprivileged service user under MySQL 8.4's
 **default** `sql_mode` — a GitHub Actions service container cannot override the
 server command line. It is idempotent and fails loudly rather than letting a
 half-loaded database report a wall of skips as success.
+
+When a change touches migrations, the job also runs
+`api/scripts/ci-check-migration-rerun.R` as `root`: it stops every migration
+after each statement in scratch databases, starts it again, and compares the
+resulting schema and row counts.
+
+**The summary check.** `scripts/ci-summary.sh` decides about "CI Success". It
+accepts a skipped job only when the event and the path filters did not ask for
+it. If you add a job or change an `if:` in `ci.yml`, change the script too;
+`scripts/tests/test-ci-summary.sh` compares both. Do not put a check into the
+`changes` job: when it fails, GitHub skips every job that needs it.
 
 Locally, `make test-db-schema` runs the same script against `config.yml`'s
 `sysndd_db_test`. If it reports far fewer tables than expected, `schema_version`

@@ -51,9 +51,9 @@ describe('extractApiErrorMessage', () => {
     ).toBe('Column not allowed: foo');
 
     // title is used when detail is absent.
-    expect(
-      extractApiErrorMessage({ response: { data: { title: 'Not Found' } } }, fallback)
-    ).toBe('Not Found');
+    expect(extractApiErrorMessage({ response: { data: { title: 'Not Found' } } }, fallback)).toBe(
+      'Not Found'
+    );
   });
 
   it('returns the first string from array-shaped message and error values', () => {
@@ -83,4 +83,22 @@ describe('extractApiErrorMessage', () => {
       )
     ).toBe('missing');
   });
+
+  it.each(['Please provide valid registration data.', ['Please provide valid registration data.']])(
+    'uses a short plain-text body (%j)',
+    (data) => {
+      const error = { message: 'Request failed with status code 404', response: { data } };
+      expect(extractApiErrorMessage(error, fallback)).toBe(
+        'Please provide valid registration data.'
+      );
+    }
+  );
+
+  it.each(['', '  ', '<html><body>502 Bad Gateway</body></html>', 'x'.repeat(301)])(
+    'does not show a body that is no message (%#)',
+    (data) => {
+      const error = { message: 'Request failed', response: { data } };
+      expect(extractApiErrorMessage(error, fallback)).toBe('Request failed');
+    }
+  );
 });

@@ -16,6 +16,7 @@ library(dplyr)
 library(tibble)
 
 # helper-paths.R (auto-loaded by setup.R) provides source_api_file().
+source_api_file("functions/external-proxy-functions.R", local = FALSE)
 source_api_file("functions/hpo-functions.R", local = FALSE)
 source_api_file("functions/comparisons-omim.R", local = FALSE)
 

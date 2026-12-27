@@ -74,6 +74,7 @@ import * as d3 from 'd3';
 
 // Typed API client (W5)
 import { getPhenotypeCorrelation } from '@/api/phenotype';
+import { escapeHtml } from '@/utils/escapeHtml';
 import { phenotypeCorrelationLink } from './correlogramLinks';
 
 /**
@@ -249,7 +250,7 @@ export default {
             `
             <strong>R: ${Number(d.value).toFixed(3)}</strong><br>
             <em>${interpretation}</em><br>
-            <small>${d.x} &amp; ${d.y}</small>
+            <small>${escapeHtml(d.x)} &amp; ${escapeHtml(d.y)}</small>
           `
           )
           .style('left', `${event.layerX + 20}px`)

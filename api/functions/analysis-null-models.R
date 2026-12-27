@@ -1,17 +1,23 @@
 # functions/analysis-null-models.R
 #
-# Shared null-calibrated separation statistics for cluster validation.
-# Worker/heavy-path only — never invoked on a public request. Deterministic
-# (every null is seeded).
+# Null-model statistics for cluster validation. Worker/heavy-path only — never
+# invoked on a public request. Deterministic (every null is seeded).
 #
-# The two analysis axes report a common, unit-free footing so the served
-# "function modular / phenotype continuum" contrast is like-for-like instead of
-# silhouette-vs-modularity apples-to-oranges (#511):
 #   - graph  -> modularity z-score vs a degree-preserving configuration-model null
 #   - points -> silhouette  z-score vs a label-permutation null
 # plus a representation-agnostic dip test of unimodality (continuum vs discrete),
-# and a kNN-graph builder so the SAME index (modularity z) is available on the
-# phenotype MCA embedding as well as on the functional graph.
+# and a kNN-graph builder that puts the phenotype MCA embedding on a graph.
+#
+# WHAT EACH Z CAN AND CANNOT SAY. A z only tests for structure when the null
+# repeats the optimisation the observed partition went through:
+#   - functional modularity z (`recluster` supplied): every null graph is
+#     re-clustered. A high z means more modular than chance.
+#   - phenotype silhouette z and shared modularity z: the null keeps or shuffles
+#     the FITTED labels and never re-clusters. k-means labels beat shuffled labels
+#     by a wide margin even on pure noise (z around 50 on Gaussian data), so a high
+#     z, or a small p, is NOT evidence that clusters exist, and neither is
+#     comparable with the functional z. The mean silhouette, its band and the dip
+#     test are the phenotype signals to read.
 #
 # Refs: Guimera, Sales-Pardo & Amaral 2004 (modularity of random graphs);
 # Miyauchi & Kawase 2016 (Z-modularity); Newman & Girvan 2004 (modularity);
@@ -108,7 +114,12 @@ modularity_null_zscore <- function(graph, membership, weights,
   )
 }
 
-#' Label-permutation silhouette z-score (preserves cluster sizes).
+#' Label-shuffle silhouette z-score (preserves cluster sizes).
+#'
+#' Describes the labels, not the data: the shuffled labels are not re-optimised, so
+#' any clustering algorithm scores high here, with or without real clusters. Report
+#' it as a label-shuffle statistic and never quote `p_empirical` as evidence of
+#' structure (see the file header).
 #'
 #' @param coords numeric matrix (rows = objects).
 #' @param membership integer/factor membership aligned to rows of coords.
@@ -172,6 +183,11 @@ dip_unimodality <- function(dist_vector) {
 #' index can be reported on both axes (#511, Strategy 1). Local bandwidth = the
 #' distance to each node's k-th neighbour (self-tuning; von Luxburg 2007).
 #'
+#' A node is never its own neighbour, and every node exactly as far away as the
+#' k-th neighbour counts as one. Entities with identical phenotype profiles sit at
+#' distance 0 from each other, so picking k of them by row position would make the
+#' graph depend on row order and leave most of a duplicate group isolated.
+#'
 #' @param coords numeric matrix (rows = objects; rownames become node names).
 #' @param k neighbours per node (default 15).
 #' @param mutual keep an edge only when both endpoints list each other (default TRUE).
@@ -186,13 +202,11 @@ knn_similarity_graph <- function(coords, k = 15L, mutual = TRUE) {
     return(g)
   }
   dm <- as.matrix(stats::dist(coords))
-  sigma <- apply(dm, 1, function(r) sort(r)[k + 1L])       # local bandwidth = dist to k-th nn
+  diag(dm) <- Inf                                          # never its own neighbour
+  sigma <- apply(dm, 1, function(r) sort(r, partial = k)[k]) # local bandwidth = dist to k-th nn
+  # Row i keeps every node within sigma[i] (a vector recycles down the columns).
+  adj <- (dm <= sigma) * 1
   sigma[!is.finite(sigma) | sigma == 0] <- .Machine$double.eps
-  adj <- matrix(0, n, n)
-  for (i in seq_len(n)) {
-    nn <- order(dm[i, ])[2:(k + 1L)]
-    adj[i, nn] <- 1
-  }
   keep <- if (isTRUE(mutual)) (adj * t(adj)) else pmax(adj, t(adj))
   w <- exp(-(dm^2) / (sigma %o% sigma))
   w[keep == 0] <- 0

@@ -144,7 +144,7 @@ const originalViteApiUrl = envBag.VITE_API_URL;
  * test focused on the E1 contract (auth handshake shape) rather than on
  * form validation plumbing.
  */
-const mountLoginView = (): VueWrapper => {
+const mountLoginView = (query: Record<string, string> = {}): VueWrapper => {
   return mount(LoginView, {
     global: {
       mocks: {
@@ -154,6 +154,7 @@ const mountLoginView = (): VueWrapper => {
         // the interceptor we import above.
         axios,
         $router: { push: vi.fn() },
+        $route: { path: '/Login', query },
       },
       stubs: {
         BContainer: { template: '<div><slot /></div>' },
@@ -541,5 +542,58 @@ describe('LoginView — readable inline sign-in error', () => {
     view.password = 'another';
     await flushRequests();
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+  });
+});
+
+describe('LoginView: page after signing in', () => {
+  beforeEach(() => {
+    envBag.VITE_API_URL = '';
+    useAuth().logout();
+    server.use(
+      http.post('/api/auth/authenticate', () => HttpResponse.json(bootstrapTokenEnvelope)),
+      http.get('/api/auth/signin', () => HttpResponse.json(bootstrapUser))
+    );
+  });
+
+  afterEach(() => {
+    if (originalViteApiUrl === undefined) delete envBag.VITE_API_URL;
+    else envBag.VITE_API_URL = originalViteApiUrl;
+    useAuth().logout();
+  });
+
+  it.each([
+    ['/Review?id=7', '/Review?id=7'],
+    ['https://evil.example/', '/'],
+    [undefined, '/'],
+  ])('redirect %s opens %s', async (redirect, expected) => {
+    const wrapper = mountLoginView(redirect ? { redirect } : {});
+    const view = vm(wrapper);
+    view.user_name = 'testuser';
+    view.password = 'rightpass';
+    await view.loadJWT();
+    await flushRequests();
+    expect(wrapper.vm.$router.push).toHaveBeenCalledExactlyOnceWith(expected);
+  });
+
+  it('ends an expired session without leaving the form', () => {
+    useAuth().login('expired', { ...bootstrapUser, exp: [1] });
+    const wrapper = mountLoginView({ redirect: '/Review' });
+    expect(useAuth().isAuthenticated.value).toBe(false);
+    expect(wrapper.vm.$router.push).not.toHaveBeenCalled();
+  });
+
+  it('shows the detail of a problem+json answer', async () => {
+    server.use(
+      http.post('/api/auth/authenticate', () =>
+        HttpResponse.json({ title: 'Too Many Requests', detail: 'Wait a minute.' }, { status: 429 })
+      )
+    );
+    const wrapper = mountLoginView();
+    const view = vm(wrapper);
+    view.user_name = 'testuser';
+    view.password = 'rightpass';
+    await view.loadJWT();
+    await flushRequests();
+    expect(wrapper.get('[role="alert"]').text()).toBe('Wait a minute.');
   });
 });

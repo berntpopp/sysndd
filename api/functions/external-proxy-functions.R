@@ -92,6 +92,14 @@ external_proxy_is_error <- function(result) {
   is.list(result) && isTRUE(result$error)
 }
 
+# Lifetime of a partial result, long enough to spare a failing secondary source.
+EXTERNAL_PROXY_PARTIAL_TTL_SECONDS <- 300
+
+# A usable answer that lacks data because a secondary lookup failed.
+external_proxy_is_partial <- function(result) {
+  is.list(result) && isTRUE(result$partial)
+}
+
 #' Log an external proxy event in a compact structured format
 #'
 #' @param source External source name.
@@ -133,13 +141,13 @@ external_proxy_log_event <- function(source,
 #' This wrapper keeps normal successful/not-found caching, but immediately
 #' clears the memoised cache after an error result so a later request can retry.
 #'
+#' A partial result (`partial = TRUE`: the main source answered, a secondary
+#' lookup failed) is kept for `EXTERNAL_PROXY_PARTIAL_TTL_SECONDS` in this process
+#' only. Otherwise every page view repeats the main query and the failing one.
+#'
 #' When a `source` label is supplied the wrapper also emits one structured
-#' timing log per call (`event=complete`) covering cache hit/miss, the wall
-#' time spent serving the request (upstream duration on a miss, cache lookup on
-#' a hit), and the mapped response status. This gives every external provider
-#' the same observability without each fetcher having to wrap itself, and keeps
-#' the hot path cheap: the cache-hit probe is a single key lookup and the timing
-#' is two `proc.time()` reads.
+#' timing log per call (`event=complete`): cache hit/miss, wall time, and the
+#' mapped response status.
 #'
 #' @param f Function to memoise.
 #' @param cache cachem backend.
@@ -149,6 +157,10 @@ external_proxy_log_event <- function(source,
 #' @export
 memoise_external_success_only <- function(f, cache, source = NULL) {
   memoised <- memoise::memoise(f, cache = cache)
+  # One per wrapper: two fetchers of a provider can have the same arguments.
+  partial_results <- cachem::cache_mem(
+    max_size = 20 * 1024^2, max_age = EXTERNAL_PROXY_PARTIAL_TTL_SECONDS
+  )
 
   function(...) {
     # Short-circuit before a cache probe / upstream call once this request has
@@ -159,6 +171,16 @@ memoise_external_success_only <- function(f, cache, source = NULL) {
       return(external_proxy_request_budget_error(source))
     }
 
+    partial_key <- rlang::hash(list(...))
+    recent_partial <- partial_results$get(partial_key)
+    if (!cachem::is.key_missing(recent_partial)) {
+      external_proxy_log_event(
+        source = recent_partial$source %||% source %||% "unknown",
+        event = "partial_from_cache", status = 200L
+      )
+      return(recent_partial)
+    }
+
     cache_status <- NULL
     if (!is.null(source)) {
       cache_status <- tryCatch(
@@ -167,22 +189,29 @@ memoise_external_success_only <- function(f, cache, source = NULL) {
       )
     }
 
-    if (!is.null(source) && !identical(cache_status, "hit") && external_proxy_cb_is_open(source)) {
-      return(external_proxy_cb_error(source))
-    }
-
     start <- proc.time()[["elapsed"]]
-    result <- memoised(...)
+    # A cache hit says nothing about the upstream, so it stays outside the
+    # circuit breaker.
+    result <- if (identical(cache_status, "hit")) {
+      memoised(...)
+    } else {
+      external_proxy_cb_run(source, function() memoised(...))
+    }
     elapsed_ms <- as.numeric((proc.time()[["elapsed"]] - start) * 1000)
     external_proxy_request_add(elapsed_ms)
 
-    if (external_proxy_is_error(result)) {
+    if (external_proxy_is_error(result) || external_proxy_is_partial(result)) {
       tryCatch(
         memoise::drop_cache(memoised)(...),
         error = function(e) FALSE
       )
-      if (!is.null(source)) {
-        external_proxy_cb_record_failure(source, status = result$status %||% 503L, message = result$message)
+    }
+    if (external_proxy_is_partial(result) && !external_proxy_is_error(result)) {
+      partial_results$set(partial_key, result)
+    }
+    if (external_proxy_is_error(result)) {
+      if (isTRUE(result$circuit_breaker_open)) {
+        return(result)
       }
       external_proxy_log_event(
         source = result$source %||% source %||% "unknown",
@@ -190,10 +219,6 @@ memoise_external_success_only <- function(f, cache, source = NULL) {
         status = result$status %||% 503L,
         detail = result$message %||% NULL
       )
-    } else {
-      if (!is.null(source)) {
-        external_proxy_cb_record_success(source)
-      }
     }
 
     if (!is.null(source)) {
@@ -275,21 +300,23 @@ external_proxy_with_timing <- function(source, expr_fn) {
   if (external_proxy_request_ceiling_exceeded()) {
     return(external_proxy_request_budget_error(source))
   }
-  if (!is.null(source) && external_proxy_cb_is_open(source)) {
-    return(external_proxy_cb_error(source))
-  }
   start <- proc.time()[["elapsed"]]
-  result <- tryCatch(
-    expr_fn(),
-    error = function(e) {
-      list(
-        error = TRUE,
-        status = 503L,
-        source = source,
-        message = conditionMessage(e)
-      )
-    }
-  )
+  result <- external_proxy_cb_run(source, function() {
+    tryCatch(
+      expr_fn(),
+      error = function(e) {
+        list(
+          error = TRUE,
+          status = 503L,
+          source = source,
+          message = conditionMessage(e)
+        )
+      }
+    )
+  })
+  if (external_proxy_is_error(result) && isTRUE(result$circuit_breaker_open)) {
+    return(result)
+  }
   elapsed_ms <- as.numeric((proc.time()[["elapsed"]] - start) * 1000)
   external_proxy_request_add(elapsed_ms)
 
@@ -299,12 +326,6 @@ external_proxy_with_timing <- function(source, expr_fn) {
   result$elapsed_ms <- elapsed_ms
   if (is.null(result$source)) {
     result$source <- source
-  }
-
-  if (isTRUE(result$error)) {
-    external_proxy_cb_record_failure(source, status = result$status %||% 503L, message = result$message)
-  } else {
-    external_proxy_cb_record_success(source)
   }
 
   status <- external_proxy_result_status(result)
@@ -379,69 +400,64 @@ external_proxy_aggregate_budget <- function() {
 #'
 #' @export
 make_external_request <- function(url, api_name, throttle_config, method = "GET", body = NULL) {
-  if (external_proxy_cb_is_open(api_name)) {
-    return(external_proxy_cb_error(api_name))
-  }
-  tryCatch(
-    {
-      budget <- external_proxy_budget(api_name)
-      # Build httr2 request with retry, throttle, and timeout
-      req <- request(url) %>%
-        req_user_agent("SysNDD/1.0 (https://sysndd.dbmr.unibe.ch)") %>%
-        req_throttle(
-          rate = throttle_config$capacity / throttle_config$fill_time_s
-        ) %>%
-        req_retry(
-          max_tries = budget$max_tries,
-          max_seconds = budget$max_seconds,
-          backoff = ~ 2^.x,
-          is_transient = ~ resp_status(.x) %in% c(429, 503, 504)
-        ) %>%
-        req_timeout(budget$timeout_seconds) %>%
-        req_error(is_error = ~FALSE) # Disable automatic error throwing
+  external_proxy_cb_run(api_name, function() {
+    tryCatch(
+      {
+        budget <- external_proxy_budget(api_name)
+        # Build httr2 request with retry, throttle, and timeout
+        req <- request(url) %>%
+          req_user_agent("SysNDD/1.0 (https://sysndd.dbmr.unibe.ch)") %>%
+          req_throttle(
+            rate = throttle_config$capacity / throttle_config$fill_time_s
+          ) %>%
+          req_retry(
+            max_tries = budget$max_tries,
+            max_seconds = budget$max_seconds,
+            backoff = ~ 2^.x,
+            is_transient = ~ resp_status(.x) %in% c(429, 503, 504)
+          ) %>%
+          req_timeout(budget$timeout_seconds) %>%
+          req_error(is_error = ~FALSE) # Disable automatic error throwing
 
-      # Add method and body if POST request
-      if (method == "POST") {
-        req <- req %>%
-          req_method("POST") %>%
-          req_body_json(body)
-      }
+        # Add method and body if POST request
+        if (method == "POST") {
+          req <- req %>%
+            req_method("POST") %>%
+            req_body_json(body)
+        }
 
-      # Perform the request
-      response <- req_perform(req)
+        # Perform the request
+        response <- req_perform(req)
 
-      # Handle 404 - not found (expected for some queries)
-      if (resp_status(response) == 404) {
-        external_proxy_cb_record_success(api_name)
-        return(list(found = FALSE, source = api_name))
-      }
+        # Handle 404 - not found (expected for some queries)
+        if (resp_status(response) == 404) {
+          return(list(found = FALSE, source = api_name))
+        }
 
-      # Handle other non-200 responses
-      if (resp_status(response) != 200) {
-        external_proxy_cb_record_failure(api_name, status = resp_status(response))
+        # Handle other non-200 responses
+        if (resp_status(response) != 200) {
+          return(list(
+            error = TRUE,
+            status = resp_status(response),
+            source = api_name,
+            message = paste(api_name, "returned HTTP", resp_status(response))
+          ))
+        }
+
+        # Success - return parsed JSON
+        return(resp_body_json(response))
+      },
+      error = function(e) {
+        # Catch network errors, timeouts, JSON parsing failures
         return(list(
           error = TRUE,
-          status = resp_status(response),
+          status = 503L,
           source = api_name,
-          message = paste(api_name, "returned HTTP", resp_status(response))
+          message = conditionMessage(e)
         ))
       }
-
-      # Success - return parsed JSON
-      external_proxy_cb_record_success(api_name)
-      return(resp_body_json(response))
-    },
-    error = function(e) {
-      external_proxy_cb_record_failure(api_name, status = 503L, message = conditionMessage(e))
-      # Catch network errors, timeouts, JSON parsing failures
-      return(list(
-        error = TRUE,
-        status = 503L,
-        source = api_name,
-        message = conditionMessage(e)
-      ))
-    }
-  )
+    )
+  })
 }
 
 

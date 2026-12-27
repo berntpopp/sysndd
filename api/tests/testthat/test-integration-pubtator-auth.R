@@ -17,23 +17,13 @@ api_request <- function(path) {
 }
 
 skip_if_no_api <- function() {
-  tryCatch({
-    resp <- api_request("/health/") |>
-      httr2::req_timeout(5) |>
-      httr2::req_perform()
-    if (httr2::resp_status(resp) != 200) {
-      skip("API not responding")
-    }
-  }, error = function(e) {
-    skip(paste("API not available:", conditionMessage(e)))
-  })
+  skip_if_test_api_unavailable(api_url(""))
 }
 
 test_that("unauthenticated PubTator mutation POSTs are rejected before side effects", {
   skip_if_no_api()
   paths <- c(
     "/publication/pubtator/backfill-genes",
-    "/publication/pubtator/update",
     "/publication/pubtator/update/submit",
     "/publication/pubtator/clear-cache"
   )

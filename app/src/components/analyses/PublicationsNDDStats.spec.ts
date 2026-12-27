@@ -60,4 +60,50 @@ describe('PublicationsNDDStats', () => {
     }
     wrapper.unmount();
   });
+
+  it('keeps the counts of the newest filter when an older request ends later', async () => {
+    const wrapper = await mountStats();
+    const { getPublicationStats } = await import('@/api/statistics');
+    const pending: Array<(value: never) => void> = [];
+    const newestLast = () => new Promise<never>((resolve) => pending.push(resolve));
+    vi.mocked(getPublicationStats)
+      .mockImplementationOnce(newestLast)
+      .mockImplementationOnce(newestLast);
+    const journals = (Journal: string) =>
+      ({ publication_date_aggregated: [], journal_counts: [{ Journal, count: 9 }] }) as never;
+
+    wrapper.vm.fetchStats();
+    wrapper.vm.fetchStats();
+    pending[1](journals('Newest <b>filter</b>'));
+    await flushPromises();
+    pending[0](journals('Older filter'));
+    await flushPromises();
+
+    expect(wrapper.text()).not.toContain('Older filter');
+    const bar = wrapper.find('#stats_dataviz svg rect');
+    bar.element.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    const tooltip = wrapper.find('#stats_dataviz .tooltip');
+    expect(tooltip.text()).toContain('Newest <b>filter</b>');
+    expect(tooltip.find('b').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('hides the bars and count of the previous filter when the new one fails', async () => {
+    const wrapper = await mountStats();
+    const chart = () => wrapper.get<HTMLElement>('#stats_dataviz').element.style.display;
+    expect(chart()).toBe('');
+    const { getPublicationStats } = await import('@/api/statistics');
+    vi.mocked(getPublicationStats).mockRejectedValueOnce(new Error('503'));
+    await wrapper.vm.fetchStats();
+    await flushPromises();
+    expect(chart()).toBe('none');
+    expect(wrapper.text()).not.toContain('Showing 1 items');
+    expect(wrapper.text()).toContain('4,690'); // the totals do not depend on the filter
+
+    await wrapper.get('[role="alert"] button').trigger('click');
+    await flushPromises();
+    expect(chart()).toBe('');
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
 });

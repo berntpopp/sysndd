@@ -173,7 +173,7 @@ test_that("decode rejects a non-raw blob", {
 # The release build materializes reproducibility.json from the EXACT pre-gzip
 # bytes so its content_sha256 equals the stored reproducibility_hash bit-for-bit.
 # Decoding via analysis_reproducibility_decode() (which parses + could be
-# re-serialized) would drop the `digits = NA` precision and break that hash;
+# re-serialized) could drop the `digits = NA` precision and break that hash;
 # decode_raw() returns the verbatim string instead.
 # --------------------------------------------------------------------------- #
 
@@ -233,10 +233,11 @@ test_that("decode_raw preserves precision the parse-then-reserialize path drops"
   raw_hash <- analysis_release_sha256(charToRaw(analysis_reproducibility_decode_raw(enc$bundle_gzip_json)))
   expect_identical(raw_hash, enc$reproducibility_hash)
 
-  # Re-serializing the PARSED bundle with the default (non-NA-digits) release
-  # serializer drops precision, so its hash must NOT equal reproducibility_hash.
+  # Re-serializing the PARSED bundle at jsonlite's default precision, as the endpoint
+  # serializer once did, does not give the hashed bytes back.
   parsed <- analysis_reproducibility_decode(enc$bundle_gzip_json)
-  reserialized_hash <- analysis_release_sha256(analysis_release_canonical_bytes(parsed))
+  reserialized <- jsonlite::toJSON(parsed, auto_unbox = TRUE, na = "string", null = "null")
+  reserialized_hash <- analysis_release_sha256(charToRaw(as.character(reserialized)))
   expect_false(identical(reserialized_hash, enc$reproducibility_hash))
 })
 
@@ -285,4 +286,95 @@ test_that("phenotype bundle params record the procedure and the optimum it sits 
   refit <- phenotype_cluster_coords(x, k = nrow(clusters))
   served <- stats::setNames(payload$membership$cluster, payload$membership$entity_id)
   expect_equal(adjusted_rand_index(refit$cluster, served[names(refit$cluster)]), 1)
+})
+
+# --------------------------------------------------------------------------- #
+# The public endpoint, through a real Plumber router
+# --------------------------------------------------------------------------- #
+
+local_reproducibility_router <- function(row, env = parent.frame()) {
+  force(env)
+  stubs <- list(
+    analysis_snapshot_public_manifest = function(...) {
+      tibble::tibble(snapshot_id = 7L, status_code = "available")
+    },
+    analysis_snapshot_get_reproducibility = function(snapshot_id, conn = NULL) row
+  )
+  for (name in names(stubs)) {
+    old <- get0(name, envir = globalenv(), inherits = FALSE)
+    assign(name, stubs[[name]], envir = globalenv())
+    local({
+      name <- name
+      old <- old
+      withr::defer(
+        if (is.null(old)) rm(list = name, envir = globalenv()) else assign(name, old, envir = globalenv()),
+        envir = env
+      )
+    })
+  }
+  plumber::pr() |>
+    plumber::pr_get(
+      "/reproducibility",
+      function(res, format = "envelope") {
+        analysis_reproducibility_endpoint("functional_clusters", res, format = format)
+      },
+      serializer = plumber::serializer_json(na = "string", auto_unbox = TRUE, digits = NA)
+    )
+}
+
+reproducibility_get <- function(router, query = "") {
+  req <- new.env()
+  req$REQUEST_METHOD <- "GET"
+  req$PATH_INFO <- "/reproducibility"
+  req$QUERY_STRING <- query
+  req$HTTP_HOST <- "localhost"
+  req$rook.input <- list(read_lines = function() "", read = function(...) raw(), rewind = function() NULL)
+  router$call(req)
+}
+
+as_body_text <- function(body) if (is.raw(body)) rawToChar(body) else as.character(body)
+
+test_that("the endpoint serves the stored bytes, and format=raw hashes to the advertised hash", {
+  skip_if_not_installed("plumber")
+  payload <- build_plain_functional_payload()
+  payload$params$note <- NA_character_
+  payload$params$single <- list(1L)
+  enc <- analysis_reproducibility_bundle("functional", payload)
+  row <- tibble::tibble(
+    snapshot_id = 7L, kind = "functional", byte_size = 10L,
+    reproducibility_hash = enc$reproducibility_hash, bundle_gzip_json = list(enc$bundle_gzip_json)
+  )
+  router <- local_reproducibility_router(row)
+
+  raw_res <- reproducibility_get(router, "?format=raw")
+  expect_equal(raw_res$status, 200L)
+  raw_text <- as_body_text(raw_res$body)
+  expect_identical(
+    digest::digest(charToRaw(raw_text), algo = "sha256", serialize = FALSE),
+    enc$reproducibility_hash
+  )
+  expect_identical(raw_res$headers[["X-Reproducibility-Hash"]], enc$reproducibility_hash)
+
+  env_res <- reproducibility_get(router)
+  env_text <- as_body_text(env_res$body)
+  expect_match(env_text, raw_text, fixed = TRUE)
+  parsed <- jsonlite::fromJSON(env_text, simplifyVector = FALSE)
+  expect_setequal(
+    names(parsed), c("reproducibility_hash", "kind", "byte_size", "snapshot_id", "bundle")
+  )
+  expect_equal(parsed$bundle$served_modularity, 0.123456789012345, tolerance = 1e-15)
+  expect_null(parsed$bundle$params$note)
+  expect_identical(env_res$headers[["Content-Type"]], "application/json")
+})
+
+test_that("the endpoint rejects an unknown format and refuses bytes that do not match their hash", {
+  skip_if_not_installed("plumber")
+  enc <- analysis_reproducibility_bundle("functional", build_plain_functional_payload())
+  row <- tibble::tibble(
+    snapshot_id = 7L, kind = "functional", byte_size = 10L,
+    reproducibility_hash = strrep("0", 64), bundle_gzip_json = list(enc$bundle_gzip_json)
+  )
+  router <- local_reproducibility_router(row)
+  expect_equal(reproducibility_get(router, "?format=xml")$status, 400L)
+  expect_equal(reproducibility_get(router)$status, 500L)
 })

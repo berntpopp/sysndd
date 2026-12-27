@@ -26,19 +26,6 @@ const entityApiMocks = vi.hoisted(() => ({
 vi.mock('@/api/status', () => statusApiMocks);
 vi.mock('@/api/entity', () => entityApiMocks);
 
-// Mock useFormDraft composable
-vi.mock('@/composables/useFormDraft', () => ({
-  default: vi.fn(() => ({
-    hasDraft: { value: false },
-    lastSavedFormatted: { value: '' },
-    isSaving: { value: false },
-    loadDraft: vi.fn(() => null),
-    clearDraft: vi.fn(),
-    checkForDraft: vi.fn(() => false),
-    scheduleSave: vi.fn(),
-  })),
-}));
-
 import useStatusForm from '../useStatusForm';
 
 function deferred<T>() {
@@ -252,26 +239,24 @@ describe('useStatusForm', () => {
 
   describe('request ownership', () => {
     it('keeps B form state when older A status data resolves last', async () => {
-      const a =
-        deferred<
-          Array<{
-            status_id: number;
-            entity_id: number;
-            category_id: number;
-            comment: string;
-            problematic: boolean;
-          }>
-        >();
-      const b =
-        deferred<
-          Array<{
-            status_id: number;
-            entity_id: number;
-            category_id: number;
-            comment: string;
-            problematic: boolean;
-          }>
-        >();
+      const a = deferred<
+        Array<{
+          status_id: number;
+          entity_id: number;
+          category_id: number;
+          comment: string;
+          problematic: boolean;
+        }>
+      >();
+      const b = deferred<
+        Array<{
+          status_id: number;
+          entity_id: number;
+          category_id: number;
+          comment: string;
+          problematic: boolean;
+        }>
+      >();
       statusApiMocks.getStatusById.mockImplementation((id: number) =>
         id === 1 ? a.promise : b.promise
       );

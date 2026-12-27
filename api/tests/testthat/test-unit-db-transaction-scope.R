@@ -69,6 +69,22 @@ test_that("a direct connection rolls back to the savepoint and rethrows", {
   expect_equal(statements, c("SAVEPOINT unit_test", "ROLLBACK TO SAVEPOINT unit_test"))
 })
 
+test_that("a failed rollback does not hide the error that caused it", {
+  # A deadlock ends the transaction, so its savepoint no longer exists.
+  testthat::local_mocked_bindings(
+    dbExecute = function(conn, statement, ...) {
+      if (startsWith(statement, "ROLLBACK")) stop("SAVEPOINT unit_test does not exist")
+      1L
+    },
+    .package = "DBI"
+  )
+  expect_error(
+    db_with_savepoint_or_transaction(fake_conn(), "unit_test",
+                                     fn = function(conn) stop("Deadlock found")),
+    "Deadlock found"
+  )
+})
+
 test_that("a direct connection receives itself as the working connection", {
   testthat::local_mocked_bindings(dbExecute = function(conn, statement, ...) 1L, .package = "DBI")
   conn <- fake_conn()

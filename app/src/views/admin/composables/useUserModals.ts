@@ -32,6 +32,8 @@ export function useUserModals(options: UseUserModalsOptions = {}) {
   const bulkApproveUsernames = ref<string[]>([]);
   const bulkDeleteUsernames = ref<string[]>([]);
   const bulkRoleUsernames = ref<string[]>([]);
+  /** The users a bulk dialog was opened for; the confirm acts on exactly these. */
+  const bulkUserIds = ref<number[]>([]);
   const deleteConfirmText = ref('');
   const bulkRoleSelection = ref('');
 
@@ -53,33 +55,39 @@ export function useUserModals(options: UseUserModalsOptions = {}) {
     }
   }
 
+  /** Every selected user gets a line, also one that is not in `allUsers`. */
+  function namesOf(userIds: number[], allUsers: UserSummary[]): string[] {
+    const names = new Map(allUsers.map((u) => [u.user_id, u.user_name]));
+    return userIds.map((id) => names.get(id) ?? `User #${id}`);
+  }
+
   function openBulkApprove(userIds: number[], allUsers: UserSummary[]): void {
     ensureNonEmpty(userIds, 'Bulk Approve');
-    bulkApproveUsernames.value = allUsers
-      .filter((u) => userIds.includes(u.user_id))
-      .map((u) => u.user_name);
+    bulkUserIds.value = [...userIds];
+    bulkApproveUsernames.value = namesOf(userIds, allUsers);
     isBulkApproveOpen.value = true;
   }
 
   function openBulkDelete(userIds: number[], allUsers: UserSummary[]): void {
     ensureNonEmpty(userIds, 'Bulk Delete');
-    const selected = allUsers.filter((u) => userIds.includes(u.user_id));
-    const admins = selected.filter((u) => u.user_role === 'Administrator');
+    const admins = allUsers.filter(
+      (u) => userIds.includes(u.user_id) && u.user_role === 'Administrator'
+    );
     if (admins.length > 0) {
       const err = new Error(`Cannot delete: selection contains ${admins.length} admin user(s)`);
       onToast?.(err.message, 'Delete Blocked', 'danger');
       throw err;
     }
-    bulkDeleteUsernames.value = selected.map((u) => u.user_name);
+    bulkUserIds.value = [...userIds];
+    bulkDeleteUsernames.value = namesOf(userIds, allUsers);
     deleteConfirmText.value = '';
     isBulkDeleteOpen.value = true;
   }
 
   function openBulkRole(userIds: number[], allUsers: UserSummary[]): void {
     ensureNonEmpty(userIds, 'Assign Role');
-    bulkRoleUsernames.value = allUsers
-      .filter((u) => userIds.includes(u.user_id))
-      .map((u) => u.user_name);
+    bulkUserIds.value = [...userIds];
+    bulkRoleUsernames.value = namesOf(userIds, allUsers);
     bulkRoleSelection.value = '';
     isBulkRoleOpen.value = true;
   }
@@ -92,6 +100,7 @@ export function useUserModals(options: UseUserModalsOptions = {}) {
     isBulkRoleOpen.value = false;
     userToDelete.value = {};
     userToUpdate.value = {};
+    bulkUserIds.value = [];
     bulkApproveUsernames.value = [];
     bulkDeleteUsernames.value = [];
     bulkRoleUsernames.value = [];
@@ -110,6 +119,7 @@ export function useUserModals(options: UseUserModalsOptions = {}) {
     bulkApproveUsernames,
     bulkDeleteUsernames,
     bulkRoleUsernames,
+    bulkUserIds,
     deleteConfirmText,
     bulkRoleSelection,
     promptDelete,

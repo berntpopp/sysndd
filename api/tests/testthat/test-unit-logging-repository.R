@@ -13,9 +13,10 @@ library(testthat)
 
 # Source the modules under test. The pure SQL-construction layer
 # (validate/build/parse helpers) lives in logging-query-builders.R and the
-# database query functions (get_logs_first_page) in logging-repository.R since
+# database query functions (get_logs_page) in logging-repository.R since
 # the WP8 (#401) split; the repository functions call the builders, so both
 # are sourced here.
+source_api_file("functions/filter-parser.R", local = FALSE)
 source_api_file("functions/logging-query-builders.R", local = FALSE)
 source_api_file("functions/logging-repository.R", local = FALSE)
 
@@ -645,6 +646,43 @@ describe("parse_logging_filter", {
     expect_equal(result$request_method, "GET")
   })
 
+  it("reads the comma-separated list the log table sends", {
+    result <- parse_logging_filter("contains(status,500),contains(path,/api/),contains(request_method,GET)")
+    expect_equal(result, list(status = 500L, path_contains = "/api/", request_method = "GET"))
+  })
+
+  it("keeps commas and brackets that belong to a value", {
+    result <- parse_logging_filter("contains(agent,Mozilla/5.0 (X11, Linux) (KHTML),contains(status,200)")
+    expect_equal(result, list(agent_contains = "Mozilla/5.0 (X11, Linux) (KHTML", status = 200L))
+    expect_equal(parse_logging_filter("contains(path,)a)")$path_contains, ")a")
+  })
+
+  it("undoes the quoting of the log table", {
+    expect_equal(parse_logging_filter("contains(query,'a''),b')")$column_contains$query, "a'),b")
+    expect_equal(parse_logging_filter("contains(path,'x')")$path_contains, "x")
+    expect_equal(parse_logging_filter("contains(path,\"x\")")$path_contains, "x")
+  })
+
+  it("supports every column of the table", {
+    for (column in setdiff(LOGGING_ALLOWED_COLUMNS, c("status"))) {
+      where <- build_logging_where_clause(parse_logging_filter(sprintf("contains(%s,x)", column)))
+      expect_match(where$clause, column, fixed = TRUE)
+      expect_length(where$params, 1)
+    }
+  })
+
+  it("refuses what it cannot apply instead of dropping it", {
+    for (filter in c(
+      "or(contains(status,500),contains(status,404))",
+      "and(contains(status,500),or(contains(path,a),contains(path,b)))",
+      "contains(user,admin)", "contains(password,x)", "startsWith(path,/api)",
+      "contains(status,abc)", "lessThan(duration,5)", "status==200", "contains(status",
+      "contains(status,200),contains(status,500)", "contains(query,a),contains(query,b)"
+    )) {
+      expect_error(parse_logging_filter(filter), class = "invalid_filter_error", info = filter)
+    }
+  })
+
   it("handles URL-encoded filter strings", {
     # URL-encoded version of "contains(path,/api/)"
     result <- parse_logging_filter("contains(path,%2Fapi%2F)")
@@ -652,7 +690,7 @@ describe("parse_logging_filter", {
   })
 })
 
-describe("get_logs_first_page", {
+describe("get_logs_page", {
   it("uses SQL COUNT and page-size LIMIT instead of fetching the safety cap", {
     calls <- list()
     original_db_execute_query <- if (exists("db_execute_query", envir = .GlobalEnv)) {
@@ -669,7 +707,7 @@ describe("get_logs_first_page", {
       if (grepl("OFFSET", sql)) {
         return(data.frame(id = 2L))
       }
-      data.frame(
+      rows <- data.frame(
         id = c(123L, 122L, 121L),
         timestamp = as.POSIXct(c("2026-05-14 10:00:00", "2026-05-14 09:00:00", "2026-05-14 08:00:00")),
         address = "127.0.0.1",
@@ -684,6 +722,7 @@ describe("get_logs_first_page", {
         file = "",
         modified = as.POSIXct(c("2026-05-14 10:00:00", "2026-05-14 09:00:00", "2026-05-14 08:00:00"))
       )
+      utils::head(rows, params[[length(params)]])
     }, envir = .GlobalEnv)
 
     on.exit({
@@ -694,7 +733,7 @@ describe("get_logs_first_page", {
       }
     }, add = TRUE)
 
-    result <- get_logs_first_page(
+    result <- get_logs_page(
       filters = list(),
       sort_column = "id",
       sort_direction = "DESC",
@@ -704,9 +743,11 @@ describe("get_logs_first_page", {
     expect_equal(length(calls), 3)
     expect_match(calls[[1]]$sql, "SELECT COUNT\\(\\*\\) AS total")
     expect_match(calls[[2]]$sql, "LIMIT \\?")
-    expect_equal(calls[[2]]$params[[1]], 3L)
+    expect_equal(calls[[2]]$params[[1]], 2L)
     expect_match(calls[[3]]$sql, "LIMIT 1 OFFSET \\?")
-    expect_equal(calls[[3]]$params[[1]], 121L)
+    # Second row from the end, not the 122nd from the start.
+    expect_match(calls[[3]]$sql, "ORDER BY id ASC", fixed = TRUE)
+    expect_equal(calls[[3]]$params[[1]], 1L)
     expect_equal(nrow(result$data), 2)
     expect_equal(result$meta$totalItems[[1]], 123L)
     expect_equal(result$meta$nextItemID[[1]], 122L)
@@ -752,7 +793,7 @@ describe("get_logs_first_page", {
       }
     }, add = TRUE)
 
-    result <- get_logs_first_page(
+    result <- get_logs_page(
       filters = list(),
       sort_column = "id",
       sort_direction = "DESC",

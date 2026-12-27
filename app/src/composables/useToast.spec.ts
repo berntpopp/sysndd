@@ -42,6 +42,40 @@ describe('useToast', () => {
       app.unmount();
     });
 
+    it('shows the detail of a problem+json answer instead of the status code text', () => {
+      const [result, app] = withSetup(() => useToast());
+      result.makeToast(
+        {
+          message: 'Request failed with status code 400',
+          response: { data: { title: ['Bad Request'], detail: ['Unknown column "foo".'] } },
+        },
+        'Error',
+        'danger'
+      );
+      result.makeToast(
+        {
+          message: 'Request failed with status code 500',
+          response: { data: { title: 'Internal Server Error', detail: '' } },
+        },
+        'Error',
+        'danger'
+      );
+      result.makeToast(
+        {
+          message: 'Request failed with status code 409',
+          response: { data: { error: ['This re-review has already been approved.'] } },
+        },
+        'Error',
+        'danger'
+      );
+      expect(mockCreate.mock.calls.map(([toast]) => toast.body)).toEqual([
+        'Unknown column "foo".',
+        'Internal Server Error',
+        'This re-review has already been approved.',
+      ]);
+      app.unmount();
+    });
+
     it('creates toast with string message', () => {
       const [result, app] = withSetup(() => useToast());
 

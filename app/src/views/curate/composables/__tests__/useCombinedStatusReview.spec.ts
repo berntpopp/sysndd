@@ -179,6 +179,67 @@ describe('useCombinedStatusReview', () => {
     expect(onAnnounce).toHaveBeenCalledWith('Failed to submit status & review', 'assertive');
   });
 
+  it('retries only the status after the review was already saved', async () => {
+    const onToast = vi.fn();
+    const submitStatus = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValue(undefined);
+    const { sources, submitReview, hasReviewChanges, hasStatusChanges } = makeSources({
+      submitStatus,
+    });
+    hasReviewChanges.value = true;
+    hasStatusChanges.value = true;
+    const combined = useCombinedStatusReview(sources, { onToast });
+
+    await expect(combined.submit()).rejects.toThrow('boom');
+    expect(onToast).toHaveBeenCalledTimes(1);
+    expect(onToast.mock.calls[0][0]).toContain('The review was saved, but the status was not.');
+
+    await combined.submit();
+    expect(submitReview).toHaveBeenCalledTimes(1);
+    expect(submitStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends the review again when it was edited, or now needs approval, after a partial failure', async () => {
+    let synopsis = 'first';
+    const submitStatus = vi.fn().mockRejectedValue(new Error('boom'));
+    const base = makeSources({ submitStatus });
+    const combined = useCombinedStatusReview({
+      ...base.sources,
+      getReviewArgs: () => ({ ...base.sources.getReviewArgs(), review_info: { synopsis } }),
+    });
+    base.hasReviewChanges.value = true;
+    base.hasStatusChanges.value = true;
+
+    await expect(combined.submit()).rejects.toThrow();
+    synopsis = 'second';
+    await expect(combined.submit()).rejects.toThrow();
+    combined.directApproval.value = true;
+    await expect(combined.submit()).rejects.toThrow();
+
+    expect(base.submitReview.mock.calls.map(([args]) => args)).toMatchObject([
+      { review_info: { synopsis: 'first' }, direct_approval: false },
+      { review_info: { synopsis: 'second' }, direct_approval: false },
+      { review_info: { synopsis: 'second' }, direct_approval: true },
+    ]);
+  });
+
+  it('does not touch the status when the review could not be saved', async () => {
+    const onToast = vi.fn();
+    const submitReview = vi.fn().mockRejectedValue(new Error('boom'));
+    const { sources, submitStatus, hasReviewChanges, hasStatusChanges } = makeSources({
+      submitReview,
+    });
+    hasReviewChanges.value = true;
+    hasStatusChanges.value = true;
+
+    await expect(useCombinedStatusReview(sources, { onToast }).submit()).rejects.toThrow('boom');
+
+    expect(submitStatus).not.toHaveBeenCalled();
+    expect(onToast.mock.calls).toEqual([['The review was not saved. boom', 'Error', 'danger']]);
+  });
+
   it('reset() turns direct approval back off', () => {
     const { sources } = makeSources();
     const combined = useCombinedStatusReview(sources);

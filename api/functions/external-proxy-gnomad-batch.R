@@ -197,6 +197,7 @@ GNOMAD_BATCH_ENDPOINT <- "https://gnomad.broadinstitute.org/api?raw"
 #' @param symbols Character vector of HGNC symbols passed to the corresponding query, in alias order.
 #' @return Named character vector on a 200-OK + parseable body (length = length(symbols),
 #'   names = symbols, values JSON-or-NA), or NULL on transport failure / non-200 / parse error.
+#'   Symbols are left out when gnomAD reports a failure other than "Gene not found".
 #'   Distinguishing NULL (transport-fail) from a vec-of-NAs (gene-not-found) is what lets
 #'   the chunk-stitch loop decide whether to write sentinels to cache.
 #' @noRd
@@ -234,7 +235,15 @@ GNOMAD_BATCH_ENDPOINT <- "https://gnomad.broadinstitute.org/api?raw"
   if (is.null(parsed)) {
     return(NULL)
   }
-  .parse_batched_constraint_response(parsed, symbols)
+  out <- .parse_batched_constraint_response(parsed, symbols)
+  failure <- gnomad_graphql_failure(parsed)
+  if (!is.null(failure)) {
+    # The genes without data may exist: leave them out, so that no sentinel is
+    # cached for them and the next run asks again.
+    warning(sprintf("[gnomad-batch] %s (batch %s..)", failure, symbols[1L]), call. = FALSE)
+    out <- out[!is.na(out)]
+  }
+  out
 }
 
 #' Fire one POST to the gnomAD GraphQL endpoint for ≤25 symbols

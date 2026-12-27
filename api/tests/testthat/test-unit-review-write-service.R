@@ -8,7 +8,10 @@ review_write_service_path <- file.path(
 )
 if (file.exists(review_write_service_path)) {
   source_api_file("functions/db-transaction-scope.R", local = FALSE)
-source_api_file("services/review-write-service.R", local = FALSE)
+  source_api_file("functions/curation-approval.R", local = FALSE)
+  source_api_file("functions/curation-write-target.R", local = FALSE)
+  source_api_file("functions/review-write-payload.R", local = FALSE)
+  source_api_file("services/review-write-service.R", local = FALSE)
 }
 
 review_write_minimum_request <- function(phenotypes = tibble::tibble(),

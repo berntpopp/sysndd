@@ -4,14 +4,20 @@
 # These functions provide access to the Mailpit test email server.
 # Uses httr2 for HTTP requests to Mailpit REST API.
 
+#' Base URL of the Mailpit HTTP API
+mailpit_base_url <- function() {
+  Sys.getenv("MAILPIT_URL", "http://localhost:8025")
+}
+
+
 #' Check if Mailpit is available
 #'
 #' Attempts to connect to Mailpit API and returns TRUE/FALSE.
 #' Used internally by skip_if_no_mailpit().
 #'
-#' @param mailpit_url Base URL for Mailpit (default: http://localhost:8025)
+#' @param mailpit_url Base URL for Mailpit (default: `MAILPIT_URL` or http://localhost:8025)
 #' @return Logical indicating if Mailpit is available
-mailpit_available <- function(mailpit_url = "http://localhost:8025") {
+mailpit_available <- function(mailpit_url = mailpit_base_url()) {
   tryCatch({
     resp <- httr2::request(paste0(mailpit_url, "/api/v1/messages")) |>
       httr2::req_timeout(2) |>
@@ -33,7 +39,7 @@ mailpit_available <- function(mailpit_url = "http://localhost:8025") {
 #' })
 skip_if_no_mailpit <- function() {
   if (!mailpit_available()) {
-    testthat::skip(
+    skip_or_fail_without_service(
       "Mailpit not available (start with: docker compose -f docker-compose.dev.yml up -d mailpit)"
     )
   }
@@ -46,7 +52,7 @@ skip_if_no_mailpit <- function() {
 #'
 #' @param mailpit_url Base URL for Mailpit
 #' @return List with messages array and total count
-mailpit_get_messages <- function(mailpit_url = "http://localhost:8025") {
+mailpit_get_messages <- function(mailpit_url = mailpit_base_url()) {
   resp <- httr2::request(paste0(mailpit_url, "/api/v1/messages")) |>
     httr2::req_perform()
   httr2::resp_body_json(resp)
@@ -60,7 +66,7 @@ mailpit_get_messages <- function(mailpit_url = "http://localhost:8025") {
 #' @param query Search query (email address, subject text, etc.)
 #' @param mailpit_url Base URL for Mailpit
 #' @return List with matching messages
-mailpit_search <- function(query, mailpit_url = "http://localhost:8025") {
+mailpit_search <- function(query, mailpit_url = mailpit_base_url()) {
   resp <- httr2::request(paste0(mailpit_url, "/api/v1/search")) |>
     httr2::req_url_query(query = query) |>
     httr2::req_perform()
@@ -74,7 +80,7 @@ mailpit_search <- function(query, mailpit_url = "http://localhost:8025") {
 #'
 #' @param mailpit_url Base URL for Mailpit
 #' @return Invisible TRUE on success
-mailpit_delete_all <- function(mailpit_url = "http://localhost:8025") {
+mailpit_delete_all <- function(mailpit_url = mailpit_base_url()) {
   httr2::request(paste0(mailpit_url, "/api/v1/messages")) |>
     httr2::req_method("DELETE") |>
     httr2::req_perform()
@@ -88,7 +94,7 @@ mailpit_delete_all <- function(mailpit_url = "http://localhost:8025") {
 #'
 #' @param mailpit_url Base URL for Mailpit
 #' @return Integer message count
-mailpit_message_count <- function(mailpit_url = "http://localhost:8025") {
+mailpit_message_count <- function(mailpit_url = mailpit_base_url()) {
   messages <- mailpit_get_messages(mailpit_url)
   messages$total %||% 0
 }
@@ -111,7 +117,7 @@ mailpit_message_count <- function(mailpit_url = "http://localhost:8025") {
 mailpit_wait_for_message <- function(
     query,
     timeout_seconds = 10,
-    mailpit_url = "http://localhost:8025",
+    mailpit_url = mailpit_base_url(),
     interval = 0.1) {
   wait_for(
     condition = function() {
@@ -135,7 +141,7 @@ mailpit_wait_for_message <- function(
 #' @param message_id Mailpit message ID
 #' @param mailpit_url Base URL for Mailpit
 #' @return Full message object with Text and HTML body
-mailpit_get_message <- function(message_id, mailpit_url = "http://localhost:8025") {
+mailpit_get_message <- function(message_id, mailpit_url = mailpit_base_url()) {
   resp <- httr2::request(paste0(mailpit_url, "/api/v1/message/", message_id)) |>
     httr2::req_perform()
   httr2::resp_body_json(resp)
@@ -154,7 +160,7 @@ mailpit_get_message <- function(message_id, mailpit_url = "http://localhost:8025
 extract_token_from_email <- function(
     message_id,
     pattern = "/PasswordReset/([A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)",
-    mailpit_url = "http://localhost:8025") {
+    mailpit_url = mailpit_base_url()) {
 
   # Fetch full message content
   full_message <- mailpit_get_message(message_id, mailpit_url)

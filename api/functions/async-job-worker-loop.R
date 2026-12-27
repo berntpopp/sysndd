@@ -13,6 +13,7 @@
 #' @param complete_fn Repository completion writer.
 #' @param fail_fn Repository failure writer.
 #' @param heartbeat_fn Repository heartbeat writer.
+#' @param heartbeat_start_fn Starts the per-job heartbeat process.
 #'
 #' @return Invisibly returns TRUE on success, FALSE on failure.
 #' @export
@@ -24,12 +25,13 @@ async_job_worker_run_claimed_job <- function(
   append_event_fn = async_job_repository_append_event,
   complete_fn = async_job_repository_complete,
   fail_fn = async_job_repository_fail,
-  heartbeat_fn = async_job_repository_heartbeat
+  heartbeat_fn = async_job_repository_heartbeat,
+  heartbeat_start_fn = async_job_heartbeat_start
 ) {
-  job_id <- .async_job_worker_job_field(claimed_job, "job_id")
-  job_type <- .async_job_worker_job_field(claimed_job, "job_type")
-  claim_token <- .async_job_worker_job_field(claimed_job, "claim_token")
-  payload_json <- .async_job_worker_job_field(claimed_job, "request_payload_json")
+  job_id <- .async_job_claim_field(claimed_job, "job_id")
+  job_type <- .async_job_claim_field(claimed_job, "job_type")
+  claim_token <- .async_job_claim_field(claimed_job, "claim_token")
+  payload_json <- .async_job_claim_field(claimed_job, "request_payload_json")
 
   job_id_str <- if (is.null(job_id) || length(job_id) == 0L) "unknown" else as.character(job_id)
   job_type_str <- if (is.null(job_type) || length(job_type) == 0L) "unknown" else as.character(job_type)
@@ -85,11 +87,21 @@ async_job_worker_run_claimed_job <- function(
         external_proxy_request_reset()
       }
 
-      result <- handler$run(
-        job = claimed_job,
-        payload = payload,
-        state = state,
-        worker_config = worker_config
+      monitor <- heartbeat_start_fn(
+        job_id = job_id,
+        claim_token = claim_token,
+        lease_seconds = .async_job_run_lease_seconds(worker_config),
+        stop_on_cancel = identical(handler$cancel_mode, "best_effort"),
+        stop_on_claim_loss = !identical(handler$claim_loss, "continue")
+      )
+      result <- tryCatch(
+        handler$run(
+          job = claimed_job,
+          payload = payload,
+          state = state,
+          worker_config = worker_config
+        ),
+        finally = if (!is.null(monitor)) monitor$stop()
       )
 
       completed_rows <- complete_fn(

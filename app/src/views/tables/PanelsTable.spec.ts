@@ -8,11 +8,12 @@ vi.mock('@unhead/vue', () => ({
   useHead: vi.fn(),
 }));
 
+const makeToast = vi.fn();
 vi.mock('@/composables', () => ({
-  useToast: () => ({
-    makeToast: vi.fn(),
-  }),
+  useToast: () => ({ makeToast }),
 }));
+
+vi.mock('@/utils/downloadBlob', () => ({ downloadBlob: vi.fn() }));
 
 vi.mock('@/api/panels', () => ({
   getPanelOptions: vi.fn(() => new Promise(() => {})),
@@ -107,6 +108,20 @@ describe('PanelsTable', () => {
     expect(vi.mocked(browsePanelsXlsx).mock.calls[0][0]).toMatchObject({
       fields: 'symbol,category',
     });
+  });
+
+  it('says when an export does not hold every row', async () => {
+    vi.mocked(browsePanelsXlsx).mockResolvedValueOnce(new Blob(['x']));
+    const wrapper = mountPanelsTable();
+    Object.assign(wrapper.vm, { selected_columns: ['symbol'], totalRows: 10_001 });
+
+    await wrapper.vm.requestExcel();
+
+    expect(makeToast).toHaveBeenCalledWith(
+      expect.stringContaining('10,000 of 10,001'),
+      'Export incomplete',
+      'warning'
+    );
   });
 
   it('counts the rows on screen and labels columns with their acronyms', async () => {

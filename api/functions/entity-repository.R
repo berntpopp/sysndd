@@ -4,35 +4,13 @@
 # All functions use parameterized queries via db-helpers.R for SQL injection prevention.
 #
 # Functions:
-# - entity_find_by_id: Find single entity by ID
 # - entity_create: Create new entity
 # - entity_deactivate: Deactivate entity (set is_active = 0)
-# - entity_find_with_reviews: Find entities with review data (eager loading)
-# - entity_exists: Check if entity exists
+# - entity_reactivate: Undo a deactivation
 
 library(tibble)
 library(dplyr)
-library(glue)
 library(rlang)
-
-#' Find entity by ID
-#'
-#' @param entity_id Integer entity ID
-#' @return Tibble with 1 row if found, 0 rows if not found
-#'
-#' @examples
-#' \dontrun{
-#' entity <- entity_find_by_id(5)
-#' }
-#'
-#' @export
-entity_find_by_id <- function(entity_id) {
-  # nolint start: line_length_linter
-  sql <- "SELECT entity_id, hgnc_id, hpo_mode_of_inheritance_term, disease_ontology_id_version, ndd_phenotype, is_active, replaced_by, entry_date, entry_user_id FROM ndd_entity WHERE entity_id = ?"
-  # nolint end
-
-  db_execute_query(sql, list(entity_id))
-}
 
 #' Create new entity
 #'
@@ -163,76 +141,4 @@ entity_reactivate <- function(entity_id) {
   sql <- "UPDATE ndd_entity SET is_active = 1, replaced_by = NULL WHERE entity_id = ? AND is_active = 0"
 
   db_execute_statement(sql, list(entity_id))
-}
-
-#' Find entities with review data (eager loading)
-#'
-#' Performs a LEFT JOIN with ndd_entity_review to load entity and review data
-#' in a single query. Uses dynamic SQL for IN clause (safe - only for placeholders).
-#'
-#' @param entity_ids Integer vector of entity IDs
-#'
-#' @return Tibble with joined entity and review data
-#'
-#' @examples
-#' \dontrun{
-#' # Single entity
-#' data <- entity_find_with_reviews(5)
-#'
-#' # Multiple entities
-#' data <- entity_find_with_reviews(c(5, 10, 15))
-#' }
-#'
-#' @export
-entity_find_with_reviews <- function(entity_ids) {
-  # Generate placeholders for IN clause
-  placeholders <- paste(rep("?", length(entity_ids)), collapse = ", ")
-
-  # Use glue for dynamic SQL (safe - only for placeholders, not user values)
-  sql <- glue::glue("
-    SELECT
-      e.entity_id,
-      e.hgnc_id,
-      e.hpo_mode_of_inheritance_term,
-      e.disease_ontology_id_version,
-      e.ndd_phenotype,
-      e.is_active,
-      e.replaced_by,
-      e.entry_date,
-      e.entry_user_id,
-      r.review_id,
-      r.synopsis,
-      r.is_primary,
-      r.review_approved,
-      r.approving_user_id
-    FROM ndd_entity e
-    LEFT JOIN ndd_entity_review r ON e.entity_id = r.entity_id
-    WHERE e.entity_id IN ({placeholders})
-    ORDER BY e.entity_id, r.review_id DESC
-  ")
-
-  # Pass entity_ids as list for parameterized query
-  db_execute_query(sql, as.list(entity_ids))
-}
-
-#' Check if entity exists
-#'
-#' @param entity_id Integer entity ID
-#'
-#' @return Logical TRUE if exists, FALSE otherwise
-#'
-#' @examples
-#' \dontrun{
-#' if (entity_exists(5)) {
-#'   # Entity exists
-#' }
-#' }
-#'
-#' @export
-entity_exists <- function(entity_id) {
-  sql <- "SELECT 1 FROM ndd_entity WHERE entity_id = ? LIMIT 1"
-
-  result <- db_execute_query(sql, list(entity_id))
-
-  return(nrow(result) > 0)
 }

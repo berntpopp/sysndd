@@ -247,9 +247,6 @@ export function useNetworkData(): NetworkDataState {
     error.value = null;
     isPreparing.value = false;
 
-    console.log('[useNetworkData] Fetching public network snapshot preset');
-    const startTime = performance.now();
-
     try {
       const data = await waitForSharedNetworkRequest(preloadNetworkData(), controller.signal);
       if (!isCurrentRequest()) return;
@@ -266,18 +263,6 @@ export function useNetworkData(): NetworkDataState {
       if (!isCurrentRequest()) return;
       layoutPositions.value = positions;
       networkData.value = data;
-
-      const elapsed = performance.now() - startTime;
-      console.log(`[useNetworkData] Fetch complete in ${elapsed.toFixed(0)}ms`);
-      console.log(
-        `[useNetworkData] Received ${data.nodes?.length || 0} nodes, ${data.edges?.length || 0} edges`
-      );
-
-      if (data.metadata?.edges_filtered) {
-        console.log(
-          `[useNetworkData] Edges filtered: showing ${data.metadata.edge_count} of ${data.metadata.total_edges} total`
-        );
-      }
     } catch (err) {
       if (!isCurrentRequest()) return;
       isPreparing.value = isSnapshotPreparingError(err);
@@ -305,57 +290,27 @@ export function useNetworkData(): NetworkDataState {
   const cytoscapeElements = computed<ElementDefinition[]>(() => {
     if (!networkData.value) return [];
 
-    console.log(
-      `[useNetworkData] Transforming ${networkData.value.nodes.length} nodes, ${networkData.value.edges.length} edges`
-    );
-    const startTime = performance.now();
-    const elements = buildCytoscapeElements(networkData.value, {
+    return buildCytoscapeElements(networkData.value, {
       positions: layoutPositions.value,
     });
-
-    const elapsed = performance.now() - startTime;
-    console.log(
-      `[useNetworkData] Transform complete in ${elapsed.toFixed(0)}ms (${elements.length} elements)`
-    );
-    return elements;
   });
 
   const cytoscapeInitialElements = computed<ElementDefinition[]>(() => {
     if (!networkData.value) return [];
 
-    console.log(
-      `[useNetworkData] Building initial graph from ${networkData.value.nodes.length} nodes, ${networkData.value.edges.length} edges`
-    );
-    const startTime = performance.now();
-    const elements = buildCytoscapeElements(networkData.value, {
+    return buildCytoscapeElements(networkData.value, {
       initialDefaultEdgesOnly: true,
       positions: layoutPositions.value,
     });
-
-    const elapsed = performance.now() - startTime;
-    console.log(
-      `[useNetworkData] Initial graph built in ${elapsed.toFixed(0)}ms (${elements.length} elements)`
-    );
-    return elements;
   });
 
   const cytoscapeNodeElements = computed<ElementDefinition[]>(() => {
     if (!networkData.value) return [];
 
-    console.log(
-      `[useNetworkData] Building node graph from ${networkData.value.nodes.length} nodes`
-    );
-    const startTime = performance.now();
-    const elements = buildCytoscapeElements(networkData.value, {
+    return buildCytoscapeElements(networkData.value, {
       omitEdges: true,
       positions: layoutPositions.value,
     });
-
-    const elapsed = performance.now() - startTime;
-    console.log(
-      `[useNetworkData] Node graph built in ${elapsed.toFixed(0)}ms (${elements.length} elements)`
-    );
-    return elements;
   });
 
   /**

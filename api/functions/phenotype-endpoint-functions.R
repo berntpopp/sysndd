@@ -32,8 +32,6 @@ generate_phenotype_entities_list <- function(
   # set start time
   start_time <- Sys.time()
 
-  filter <- URLdecode(filter)
-
   # generate sort expression based on sort input
   sort_exprs <- generate_sort_expressions(sort, unique_id = "entity_id")
 
@@ -61,9 +59,13 @@ generate_phenotype_entities_list <- function(
     dplyr::filter(!is.na(modifier_phenotype_id))
 
   # apply filters
+  sort_rows <- function(rows) apply_sort_expressions(rows, sort_exprs)
   sysndd_db_entity_phenotype_table <- entity_phenotype_table %>%
-    dplyr::filter(!!!rlang::parse_exprs(filter_exprs)) %>%
-    arrange(!!!rlang::parse_exprs(sort_exprs))
+    apply_filter_expressions(filter_exprs) %>%
+    sort_rows()
+  page_after <- resolve_page_after(
+    sysndd_db_entity_phenotype_table, page_after, "entity_id", entity_phenotype_table, sort_rows, page_size
+  )
 
   # use the helper generate_tibble_fspec to
   # generate fields specs from a tibble

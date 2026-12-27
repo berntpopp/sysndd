@@ -245,8 +245,8 @@
            the export exceeds the row threshold. -->
     <ConfirmActionModal
       v-model="showExportModal"
-      title="Export a large number of logs?"
-      :message="`This export contains ${totalRows.toLocaleString()} rows and may take a while. Continue?`"
+      title="Export only part of the logs?"
+      :message="`An export holds at most ${MAX_EXPORT_ROWS.toLocaleString()} rows. It will contain the first ones of the ${totalRows.toLocaleString()} matching logs in the current order. Use a filter to export the others. Continue?`"
       confirm-label="Export"
       confirm-variant="primary"
       header-bg-variant="primary"

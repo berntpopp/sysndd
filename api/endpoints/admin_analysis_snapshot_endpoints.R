@@ -65,9 +65,9 @@ function(req, res, analysis_type = NULL, force = FALSE) {
 #* Per-preset analysis snapshot status (Administrator only)
 #*
 #* Returns the manifest state (missing / available / stale /
-#* source_version_mismatch) for each supported analysis preset, with timestamps
-#* and stored row counts, so an operator can watch a rebuild progress without DB
-#* access.
+#* source_version_mismatch / schema_version_mismatch) for each supported
+#* analysis preset, with timestamps and stored row counts, so an operator can
+#* watch a rebuild progress without DB access.
 #*
 #* @tag admin
 #* @serializer unboxedJSON

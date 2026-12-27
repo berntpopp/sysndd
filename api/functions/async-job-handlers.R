@@ -147,8 +147,12 @@ if (!exists(
 .async_job_run_clustering <- function(job, payload, state, worker_config) {
   genes <- .async_job_payload_field(payload, "genes")
   algorithm <- .async_job_payload_scalar(payload, "algorithm")
+  # Jobs queued by an older release carry both tables in the payload; newer
+  # submissions let gen_string_clust_obj() read the STRING ids from the database.
   string_id_table <- .async_job_payload_field(payload, "string_id_table", required = FALSE)
-  category_links <- .async_job_payload_field(payload, "category_links", required = FALSE)
+  category_links <- .async_job_payload_field(
+    payload, "category_links", required = FALSE, default = clustering_category_links()
+  )
   # #574 D3: the cheap-path selector/fingerprint provenance the submit
   # service (job-functional-submission-service.R) recorded in the payload.
   # Absent on legacy/explicit-genes payloads pre-dating #574 (required =
@@ -199,26 +203,6 @@ if (!exists(
   )
 }
 
-.async_job_chain_llm <- function(result, job, cluster_type) {
-  if (!exists("trigger_llm_batch_generation", mode = "function")) {
-    return(invisible(result))
-  }
-
-  llm_clusters <- result
-
-  if (is.list(result) && "clusters" %in% names(result) && !is.null(result[["clusters"]])) {
-    llm_clusters <- result[["clusters"]]
-  }
-
-  trigger_llm_batch_generation(
-    clusters = llm_clusters,
-    cluster_type = cluster_type,
-    parent_job_id = job$job_id[[1]]
-  )
-
-  invisible(result)
-}
-
 .async_job_phenotype_matrix <- function(payload) {
   sysndd_db_phenotypes <- payload$ndd_entity_view_tbl |>
     dplyr::left_join(payload$ndd_review_phenotype_connect_tbl, by = "entity_id") |>
@@ -227,7 +211,7 @@ if (!exists(
     dplyr::mutate(ndd_phenotype = dplyr::case_when(
       ndd_phenotype == 1 ~ "Yes",
       ndd_phenotype == 0 ~ "No",
-      TRUE ~ ndd_phenotype
+      TRUE ~ as.character(ndd_phenotype)
     )) |>
     dplyr::filter(ndd_phenotype == "Yes") |>
     dplyr::filter(category %in% payload$categories) |>
@@ -287,19 +271,22 @@ if (!exists(
   progress <- .async_job_progress_reporter(job$job_id[[1]], throttle_seconds = 0)
 
   progress("prepare_matrix", "Preparing phenotype matrix...", current = 0, total = 2)
-  phenotype_matrix <- .async_job_phenotype_matrix(payload)
+  if (is.null(payload$ndd_entity_view_tbl)) {
+    input <- generate_phenotype_cluster_input(
+      categories = .async_job_payload_field(payload, "categories")
+    )
+    phenotype_matrix <- input$matrix
+    identifiers <- input$entity_gene_map
+  } else {
+    # Job queued by an older release, with the source tables in its payload.
+    phenotype_matrix <- .async_job_phenotype_matrix(payload)
+    identifiers <- dplyr::select(payload$ndd_entity_view_tbl, entity_id, hgnc_id, symbol)
+  }
   progress("cluster", "Running phenotype clustering...", current = 1, total = 2)
   phenotype_clusters <- gen_mca_clust_obj(phenotype_matrix)
   progress("complete", "Phenotype clustering complete", current = 2, total = 2)
 
-  identifiers <- payload$ndd_entity_view_tbl |>
-    dplyr::select(entity_id, hgnc_id, symbol)
-
-  phenotype_clusters |>
-    tidyr::unnest(identifiers) |>
-    dplyr::mutate(entity_id = as.integer(entity_id)) |>
-    dplyr::left_join(identifiers, by = "entity_id") |>
-    tidyr::nest(identifiers = c(entity_id, hgnc_id, symbol))
+  phenotype_clusters_with_genes(phenotype_clusters, identifiers)
 }
 
 .async_job_run_ontology_update <- function(job, payload, state, worker_config) {
@@ -311,7 +298,8 @@ if (!exists(
     mode_of_inheritance_list = payload$mode_of_inheritance_list,
     max_file_age = 0,
     output_path = "data/",
-    progress_callback = progress
+    progress_callback = progress,
+    existing_versions = .async_job_ontology_state()$current
   )
   progress("complete", "Ontology update complete", current = 4, total = 4)
 
@@ -332,20 +320,25 @@ if (!exists(
   }
 }
 
+# One entry per job type:
+#   cancel_mode  "best_effort": a running job may be stopped at any point;
+#                "non_interruptible": once running it always finishes.
+#   claim_loss   optional; "continue" lets the handler finish after the claim is
+#                lost instead of ending the worker (see async-job-heartbeat.R).
+# clustering and phenotype_clustering must not queue LLM generation afterwards:
+# anyone can submit them, so a follow-up job would let a visitor spend the Gemini
+# budget and replace published summaries. Summaries are generated for the
+# published snapshot only, by its refresh job.
 async_job_handler_registry <- list(
   clustering = list(
     cancel_mode = "best_effort",
     run = .async_job_run_clustering,
-    after_success = function(result, job, payload, state, worker_config) {
-      .async_job_chain_llm(result, job, cluster_type = "functional")
-    }
+    after_success = .async_job_after_success_noop
   ),
   phenotype_clustering = list(
     cancel_mode = "best_effort",
     run = .async_job_run_phenotype_clustering,
-    after_success = function(result, job, payload, state, worker_config) {
-      .async_job_chain_llm(result, job, cluster_type = "phenotype")
-    }
+    after_success = .async_job_after_success_noop
   ),
   ontology_update = list(
     cancel_mode = "non_interruptible",
@@ -409,6 +402,9 @@ async_job_handler_registry <- list(
   ),
   backup_restore = list(
     cancel_mode = "non_interruptible",
+    # The restore replaces async_jobs itself, so this job's claim normally
+    # disappears half-way. Stopping there would leave a half-restored database.
+    claim_loss = "continue",
     run = .async_job_run_backup_restore,
     after_success = .async_job_after_success_noop
   ),

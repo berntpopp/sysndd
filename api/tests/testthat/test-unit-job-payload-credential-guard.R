@@ -87,7 +87,6 @@ test_that("migrated durable handlers resolve DB creds at run time via the resolv
   .expect_resolves_creds("functions/comparisons-functions.R")
   .expect_resolves_creds("functions/async-job-maintenance-handlers.R")
   .expect_resolves_creds("functions/pubtator-functions.R")
-  .expect_resolves_creds("functions/llm-batch-generator.R")
 })
 
 test_that("no durable handler reads db_config from the job payload (#535 S2b MEDIUM-1)", {

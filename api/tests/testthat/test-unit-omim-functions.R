@@ -641,7 +641,7 @@ test_that("check_file_age_days returns TRUE for file created today", {
     source(file.path(api_dir, "functions", "file-functions.R"))
 
     withr::with_tempdir({
-      temp_path <- tempdir()
+      temp_path <- getwd()
       current_date <- format(Sys.Date(), "%Y-%m-%d")
       temp_file <- file.path(temp_path, paste0("genemap2.", current_date, ".txt"))
       writeLines("test content", temp_file)
@@ -659,7 +659,7 @@ test_that("check_file_age_days returns FALSE for file older than threshold", {
     source(file.path(api_dir, "functions", "file-functions.R"))
 
     withr::with_tempdir({
-      temp_path <- tempdir()
+      temp_path <- getwd()
       old_date <- format(Sys.Date() - 3, "%Y-%m-%d")
       temp_file <- file.path(temp_path, paste0("genemap2.", old_date, ".txt"))
       writeLines("test content", temp_file)
@@ -677,7 +677,7 @@ test_that("check_file_age_days returns TRUE for file within threshold", {
     source(file.path(api_dir, "functions", "file-functions.R"))
 
     withr::with_tempdir({
-      temp_path <- tempdir()
+      temp_path <- getwd()
       yesterday_date <- format(Sys.Date() - 1, "%Y-%m-%d")
       temp_file <- file.path(temp_path, paste0("genemap2.", yesterday_date, ".txt"))
       writeLines("test content", temp_file)
@@ -700,7 +700,7 @@ test_that("download_genemap2 returns cached file when fresh", {
     source(file.path(api_dir, "functions", "omim-functions.R"))
 
     withr::with_tempdir({
-      temp_path <- tempdir()
+      temp_path <- getwd()
       current_date <- format(Sys.Date(), "%Y-%m-%d")
       cached_file <- file.path(temp_path, paste0("genemap2.", current_date, ".txt"))
       writeLines("cached content", cached_file)
@@ -910,7 +910,7 @@ test_that("download_mim2gene returns cached file when fresh", {
     source(file.path(api_dir, "functions", "omim-functions.R"))
 
     withr::with_tempdir({
-      temp_path <- tempdir()
+      temp_path <- getwd()
       current_date <- format(Sys.Date(), "%Y-%m-%d")
       cached_file <- file.path(temp_path, paste0("mim2gene.", current_date, ".txt"))
       writeLines("cached mim2gene content", cached_file)
@@ -962,97 +962,92 @@ test_that("get_omim_download_key never emits the key via message/warning", {
   })
 })
 
+source_omim_download_functions <- function() {
+  for (file in c("external-proxy-request-state", "external-proxy-functions", "file-functions", "omim-functions")) {
+    source(file.path(api_dir, "functions", paste0(file, ".R")))
+  }
+}
+
 test_that("download_genemap2 HTTP-failure error never leaks the OMIM_DOWNLOAD_KEY", {
-  tryCatch({
-    source(file.path(api_dir, "functions", "omim-functions.R"))
+  source_omim_download_functions()
 
-    testthat::local_mocked_bindings(
-      req_perform = function(req, ...) httr2::response(status_code = 403),
-      .package = "httr2"
-    )
+  testthat::local_mocked_bindings(
+    req_perform = function(req, ...) httr2::response(status_code = 403),
+    .package = "httr2"
+  )
 
-    withr::with_tempdir({
-      temp_path <- paste0(tempdir(), "/")
-      withr::with_envvar(c(OMIM_DOWNLOAD_KEY = "leak-canary-key"), {
-        err <- tryCatch({
-          download_genemap2(output_path = temp_path, force = TRUE)
-          NULL
-        }, error = function(e) e)
-
-        expect_false(is.null(err))
-        expect_match(conditionMessage(err), "HTTP 403")
-        expect_false(grepl("leak-canary-key", conditionMessage(err), fixed = TRUE))
-      })
-    })
-  }, error = function(e) {
-    skip(paste("omim-functions.R requires additional dependencies:", e$message))
-  })
-})
-
-test_that("download_genemap2 force=TRUE bypasses a fresh TTL cache and re-downloads", {
-  tryCatch({
-    source(file.path(api_dir, "functions", "file-functions.R"))
-    source(file.path(api_dir, "functions", "omim-functions.R"))
-
-    testthat::local_mocked_bindings(
-      req_perform = function(req, ...) {
-        httr2::response(status_code = 200, body = charToRaw("fresh network content"))
-      },
-      .package = "httr2"
-    )
-
-    withr::with_tempdir({
-      temp_path <- paste0(tempdir(), "/")
-      current_date <- format(Sys.Date(), "%Y-%m-%d")
-      cached_file <- paste0(temp_path, "genemap2.", current_date, ".txt")
-      writeLines("stale-looking but fresh-dated cached content", cached_file)
-
-      withr::with_envvar(c(OMIM_DOWNLOAD_KEY = "test_key"), {
-        # Without force, the fresh (today-dated) cache file short-circuits
-        # the network call entirely (TTL cache path).
-        cached_result <- download_genemap2(output_path = temp_path)
-        expect_equal(readLines(cached_result), "stale-looking but fresh-dated cached content")
-
-        # With force=TRUE the same fresh cache is bypassed and the mocked
-        # network response overwrites it.
-        forced_result <- download_genemap2(output_path = temp_path, force = TRUE)
-        expect_equal(forced_result, cached_file)
-        expect_equal(readLines(forced_result), "fresh network content")
-      })
-    })
-  }, error = function(e) {
-    skip(paste("omim-functions.R requires additional dependencies:", e$message))
-  })
-})
-
-test_that("download_mim2gene propagates an httr2 timeout abort unchanged (retry/timeout preserved)", {
-  tryCatch({
-    source(file.path(api_dir, "functions", "file-functions.R"))
-    source(file.path(api_dir, "functions", "omim-functions.R"))
-
-    testthat::local_mocked_bindings(
-      req_perform = function(req, ...) {
-        rlang::abort(
-          "Request failed [timeout]: exceeded timeout of 30s",
-          class = "httr2_timeout"
-        )
-      },
-      .package = "httr2"
-    )
-
-    withr::with_tempdir({
-      temp_path <- paste0(tempdir(), "/")
+  withr::with_tempdir({
+    temp_path <- paste0(tempdir(), "/")
+    withr::with_envvar(c(OMIM_DOWNLOAD_KEY = "leak-canary-key"), {
       err <- tryCatch({
-        download_mim2gene(output_path = temp_path, force = TRUE)
+        download_genemap2(output_path = temp_path, force = TRUE)
         NULL
       }, error = function(e) e)
 
       expect_false(is.null(err))
-      expect_true(inherits(err, "httr2_timeout"))
-      expect_match(conditionMessage(err), "timeout", ignore.case = TRUE)
+      expect_match(conditionMessage(err), "HTTP 403")
+      expect_false(grepl("leak-canary-key", conditionMessage(err), fixed = TRUE))
     })
-  }, error = function(e) {
-    skip(paste("omim-functions.R requires additional dependencies:", e$message))
+  })
+})
+
+test_that("download_genemap2 force=TRUE bypasses a fresh TTL cache and re-downloads", {
+  source_omim_download_functions()
+  # Validation needs a file in the real layout; the size floor is lowered.
+  withr::local_envvar(IMPORT_MIN_ROWS_GENEMAP2 = "1")
+  fresh <- paste0("# Chromosome\tGenomic\n", paste(c("chr1", rep("x", 13)), collapse = "\t"))
+
+  testthat::local_mocked_bindings(
+    req_perform = function(req, ...) {
+      httr2::response(status_code = 200, body = charToRaw(fresh))
+    },
+    .package = "httr2"
+  )
+
+  withr::with_tempdir({
+    temp_path <- paste0(tempdir(), "/")
+    current_date <- format(Sys.Date(), "%Y-%m-%d")
+    cached_file <- paste0(temp_path, "genemap2.", current_date, ".txt")
+    writeLines("stale-looking but fresh-dated cached content", cached_file)
+
+    withr::with_envvar(c(OMIM_DOWNLOAD_KEY = "test_key"), {
+      # Without force, the fresh (today-dated) cache file short-circuits
+      # the network call entirely (TTL cache path).
+      cached_result <- download_genemap2(output_path = temp_path)
+      expect_equal(readLines(cached_result), "stale-looking but fresh-dated cached content")
+
+      # With force=TRUE the same fresh cache is bypassed and the mocked
+      # network response overwrites it.
+      forced_result <- download_genemap2(output_path = temp_path, force = TRUE)
+      expect_equal(forced_result, cached_file)
+      expect_equal(paste(readLines(forced_result, warn = FALSE), collapse = "\n"), fresh)
+    })
+  })
+})
+
+test_that("download_mim2gene propagates an httr2 timeout abort unchanged (retry/timeout preserved)", {
+  source_omim_download_functions()
+
+  testthat::local_mocked_bindings(
+    req_perform = function(req, ...) {
+      rlang::abort(
+        "Request failed [timeout]: exceeded timeout of 30s",
+        class = "httr2_timeout"
+      )
+    },
+    .package = "httr2"
+  )
+
+  withr::with_tempdir({
+    temp_path <- paste0(tempdir(), "/")
+    err <- tryCatch({
+      download_mim2gene(output_path = temp_path, force = TRUE)
+      NULL
+    }, error = function(e) e)
+
+    expect_false(is.null(err))
+    expect_true(inherits(err, "httr2_timeout"))
+    expect_match(conditionMessage(err), "timeout", ignore.case = TRUE)
   })
 })
 

@@ -76,6 +76,7 @@ import * as d3 from 'd3';
 
 // Typed API client (W5)
 import { getPhenotypeFunctionalCorrelation, isSnapshotPreparingError } from '@/api/analysis';
+import { escapeHtml } from '@/utils/escapeHtml';
 
 export default {
   name: 'AnalysesPhenotypeFunctionalCorrelation',
@@ -234,7 +235,7 @@ export default {
         const [mx, my] = d3.pointer(event);
         tooltip
           .html(
-            `<strong>${clusterLabel(d.x)} vs. ${clusterLabel(d.y)}</strong><br>r = ${Number.isFinite(d.value) ? d3.format('.2f')(d.value) : '—'}`
+            `<strong>${escapeHtml(clusterLabel(d.x))} vs. ${escapeHtml(clusterLabel(d.y))}</strong><br>r = ${Number.isFinite(d.value) ? d3.format('.2f')(d.value) : '—'}`
           )
           .style('left', `${mx + margin.left + 20}px`)
           .style('top', `${my + margin.top}px`);

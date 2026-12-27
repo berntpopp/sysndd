@@ -9,8 +9,6 @@ import {
   listEntities,
   listEntitiesXlsx,
   createEntity,
-  renameEntity,
-  deactivateEntity,
   getEntityPhenotypes,
   getEntityVariation,
   getEntityVariationEvidence,
@@ -172,59 +170,6 @@ describe('api/entity — createEntity', () => {
     if (isApiError(caught)) {
       expect(caught.response?.status).toBe(409);
     }
-  });
-});
-
-describe('api/entity — renameEntity', () => {
-  it('POSTs the rename_json body', async () => {
-    let receivedBody: unknown = null;
-    server.use(
-      http.post('/api/entity/rename', async ({ request }) => {
-        receivedBody = await request.json();
-        return HttpResponse.json({ status: 200, entry: { entity_id: 8 } });
-      })
-    );
-
-    await renameEntity({
-      rename_json: {
-        entity: {
-          entity_id: 7,
-          hgnc_id: 'HGNC:4586',
-          hpo_mode_of_inheritance_term: 'AD',
-          ndd_phenotype: 1,
-          disease_ontology_id_version: 'OMIM:613970-2026-05-01',
-        },
-      },
-    });
-
-    expect((receivedBody as { rename_json?: unknown }).rename_json).toBeDefined();
-  });
-});
-
-describe('api/entity — deactivateEntity', () => {
-  it('POSTs the deactivate_json body', async () => {
-    let receivedBody: unknown = null;
-    server.use(
-      http.post('/api/entity/deactivate', async ({ request }) => {
-        receivedBody = await request.json();
-        return HttpResponse.json({ status: 200, message: 'OK' });
-      })
-    );
-
-    await deactivateEntity({
-      deactivate_json: {
-        entity: {
-          entity_id: 7,
-          hgnc_id: 'HGNC:4586',
-          hpo_mode_of_inheritance_term: 'AD',
-          ndd_phenotype: 1,
-          is_active: 0,
-          replaced_by: null,
-        },
-      },
-    });
-
-    expect((receivedBody as { deactivate_json?: unknown }).deactivate_json).toBeDefined();
   });
 });
 

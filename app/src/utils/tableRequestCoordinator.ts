@@ -144,3 +144,29 @@ export function createTableRequestCoordinator<T>(recentWindowMs = 500) {
 
   return { request };
 }
+
+export type TableRequestTransport<T> = Pick<
+  ReturnType<typeof createTableRequestCoordinator<T>>,
+  'request'
+>;
+
+/**
+ * Sends every request, without sharing or caching responses between instances.
+ * For tables that only need stale responses dropped.
+ */
+export function createDirectTableTransport<T>(): TableRequestTransport<T> {
+  return {
+    async request({ params, fetcher, apply, onError, isCurrent }) {
+      const source: TableRequestSource = 'network';
+      try {
+        const data = await fetcher();
+        if (!isCurrent(params)) return { handled: false, source };
+        apply(data, source);
+      } catch (error) {
+        if (!isCurrent(params)) return { handled: false, source };
+        onError(error, source);
+      }
+      return { handled: true, source };
+    },
+  };
+}

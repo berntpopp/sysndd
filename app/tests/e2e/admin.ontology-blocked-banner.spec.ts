@@ -174,10 +174,10 @@ test.describe('admin: ontology blocked banner (#470)', () => {
       await expect(option).toBeVisible({ timeout: 15_000 });
       await option.click();
 
-      // After selection the "Current Selection" panel shows "Selected entity 123".
+      // After selection the summary region names the entity.
       await expect(
-        page.getByText(`Selected entity ${SEEDED_ENTITY_ID}`),
-      ).toBeVisible({ timeout: 15_000 });
+        page.getByRole('region', { name: 'Selected entity summary' }),
+      ).toContainText(`sysndd:${SEEDED_ENTITY_ID}`, { timeout: 15_000 });
 
       // ── Step 2: open the rename-disease workflow ──────────────────────────
       // The "Rename disease" BButton has aria-label="Rename disease"

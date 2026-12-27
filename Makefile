@@ -42,7 +42,7 @@ RESET := \033[0m
 # =============================================================================
 # PHONY Declarations
 # =============================================================================
-.PHONY: help check-r check-npm check-docker install-api install-app dev serve-app build-app verify-app-bundle-budget watch-app test-api test-api-fast test-api-full mcp-transport-spike test-mcp-smoke test-mcp-edge smoke-lane-isolation coverage lint-api lint-app format-api format-app verify-seo-app code-quality-audit pre-commit ci-local _ci-cleanup preflight docker-build docker-up docker-down docker-dev docker-dev-db docker-logs docker-status cache-clear refresh-analysis-snapshots install-dev doctor worktree-setup worktree-prune refresh-fixtures test-ci-scripts verify-gate playwright-stack playwright-stack-down playwright-stack-logs docs-screenshots docs-screenshots-down verify-doc-screenshots _playwright-seed-templates _playwright-seed-users _playwright-seed-e2e-baseline analysis-release-zenodo-package analysis-release-zenodo-upload-draft
+.PHONY: help check-r check-npm check-docker install-api install-app dev serve-app build-app verify-app-bundle-budget watch-app test-api test-api-fast test-api-full mcp-transport-spike test-mcp-smoke test-mcp-edge smoke-lane-isolation coverage lint-api lint-app format-api format-app verify-seo-app code-quality-audit pre-commit ci-local _ci-cleanup preflight docker-build docker-up docker-down docker-dev docker-dev-db docker-logs docker-status cache-clear refresh-analysis-snapshots install-dev doctor worktree-setup worktree-prune refresh-fixtures test-ci-scripts playwright-stack playwright-stack-down playwright-stack-logs docs-screenshots docs-screenshots-down verify-doc-screenshots _playwright-seed-templates _playwright-seed-users _playwright-seed-e2e-baseline analysis-release-zenodo-package analysis-release-zenodo-upload-draft
 
 # =============================================================================
 # Help Target (Self-documenting)
@@ -324,17 +324,16 @@ test-ci-scripts: ## [quality] Run lightweight bash harnesses for CI helper scrip
 	@bash $(ROOT_DIR)/scripts/tests/test-ci-smoke.sh && \
 		printf "$(GREEN)✓ ci-smoke harness green$(RESET)\n" || \
 		(printf "$(RED)✗ ci-smoke harness failed$(RESET)\n" && exit 1)
-
-verify-gate: ## [quality] Run verify-test-gate.sh + its bash harness (Phase B B4)
-	@$(MAKE) test-ci-scripts
-	@printf "$(CYAN)==> Running verify-test-gate.sh harness...$(RESET)\n"
-	@bash $(ROOT_DIR)/scripts/tests/test-verify-test-gate.sh && \
-		printf "$(GREEN)✓ verify-test-gate harness green$(RESET)\n" || \
-		(printf "$(RED)✗ verify-test-gate harness failed$(RESET)\n" && exit 1)
-	@printf "$(CYAN)==> Running verify-test-gate.sh on current branch...$(RESET)\n"
-	@bash $(ROOT_DIR)/scripts/verify-test-gate.sh && \
-		printf "$(GREEN)✓ verify-test-gate clean on current branch$(RESET)\n" || \
-		(printf "$(RED)✗ verify-test-gate rejected current branch$(RESET)\n" && exit 1)
+	@printf "$(CYAN)==> Running ci-summary.sh harness...$(RESET)\n"
+	@bash $(ROOT_DIR)/scripts/tests/test-ci-summary.sh && \
+		printf "$(GREEN)✓ ci-summary harness green$(RESET)\n" || \
+		(printf "$(RED)✗ ci-summary harness failed$(RESET)\n" && exit 1)
+	@bash $(ROOT_DIR)/scripts/tests/test-restore-paths.sh
+	@if docker compose version >/dev/null 2>&1; then \
+		bash $(ROOT_DIR)/scripts/tests/test-compose-commands.sh; \
+	else \
+		printf "$(YELLOW)Skipped the compose command checks: docker compose is not installed$(RESET)\n"; \
+	fi
 
 # Configuration for preflight validation
 #
@@ -466,8 +465,8 @@ docker-dev: check-docker ## [docker] Start full dev stack (app + api + db + dev 
 	@printf "  make docker-status     Show container status\n"
 	@printf "  make watch-app         Enable Compose Watch for hot-reload\n"
 	@printf "  make dev-rebuild       Rebuild images (after Dockerfile changes)\n"
-	@printf "  make db-restore-latest Restore latest DB backup + recreate views\n"
-	@printf "  make db-views-rebuild  Replay R-script views (post-restore fix)\n"
+	@printf "  make db-restore-latest Restore latest DB backup\n"
+	@printf "  make db-views-rebuild  Recreate R-script views that are missing\n"
 	@printf "  make cache-clear       Wipe API memoise cache\n"
 	@printf "  make docker-down       Stop everything\n"
 
@@ -478,7 +477,7 @@ dev-rebuild: check-docker ## [docker] Rebuild app+api images and restart dev sta
 		(printf "$(RED)✗ dev-rebuild failed$(RESET)\n" && exit 1)
 	@printf "$(YELLOW)Note: stale images caused real bugs in the past. Use this target whenever Dockerfile.dev or Dockerfile changes.$(RESET)\n"
 
-db-restore-latest: check-docker ## [docker] Restore newest DB dump from sysndd_mysql_backup volume + recreate views
+db-restore-latest: check-docker ## [docker] Restore newest DB dump from sysndd_mysql_backup volume
 	@printf "$(CYAN)==> Restoring latest DB backup...$(RESET)\n"
 	@docker ps --format '{{.Names}}' | grep -q '^sysndd_mysql$$' || \
 		(printf "$(RED)✗ sysndd_mysql container not running. Run 'make dev' first.$(RESET)\n" && exit 1)
@@ -486,39 +485,40 @@ db-restore-latest: check-docker ## [docker] Restore newest DB dump from sysndd_m
 		'ls -t /data/*.sysndd_db.sql.gz 2>/dev/null | head -1'); \
 		[ -n "$$LATEST" ] || { printf "$(RED)✗ No backups found in sysndd_mysql_backup volume$(RESET)\n"; exit 1; }; \
 		printf "  Using: $$LATEST\n"; \
-		docker run --rm -v sysndd_mysql_backup:/data alpine sh -c "gzip -dc $$LATEST" \
-			| sed -E 's#/\*![0-9]{5} DEFINER=[^*]*\*/##g' \
+		restorable_dump() { \
+			docker run --rm -v sysndd_mysql_backup:/data alpine gzip -dc "$$LATEST" \
+				| LC_ALL=C awk -v definer=strip -f $(ROOT_DIR)/api/functions/backup-restore-filter.awk; \
+		}; \
+		restorable_dump > /dev/null || { printf "$(RED)✗ This dump cannot be restored. The database was not changed.$(RESET)\n"; exit 1; }; \
+		restorable_dump \
 			| docker exec -i sysndd_mysql sh -c 'mysql -u "$$MYSQL_USER" -p"$$MYSQL_PASSWORD" "$$MYSQL_DATABASE"' \
 			2> >(grep -vE "Using a password" >&2 || true); \
 		docker exec -i sysndd_mysql sh -c 'mysql -u "$$MYSQL_USER" -p"$$MYSQL_PASSWORD" "$$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM non_alt_loci_set"' >/dev/null 2>&1 \
 			|| { printf "$(RED)✗ Restore readiness probe failed (core table missing after restore)$(RESET)\n"; exit 1; }
+	@# The dump holds the views as the migrations left them; do not replay older definitions here.
 	@printf "$(GREEN)✓ Backup restored$(RESET)\n"
-	@$(MAKE) db-views-rebuild
+	@$(MAKE) cache-clear
 
-db-views-rebuild: check-docker ## [docker] Re-extract view DDL from db/C_Rcommands_set-table-connections.R and replay (fixes broken DEFINER views post-restore)
+db-views-rebuild: check-docker ## [docker] Recreate the views of db/C_Rcommands_set-table-connections.R (only for a database that lacks them)
 	@printf "$(CYAN)==> Rebuilding views from R script (DEFINER-stripped)...$(RESET)\n"
 	@docker ps --format '{{.Names}}' | grep -q '^sysndd_mysql$$' || \
 		(printf "$(RED)✗ sysndd_mysql container not running.$(RESET)\n" && exit 1)
 	@python3 -c '\
 import re, sys; \
 content = open("db/C_Rcommands_set-table-connections.R").read(); \
-matches = re.findall(r"dbSendQuery\(sysndd_db,\s*\"(CREATE OR REPLACE VIEW[^\"]*?)\"\)", content, re.DOTALL); \
-[print(m.strip() + ";") for m in matches]; \
-sys.stderr.write(f"-- Extracted {len(matches)} view definitions\n")' > /tmp/sysndd-views.sql 2>&1
-	@grep -q "CREATE OR REPLACE VIEW" /tmp/sysndd-views.sql || { \
-		printf "$(RED)✗ No view definitions extracted from C_Rcommands (regex/source drift?)$(RESET)\n"; \
-		rm -f /tmp/sysndd-views.sql; exit 1; }
-	@docker exec -i sysndd_mysql sh -c \
-		'mysql -u "$$MYSQL_USER" -p"$$MYSQL_PASSWORD" "$$MYSQL_DATABASE"' < /tmp/sysndd-views.sql \
+matches = re.findall(r"dbSendQuery\(sysndd_db,\s*\"CREATE OR REPLACE (VIEW[^\"]*?)\"\)", content, re.DOTALL); \
+matches or sys.exit("No view definitions found in C_Rcommands (regex/source drift?)"); \
+[print("CREATE OR REPLACE SQL SECURITY INVOKER " + m.strip() + ";") for m in matches]' \
+		| docker exec -i sysndd_mysql sh -c \
+		'mysql --default-character-set=utf8mb4 -u "$$MYSQL_USER" -p"$$MYSQL_PASSWORD" "$$MYSQL_DATABASE"' \
 		2> >(grep -vE "Using a password" >&2 || true)
-	@rm -f /tmp/sysndd-views.sql
 	@printf "$(GREEN)✓ Views rebuilt$(RESET)\n"
 	@$(MAKE) cache-clear
 
 cache-clear: ## [docker] Wipe API memoise cache (forces cached endpoints to recompute)
 	@printf "$(CYAN)==> Wiping API memoise cache...$(RESET)\n"
 	@docker ps --format '{{.Names}}' | grep -q '^sysndd-api-1$$' || \
-		(printf "$(YELLOW)Warning: sysndd-api-1 not running; cache wipe is a no-op$(RESET)\n" && exit 0)
+		{ printf "$(YELLOW)Warning: sysndd-api-1 not running; cache wipe is a no-op$(RESET)\n"; exit 0; }
 	@docker exec sysndd-api-1 sh -c 'find /app/cache -type f -name "*.rds" -delete' && \
 		printf "$(GREEN)✓ Cache wiped (next stats request will recompute)$(RESET)\n" || \
 		(printf "$(RED)✗ cache-clear failed$(RESET)\n" && exit 1)
@@ -607,18 +607,6 @@ _playwright-seed-templates:
 		printf "$(YELLOW)⚠ Seeding .env from .env.example$(RESET)\n"; \
 		cp $(ROOT_DIR)/.env.example $(ROOT_DIR)/.env; \
 	fi
-	@# Swap in api/config.yml.playwright as api/config.yml so the API container
-	@# connects to the playwright DB with the credentials in PLAYWRIGHT_ENV.
-	@# Preserve any existing dev config to api/config.yml.devbackup. Restore
-	@# happens via `make playwright-stack-down`.
-	@if [ -f $(ROOT_DIR)/api/config.yml ] && \
-	   ! cmp -s $(ROOT_DIR)/api/config.yml $(ROOT_DIR)/api/config.yml.playwright && \
-	   [ ! -f $(ROOT_DIR)/api/config.yml.devbackup ]; then \
-		printf "$(YELLOW)⚠ Backing up api/config.yml to api/config.yml.devbackup (will be restored on playwright-stack-down)$(RESET)\n"; \
-		cp $(ROOT_DIR)/api/config.yml $(ROOT_DIR)/api/config.yml.devbackup; \
-	fi
-	@cp $(ROOT_DIR)/api/config.yml.playwright $(ROOT_DIR)/api/config.yml
-	@printf "$(GREEN)✓ Active api/config.yml is the Playwright config$(RESET)\n"
 
 _playwright-seed-users:
 	@printf "$(CYAN)==> Seeding Playwright test users...$(RESET)\n"
@@ -678,7 +666,7 @@ playwright-stack-down: check-docker ## [test] Tear down Playwright E2E stack and
 	@cd $(ROOT_DIR) && $(PLAYWRIGHT_ENV) $(COMPOSE_PLAYWRIGHT) down -v && \
 		printf "$(GREEN)✓ Playwright stack torn down$(RESET)\n" || \
 		(printf "$(RED)✗ playwright-stack-down failed$(RESET)\n" && exit 1)
-	@# Restore the dev's api/config.yml if a backup was taken at stack-up time
+	@# Older versions of this target swapped api/config.yml and kept the original here
 	@if [ -f $(ROOT_DIR)/api/config.yml.devbackup ]; then \
 		printf "$(YELLOW)Restoring api/config.yml from api/config.yml.devbackup$(RESET)\n"; \
 		mv $(ROOT_DIR)/api/config.yml.devbackup $(ROOT_DIR)/api/config.yml; \

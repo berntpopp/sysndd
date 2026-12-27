@@ -34,6 +34,7 @@
       role="figure"
       :aria-label="`Gene structure diagram for ${geneSymbol}`"
     />
+    <p v-if="positionNote" class="position-note">{{ positionNote }}</p>
 
     <GeneStructurePlotControls
       :coloring-mode="filterState.coloringMode"
@@ -58,10 +59,12 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import useToast from '@/composables/useToast';
 import type { GeneStructureRenderData } from '@/types/ensembl';
 import type { EffectType, ColoringMode } from '@/types/protein';
 import { PATHOGENICITY_COLORS, EFFECT_TYPE_COLORS, normalizeEffectType } from '@/types/protein';
-import type { GenomicVariant } from './GenomicVisualizationTabs.vue';
+import type { GenomicVariant } from './genomicVisualizationData';
+import { formatCount } from '@/utils/displayFormat';
 import { isGeneStructureVariantVisible } from './geneStructureVariantPlotUtils';
 import {
   useGeneStructurePlot,
@@ -77,10 +80,12 @@ import GeneStructurePlotControls, {
 interface Props {
   geneData: GeneStructureRenderData;
   variants: GenomicVariant[];
+  /** Variants of this gene without a usable genomic position */
+  unplacedCount?: number;
   geneSymbol: string;
 }
 
-const props = defineProps<Props>();
+const props = withDefaults(defineProps<Props>(), { unplacedCount: 0 });
 
 const emit = defineEmits<{
   (e: 'variant-click', variant: GenomicVariant): void;
@@ -89,8 +94,24 @@ const emit = defineEmits<{
 // Template ref for the D3 container element
 const plotContainer = ref<HTMLElement | null>(null);
 
-// Reactive UI state
-const showVariants = ref(true);
+const { makeToast } = useToast();
+
+/** Says which variants are not drawn at a position reported by the source. */
+const positionNote = computed(() => {
+  const estimated = props.variants.filter((v) => v.positionSource === 'estimated').length;
+  const parts: string[] = [];
+  if (estimated > 0) {
+    parts.push(
+      `${formatCount(estimated)} of ${formatCount(props.variants.length)} positions are estimated from the variant name.`
+    );
+  }
+  if (props.unplacedCount > 0) {
+    parts.push(
+      `${formatCount(props.unplacedCount)} variant${props.unplacedCount === 1 ? ' is' : 's are'} not shown (no usable genomic position).`
+    );
+  }
+  return parts.join(' ');
+});
 
 // Filter state for pathogenicity and effect type
 // Default: Only show Pathogenic and Likely Pathogenic for clinical focus
@@ -333,10 +354,10 @@ function selectAllEffectTypes(): void {
 }
 
 /**
- * Check if variant is visible based on filters (AND logic: both pathogenicity AND effect type)
+ * Variants that pass every filter (AND logic: both pathogenicity AND effect type)
  */
-function isVariantVisible(variant: GenomicVariant): boolean {
-  return isGeneStructureVariantVisible(variant, {
+const visibleVariants = computed<GenomicVariant[]>(() => {
+  const filters = {
     pathogenicity: {
       Pathogenic: filterState.pathogenic,
       'Likely pathogenic': filterState.likelyPathogenic,
@@ -347,46 +368,27 @@ function isVariantVisible(variant: GenomicVariant): boolean {
       other: filterState.other,
     },
     effectFilters: filterState.effectFilters,
-  });
-}
+  };
+  return props.variants.filter((variant) => isGeneStructureVariantVisible(variant, filters));
+});
 
 /**
  * Get variant color based on current coloring mode
  */
 function getVariantColor(variant: GenomicVariant): string {
   if (filterState.coloringMode === 'effect') {
-    const effectType = normalizeEffectType(variant.majorConsequence);
-    return EFFECT_TYPE_COLORS[effectType] || '#888';
+    return EFFECT_TYPE_COLORS[normalizeEffectType(variant.majorConsequence)];
   }
-  return (
-    PATHOGENICITY_COLORS[variant.classification as keyof typeof PATHOGENICITY_COLORS] || '#888'
-  );
+  return PATHOGENICITY_COLORS[variant.classification];
 }
 
 /**
  * Get aggregated variant color based on current coloring mode
  */
 function getAggregatedColor(agg: AggregatedGenomicVariant): string {
-  if (filterState.coloringMode === 'effect') {
-    // Find dominant effect type
-    let dominantEffect: EffectType = 'other';
-    let maxCount = 0;
-    for (const v of agg.variants) {
-      const effectType = normalizeEffectType(v.majorConsequence);
-      // Count occurrences - simple approach
-      const count = agg.variants.filter(
-        (av) => normalizeEffectType(av.majorConsequence) === effectType
-      ).length;
-      if (count > maxCount) {
-        maxCount = count;
-        dominantEffect = effectType;
-      }
-    }
-    return EFFECT_TYPE_COLORS[dominantEffect] || '#888';
-  }
-  return (
-    PATHOGENICITY_COLORS[agg.dominantClassification as keyof typeof PATHOGENICITY_COLORS] || '#888'
-  );
+  return filterState.coloringMode === 'effect'
+    ? EFFECT_TYPE_COLORS[agg.dominantEffect]
+    : PATHOGENICITY_COLORS[agg.dominantClassification];
 }
 
 /**
@@ -398,27 +400,34 @@ function getAggregatedColor(agg: AggregatedGenomicVariant): string {
 function getInputs(): GeneStructurePlotInputs {
   return {
     geneData: props.geneData,
-    variants: props.variants,
+    visibleVariants: visibleVariants.value,
     geneSymbol: props.geneSymbol,
-    showVariants: showVariants.value,
-    isVariantVisible,
     getVariantColor,
     getAggregatedColor,
     onVariantClick: (variant) => emit('variant-click', variant),
   };
 }
 
-const { zoomDomain, render, resetZoom, downloadSVG, downloadPNG, cleanup } = useGeneStructurePlot({
+const {
+  zoomDomain,
+  render,
+  renderVariants,
+  resetZoom,
+  downloadSVG,
+  downloadPNG: exportPNG,
+  cleanup,
+} = useGeneStructurePlot({
   container: plotContainer,
   layout: {
     width: 800,
-    height: 180,
-    margin: { top: 24, right: 20, bottom: 28, left: 40 },
+    height: 188,
+    margin: { top: 24, right: 20, bottom: 36, left: 40 },
     // Exon/intron styling
     codingHeight: 12,
     utrHeight: 7,
     codingColor: '#2563eb',
     utrColor: '#93c5fd',
+    unknownColor: '#94a3b8',
     intronColor: '#9ca3af',
     exonStroke: '#1e40af',
     // Variant styling (matching lollipop)
@@ -429,6 +438,14 @@ const { zoomDomain, render, resetZoom, downloadSVG, downloadPNG, cleanup } = use
   getInputs,
 });
 
+async function downloadPNG(): Promise<void> {
+  try {
+    await exportPNG();
+  } catch {
+    makeToast('The PNG could not be created. Try the SVG download.', 'Download failed', 'danger');
+  }
+}
+
 // Lifecycle
 onMounted(() => {
   render();
@@ -438,21 +455,27 @@ onBeforeUnmount(() => {
   cleanup();
 });
 
-// Watch for data changes
+// A new gene rebuilds the plot at full view; a zoom range of the old one means nothing here.
 watch(
-  () => [props.geneData, props.variants, showVariants.value, filterState],
-  () => {
-    if (plotContainer.value) {
-      render();
-    }
-  },
-  { deep: true }
+  () => props.geneData,
+  () => resetZoom()
 );
+
+// Filters, coloring and late ClinVar data only change the markers. The variant objects
+// are replaced, never mutated, so nothing here needs a deep watch.
+watch([visibleVariants, () => filterState.coloringMode], () => renderVariants());
 </script>
 
 <style scoped>
 .gene-structure-plot {
   width: 100%;
+}
+
+.position-note {
+  margin: 0;
+  font-size: 0.75rem;
+  color: #6c757d;
+  text-align: center;
 }
 
 .plot-container {

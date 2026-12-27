@@ -536,12 +536,15 @@ describe('ManageAnnotations — Phase C.C5 functional spec', () => {
         critical_count: [2],
         auto_fixable_count: [3],
         total_affected: [5],
+        accepted_open_count: [4],
+        conflicting_entity_count: [1],
         critical_entities: [
           {
             disease_ontology_id_version: ['OMIM:123456.2020-01-01'],
             disease_ontology_name: ['Rare Disease A'],
             hgnc_id: ['HGNC:1001'],
             hpo_mode_of_inheritance_term: ['Autosomal dominant'],
+            reason: ['duplicate_entity'],
           },
           {
             disease_ontology_id_version: ['OMIM:654321.2020-01-01'],
@@ -612,6 +615,9 @@ describe('ManageAnnotations — Phase C.C5 functional spec', () => {
     // Critical-count and auto-fixable badges reflect the result payload.
     expect(html).toContain('2 critical');
     expect(html).toContain('3 auto-fixable');
+    expect(html).toContain('Would duplicate an entity');
+    expect(html).toContain('4 version(s) accepted by an earlier Force Apply');
+    expect(html).toContain('1 entity has another gene or inheritance');
 
     // The descriptive paragraph interpolates the critical count.
     expect(html).toContain('2 entity-referenced');

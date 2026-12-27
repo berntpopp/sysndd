@@ -18,7 +18,7 @@ export function phenotypeCorrelationLink(xId: string, yId: string): string {
   return `/Phenotypes${tableQuery(`all(modifier_phenotype_id,${termList(xId, yId, '1-')})`)}`;
 }
 
-/** Variant correlations count every annotated VariO term. */
+/** Variant correlations leave out terms recorded as absent, like the vario_id filter. */
 export function variantCorrelationLink(xId: string, yId: string): string {
   return `/Entities${tableQuery(`all(vario_id,${termList(xId, yId)})`)}`;
 }

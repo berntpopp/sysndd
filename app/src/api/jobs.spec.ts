@@ -13,6 +13,7 @@ import {
   submitComparisonsUpdate,
   getJobHistory,
   getJobStatus,
+  cancelJob,
   type JobSubmissionResponse,
   type JobHistoryResponse,
   type JobStatusResponse,
@@ -182,6 +183,44 @@ describe('api/jobs — getJobStatus', () => {
     expect(isApiError(caught)).toBe(true);
     if (isApiError(caught)) {
       expect(caught.response?.status).toBe(404);
+    }
+  });
+});
+
+describe('api/jobs — cancelJob', () => {
+  it('posts to the encoded job path and returns the new status', async () => {
+    let observedPath: string | null = null;
+    server.use(
+      http.post('/api/jobs/:job_id/cancel', ({ request }) => {
+        observedPath = new URL(request.url).pathname;
+        return HttpResponse.json(
+          { job_id: 'j-1', status: 'cancel_requested', status_url: '/api/jobs/j-1/status' },
+          { status: 202 }
+        );
+      })
+    );
+
+    const result = await cancelJob('j/1');
+    expect(observedPath).toBe('/api/jobs/j%2F1/cancel');
+    expect(result.status).toBe('cancel_requested');
+  });
+
+  it('throws AxiosError on 409 (job cannot be stopped)', async () => {
+    server.use(
+      http.post('/api/jobs/:job_id/cancel', () =>
+        HttpResponse.json({ error: 'JOB_NOT_CANCELLABLE' }, { status: 409 })
+      )
+    );
+
+    let caught: unknown;
+    try {
+      await cancelJob('j-1');
+    } catch (err) {
+      caught = err;
+    }
+    expect(isApiError(caught)).toBe(true);
+    if (isApiError(caught)) {
+      expect(caught.response?.status).toBe(409);
     }
   });
 });

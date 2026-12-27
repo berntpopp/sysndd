@@ -4,17 +4,9 @@
 # Part of the Phase D.D6 extract-bootstrap refactor.
 #
 # Hosts the named Plumber filter functions that used to live inline
-# in start_sysndd_api.R. `corsFilter` and `checkSignInFilter` are
-# attached to the root router in api/bootstrap/mount_endpoints.R via
-# pr_filter().
-#
-# NOTE: `checkSignInFilter` is the legacy pre-require_auth filter.
-# It is kept here for the transitional migration path but is not
-# wired to the router by default — the live filter is `require_auth`
-# from core/security.R. See the `# DEPRECATED` note on the function.
-#
-# Both filters read the JWT secret from the top-level `dw` list in
-# .GlobalEnv (populated by start_sysndd_api.R from config::get()).
+# in start_sysndd_api.R, plus the 404 and error handlers. `corsFilter`
+# is attached to the root router in api/bootstrap/mount_endpoints.R via
+# pr_filter(); authentication is `require_auth` from core/middleware.R.
 ## -------------------------------------------------------------------##
 
 #* @filter cors
@@ -115,6 +107,9 @@ corsFilter <- function(req, res) {
     ))
   }
 
+  # Browsers hide other response headers from a cross-origin frontend.
+  res$setHeader("Access-Control-Expose-Headers", "X-About-Version")
+
   # Handle preflight OPTIONS requests
   if (req$REQUEST_METHOD == "OPTIONS") {
     res$setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, PATCH, OPTIONS")
@@ -132,68 +127,17 @@ corsFilter <- function(req, res) {
   plumber::forward()
 }
 
-#* @filter check_signin
-# DEPRECATED: Use require_auth filter instead.
-# This will be removed after Phase 22 endpoint migration.
-checkSignInFilter <- function(req, res) {
-  key <- charToRaw(if (is.list(dw$secret)) as.character(dw$secret[[1]]) else as.character(dw$secret))
+# Longest path a route accepts, in bytes. Handlers decode path parameters with
+# utils::URLdecode(), which takes time in proportion to the square of the length.
+# A search term of 500 characters fits, percent-encoded.
+PATH_MAX_LENGTH <- 8192L
 
-  # GET without auth => forward
-  if (req$REQUEST_METHOD == "GET" && is.null(req$HTTP_AUTHORIZATION)) {
-    plumber::forward()
-  } else if (req$REQUEST_METHOD == "GET" && !is.null(req$HTTP_AUTHORIZATION)) {
-    # GET with Bearer token => decode
-    jwt <- str_remove(req$HTTP_AUTHORIZATION, "Bearer ")
-    tryCatch(
-      {
-        user <- jwt_decode_hmac(jwt, secret = key)
-      },
-      error = function(e) {
-        res$status <- 401
-        return(list(error = "Token expired or invalid."))
-      }
-    )
-    req$user_id <- as.integer(user$user_id)
-    req$user_role <- user$user_role
-    plumber::forward()
-  } else if (req$REQUEST_METHOD == "POST" &&
-    (req$PATH_INFO == "/api/gene/hash" || req$PATH_INFO == "/api/entity/hash")) {
-    # POST to /api/entity/hash or /api/gene/hash => forward
-    plumber::forward()
-  } else if (req$REQUEST_METHOD == "POST" &&
-    (req$PATH_INFO %in% c(
-      "/api/jobs/clustering/submit",
-      "/api/jobs/clustering/submit/",
-      "/api/jobs/phenotype_clustering/submit",
-      "/api/jobs/phenotype_clustering/submit/"
-    ))) {
-    # POST to public async job endpoints => forward
-    # (clustering and phenotype_clustering are public, ontology_update requires auth handled internally)
-    plumber::forward()
-  } else if (req$REQUEST_METHOD == "PUT" &&
-    (req$PATH_INFO == "/api/user/password/reset/request")) {
-    # PUT to /api/user/password/reset/request
-    plumber::forward()
-  } else {
-    # Otherwise require Bearer token
-    if (is.null(req$HTTP_AUTHORIZATION)) {
-      res$status <- 401
-      return(list(error = "Authorization http header missing."))
-    } else {
-      decoded_jwt <- jwt_decode_hmac(
-        str_remove(req$HTTP_AUTHORIZATION, "Bearer "),
-        secret = key
-      )
-      if (decoded_jwt$exp < as.numeric(Sys.time())) {
-        res$status <- 401
-        return(list(error = "Token expired."))
-      } else {
-        req$user_id <- as.integer(decoded_jwt$user_id)
-        req$user_role <- decoded_jwt$user_role
-        plumber::forward()
-      }
-    }
+#* @filter path_length
+pathLengthFilter <- function(req, res) {
+  if (nchar(req$PATH_INFO, type = "bytes") > PATH_MAX_LENGTH) {
+    stop_for_bad_request(sprintf("The path is too long (at most %d bytes)", PATH_MAX_LENGTH))
   }
+  plumber::forward()
 }
 
 #' Route-level 404 Not Found Handler (RFC 9457 compliant)
@@ -213,8 +157,8 @@ notFoundHandler <- function(req, res) {
     type = "https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/404",
     title = "Not Found",
     status = 404,
-    detail = sprintf("The requested endpoint '%s' does not exist", req$PATH_INFO),
-    instance = req$PATH_INFO
+    detail = sprintf("The requested endpoint '%s' does not exist", request_full_path(req)),
+    instance = request_full_path(req)
   )
 }
 
@@ -238,13 +182,14 @@ errorHandler <- function(req, res, err) {
 
   tryCatch({
     req_method <- if (!is.null(req$REQUEST_METHOD)) req$REQUEST_METHOD else "UNKNOWN"
-    req_path <- if (!is.null(req$PATH_INFO)) req$PATH_INFO else "unknown"
+    req_path <- request_full_path(req) %||% "unknown"
     err_class <- class(err)[1]
+    log_msg <- db_loggable_message(err_msg)
     log_error(
-      "API error [{req_method} {req_path}]: {err_class} - {err_msg}",
+      "API error [{req_method} {req_path}]: {err_class} - {log_msg}",
       error_class = err_class,
-      error_message = err_msg,
-      endpoint = req$PATH_INFO,
+      error_message = log_msg,
+      endpoint = request_full_path(req),
       request = sanitize_request(req)
     )
   }, error = function(e) {
@@ -253,7 +198,7 @@ errorHandler <- function(req, res, err) {
   })
 
   # Get request path for 'instance' field (RFC 9457)
-  instance <- tryCatch(req$PATH_INFO, error = function(e) NULL)
+  instance <- tryCatch(request_full_path(req), error = function(e) NULL)
 
   # Helper to create RFC 9457 problem response
   # Uses unbox() wrapper for proper scalar serialization
@@ -289,6 +234,10 @@ errorHandler <- function(req, res, err) {
     return(make_problem_response("Not Found", 404, err_msg))
   }
 
+  if (inherits(err, "error_409")) {
+    return(make_problem_response("Conflict", 409, err_msg))
+  }
+
   # Plumber parses a JSON body before any handler runs, so invalid JSON arrives
   # here as a bare parse error: that is the client's fault, not ours.
   body_raw <- tryCatch(req$bodyRaw, error = function(e) NULL)
@@ -302,6 +251,13 @@ errorHandler <- function(req, res, err) {
   if (length(body_raw) > 0 && is_json &&
     !isTRUE(tryCatch(jsonlite::validate(rawToChar(body_raw)), error = function(e) FALSE))) {
     return(make_problem_response("Bad Request", 400, "Malformed JSON request body"))
+  }
+
+  # The query string is decoded before any handler runs as well, and a null byte
+  # cannot be part of a text.
+  query <- tryCatch(req$QUERY_STRING, error = function(e) NULL)
+  if (isTRUE(grepl("%00", query, fixed = TRUE))) {
+    return(make_problem_response("Bad Request", 400, "Malformed query string: null byte"))
   }
 
   # Unhandled exception = 500 Internal Server Error

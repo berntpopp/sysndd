@@ -18,6 +18,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises } from '@vue/test-utils';
 import { http, HttpResponse } from 'msw';
 
 import '@/plugins/axios';
@@ -29,18 +30,19 @@ import { useAuth } from '@/composables/useAuth';
 const startJobSpy = vi.fn();
 const resetSpy = vi.fn();
 
-vi.mock('@/composables/useAsyncJob', () => ({
-  useAsyncJob: () => ({
-    status: { value: 'idle' },
-    isLoading: { value: false },
-    progress: { value: 0 },
-    message: { value: '' },
-    error: { value: null },
-    jobId: { value: null },
-    reset: resetSpy,
-    startJob: startJobSpy,
-  }),
-}));
+vi.mock('@/composables/useAsyncJob', async () => {
+  const { ref } = await import('vue');
+  return {
+    useAsyncJob: () => ({
+      status: ref('idle'),
+      isLoading: ref(false),
+      error: ref(null),
+      jobId: ref(null),
+      reset: resetSpy,
+      startJob: startJobSpy,
+    }),
+  };
+});
 
 import { useBackupJobs } from './useBackupJobs';
 import type { BackupItem } from './useBackupInventory';
@@ -186,6 +188,33 @@ describe('useBackupJobs — typed-client migration', () => {
       'Error',
       'danger'
     );
+    expect(onRefresh).not.toHaveBeenCalled();
+  });
+});
+
+describe('useBackupJobs: how a job ended', () => {
+  const end = async (name: 'backupJob' | 'restoreJob', status: string, error: string | null) => {
+    const jobs = useBackupJobs({ onRefresh, onToast: makeToastSpy });
+    jobs[name].error.value = error;
+    jobs[name].status.value = status as typeof jobs.restoreJob.status.value;
+    await flushPromises();
+  };
+
+  it('asks for a manual check when a restore can no longer be tracked', async () => {
+    await end('restoreJob', 'unknown', 'Job not found');
+    expect(makeToastSpy).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('Check the data manually'),
+      'Restore not confirmed',
+      'warning'
+    );
+    expect(onRefresh).toHaveBeenCalled();
+  });
+
+  it('reports a failed restore and a failed backup as errors', async () => {
+    await end('restoreJob', 'failed', 'checksum mismatch');
+    expect(makeToastSpy).toHaveBeenLastCalledWith('checksum mismatch', 'Error', 'danger');
+    await end('backupJob', 'failed', null);
+    expect(makeToastSpy).toHaveBeenLastCalledWith('Backup failed', 'Error', 'danger');
     expect(onRefresh).not.toHaveBeenCalled();
   });
 });

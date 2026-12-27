@@ -27,6 +27,7 @@
 
 source_api_file("core/errors.R", local = FALSE, envir = .GlobalEnv)
 source_api_file("functions/db-helpers.R", local = FALSE, envir = .GlobalEnv)
+source_api_file("functions/filter-parser.R", local = FALSE, envir = .GlobalEnv)
 source_api_file("functions/response-helpers.R", local = FALSE, envir = .GlobalEnv)
 source_api_file("functions/pagination-helpers.R", local = FALSE, envir = .GlobalEnv)
 source_api_file("functions/response-fields-helpers.R", local = FALSE, envir = .GlobalEnv)
@@ -38,6 +39,8 @@ if (!requireNamespace("logger", quietly = TRUE)) {
 # re-review-selection-service.R must be sourced before re-review-service.R:
 # svc_re_review_submit() below calls re_review_filter_submit_fields()
 # (moved to the selection module in #346 Wave 4) directly, unmocked.
+source_api_file("functions/curation-approval.R", local = FALSE, envir = .GlobalEnv)
+source_api_file("functions/curation-write-target.R", local = FALSE, envir = .GlobalEnv)
 source_api_file("services/re-review-selection-service.R", local = FALSE, envir = .GlobalEnv)
 source_api_file("services/re-review-service.R", local = FALSE, envir = .GlobalEnv)
 source_api_file("services/re-review-refusal-service.R", local = FALSE, envir = .GlobalEnv)
@@ -77,6 +80,17 @@ with_global_bindings <- function(bindings, expr) {
   }, add = TRUE)
 
   force(expr)
+}
+
+# Answers the assignment lookup and the "was the review saved" check: entity 42
+# is assigned to user 7.
+assigned_query <- function(review_saved = 1L) {
+  function(sql, ...) {
+    if (grepl("re_review_assignment", sql, fixed = TRUE)) {
+      return(tibble::tibble(assigned_user_id = 7L))
+    }
+    data.frame(re_review_review_saved = review_saved)
+  }
 }
 
 make_mock_conn <- function() structure(list(), class = "MockPool")
@@ -142,7 +156,8 @@ test_that("svc_re_review_assignment_table_combine returns a bare, user-sorted da
     assignment_id = c(2L, 1L),
     user_id = c(9L, 3L),
     user_name = c("bob", "alice"),
-    re_review_batch = c(20L, 10L)
+    re_review_batch = c(20L, 10L),
+    batch_name = c(NA, "Epilepsy genes")
   )
   entity_connect_summary_df <- tibble::tibble(
     re_review_batch = c(10L, 20L),
@@ -162,7 +177,7 @@ test_that("svc_re_review_assignment_table_combine returns a bare, user-sorted da
   expect_named(
     result,
     c(
-      "assignment_id", "user_id", "user_name", "re_review_batch",
+      "assignment_id", "user_id", "user_name", "re_review_batch", "batch_name",
       "re_review_review_saved", "re_review_status_saved",
       "re_review_submitted", "re_review_approved", "entity_count"
     )
@@ -181,9 +196,9 @@ test_that("svc_re_review_submit builds an allowlisted, unnamed-param UPDATE", {
 
   with_global_bindings(list(
     db_execute_statement = rec$fn,
-    db_execute_query = function(...) data.frame(re_review_review_saved = 1L)
+    db_execute_query = assigned_query()
   ), {
-    result <- svc_re_review_submit(list(re_review_entity_id = 42L, re_review_submitted = 1L))
+    result <- svc_re_review_submit(list(re_review_entity_id = 42L, re_review_submitted = 1L), 7L, "Reviewer")
   })
 
   expect_equal(result, 1L)
@@ -200,10 +215,10 @@ test_that("svc_re_review_submit rejects an entity whose review was never saved (
 
   with_global_bindings(list(
     db_execute_statement = rec$fn,
-    db_execute_query = function(...) data.frame(re_review_review_saved = 0L)
+    db_execute_query = assigned_query(review_saved = 0L)
   ), {
     expect_error(
-      svc_re_review_submit(list(re_review_entity_id = 42L, re_review_submitted = 1L)),
+      svc_re_review_submit(list(re_review_entity_id = 42L, re_review_submitted = 1L), 7L, "Reviewer"),
       class = "error_400"
     )
   })
@@ -216,7 +231,7 @@ test_that("svc_re_review_submit rejects a mass-assignment field before touching 
 
   with_global_bindings(list(db_execute_statement = rec$fn), {
     expect_error(
-      svc_re_review_submit(list(re_review_entity_id = 42L, re_review_approved = 1L)),
+      svc_re_review_submit(list(re_review_entity_id = 42L, re_review_approved = 1L), 7L, "Reviewer"),
       class = "error_400"
     )
   })
@@ -252,12 +267,14 @@ test_that("svc_re_review_refuse rejects a non-integer id before calling the doma
     list(status = 200, message = "should not be reached")
   }
 
-  with_global_bindings(list(refuse_re_review_entity = fake_refuse), {
+  with_global_bindings(list(
+    refuse_re_review_entity = fake_refuse, db_execute_query = assigned_query()
+  ), {
     # as.integer("not-an-id") legitimately warns "NAs introduced by coercion"
     # (same as the pre-extraction endpoint body) — suppress it here so the
     # test asserts only the classed-error contract, not that unrelated warning.
     suppressWarnings(
-      expect_error(svc_re_review_refuse("not-an-id", 7L, NULL), class = "error_400")
+      expect_error(svc_re_review_refuse("not-an-id", 7L, "Reviewer", NULL), class = "error_400")
     )
   })
   expect_false(called)
@@ -266,16 +283,20 @@ test_that("svc_re_review_refuse rejects a non-integer id before calling the doma
 test_that("svc_re_review_refuse maps a 404 domain result to stop_for_not_found", {
   fake_refuse <- function(...) list(status = 404, message = "Re-review item not found")
 
-  with_global_bindings(list(refuse_re_review_entity = fake_refuse), {
-    expect_error(svc_re_review_refuse(42L, 7L, "too complex"), class = "error_404")
+  with_global_bindings(list(
+    refuse_re_review_entity = fake_refuse, db_execute_query = assigned_query()
+  ), {
+    expect_error(svc_re_review_refuse(42L, 7L, "Reviewer", "too complex"), class = "error_404")
   })
 })
 
 test_that("svc_re_review_refuse maps an already-refused (409) domain result to a 400", {
   fake_refuse <- function(...) list(status = 409, message = "Re-review item is already marked as refused")
 
-  with_global_bindings(list(refuse_re_review_entity = fake_refuse), {
-    expect_error(svc_re_review_refuse(42L, 7L, NULL), class = "error_400")
+  with_global_bindings(list(
+    refuse_re_review_entity = fake_refuse, db_execute_query = assigned_query()
+  ), {
+    expect_error(svc_re_review_refuse(42L, 7L, "Reviewer", NULL), class = "error_400")
   })
 })
 
@@ -288,8 +309,10 @@ test_that("svc_re_review_refuse returns message + entry on success", {
          entry = list(re_review_entity_id = 42L))
   }
 
-  with_global_bindings(list(refuse_re_review_entity = fake_refuse), {
-    result <- svc_re_review_refuse(42L, 7L, "needs a specialist")
+  with_global_bindings(list(
+    refuse_re_review_entity = fake_refuse, db_execute_query = assigned_query()
+  ), {
+    result <- svc_re_review_refuse(42L, 7L, "Reviewer", "needs a specialist")
   })
 
   expect_equal(result$message, "Re-review item refused and flagged for specialist attention")
@@ -431,16 +454,16 @@ test_that("svc_re_review_batch_reassign coerces ids and forwards to batch_reassi
 
 test_that("svc_re_review_batch_archive coerces the id and forwards to batch_archive", {
   captured <- NULL
-  fake_archive <- function(batch_id, pool) {
-    captured <<- batch_id
+  fake_archive <- function(batch_id, user_id, pool) {
+    captured <<- c(batch_id, user_id)
     list(status = 200, message = "Batch archived successfully")
   }
 
   with_global_bindings(list(batch_archive = fake_archive), {
-    result <- svc_re_review_batch_archive("15", pool = make_mock_conn())
+    result <- svc_re_review_batch_archive("15", 7L, pool = make_mock_conn())
   })
 
-  expect_equal(captured, 15L)
+  expect_equal(captured, c(15L, 7L))
   expect_equal(result$status, 200)
 })
 

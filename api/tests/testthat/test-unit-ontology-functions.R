@@ -33,6 +33,7 @@ tryCatch({
 # Helper: try to source ontology functions, skip if deps missing
 source_ontology <- function() {
   tryCatch({
+    source(file.path(api_dir, "functions", "omim-functions.R"))
     source(file.path(api_dir, "functions", "ontology-functions.R"))
     TRUE
   }, error = function(e) {
@@ -377,7 +378,7 @@ stub_omim_runtime <- function(runtime, mim2gene_args = new.env(parent = emptyenv
       hpo_mode_of_inheritance_term_name = "Autosomal dominant inheritance"
     )
   }
-  runtime$build_omim_from_genemap2 <- function(genemap2_parsed, hgnc_list, moi_list) {
+  runtime$build_omim_from_genemap2 <- function(genemap2_parsed, hgnc_list, moi_list, existing_versions) {
     tibble(
       disease_ontology_id_version = "OMIM:123456",
       disease_ontology_id = "OMIM:123456",
@@ -441,6 +442,46 @@ test_that("process_omim_ontology sends async progress messages", {
   expect_equal(vapply(progress_calls, `[[`, numeric(1), "total"), rep(4, 4))
 })
 
+test_that("ids stay with their gene from genemap2.txt to the combined set", {
+  withr::local_dir(withr::local_tempdir())
+  runtime <- load_ontology_runtime()
+  # A Dravet row for a gene that sorts before SCN1A (HGNC:2) in the second release.
+  release_1 <- readLines(file.path(api_dir, "tests", "testthat", "fixtures", "genemap2_test.txt"))
+  new_gene <- sub("SCN1A, FEB3A", "GENE1", grep("SCN1A", release_1, value = TRUE))
+  release_2 <- c(gsub("SCN1A", "GENE1", new_gene), release_1)
+  runtime$download_genemap2 <- function(...) "genemap2.txt"
+  runtime$download_mim2gene <- function(...) stop("not needed")
+  runtime$process_mondo_ontology <- function() tibble(disease_ontology_id_version = character())
+  runtime$get_ontology_object <- function(...) list()
+  runtime$get_mondo_mappings <- function(...) {
+    tibble(OMIM = character(), MONDO = character(), DOID = character(), Orphanet = character(), EFO = character())
+  }
+  runtime$download_mondo_sssom <- function(...) "mock"
+  runtime$parse_mondo_sssom <- function(...) NULL
+  runtime$add_mondo_mappings_to_ontology <- function(disease_ontology_set, ...) disease_ontology_set
+  genes <- tibble(symbol = c("GENE1", "SCN1A"), hgnc_id = c("HGNC:1", "HGNC:2"))
+  modes <- tibble(
+    hpo_mode_of_inheritance_term_name = "Autosomal dominant inheritance",
+    hpo_mode_of_inheritance_term = "HP:0000006"
+  )
+  dravet <- function(release, existing, process) {
+    writeLines(release, "genemap2.txt")
+    dir.create("data", showWarnings = FALSE)
+    rows <- suppressWarnings(process(genes, modes, 0, existing_versions = existing))
+    rows <- rows[rows$disease_ontology_id %in% "OMIM:607208", ]
+    stats::setNames(rows$disease_ontology_id_version, rows$hgnc_id)[sort(rows$hgnc_id)]
+  }
+
+  for (process in list(runtime$process_omim_ontology, runtime$process_combine_ontology)) {
+    expect_equal(dravet(release_1, NULL, process), c("HGNC:2" = "OMIM:607208"))
+    before <- suppressWarnings(process(genes, modes, 0))
+    expect_equal(
+      dravet(release_2, before, process),
+      c("HGNC:1" = "OMIM:607208_2", "HGNC:2" = "OMIM:607208")
+    )
+  }
+})
+
 test_that("process_omim_ontology converts mim2gene cache age from months to days", {
   withr::local_dir(withr::local_tempdir())
   runtime <- load_ontology_runtime()
@@ -481,7 +522,8 @@ test_that("process_combine_ontology sends a message for MONDO SSSOM progress", {
     hgnc_list,
     moi_list,
     max_file_age,
-    progress_callback
+    progress_callback,
+    existing_versions = NULL
   ) {
     tibble(
       disease_ontology_id_version = "OMIM:123456",
@@ -751,31 +793,6 @@ test_that("ontology type extraction from xref works", {
 # =============================================================================
 # Versioning logic tests
 # =============================================================================
-
-test_that("versioning logic for duplicate ontology entries", {
-  # Test the versioning pattern used when same ontology ID appears multiple times
-  test_data <- tibble(
-    disease_ontology_id = c("OMIM:123456", "OMIM:123456", "OMIM:123456", "OMIM:789012"),
-    hgnc_id = c("HGNC:1", "HGNC:2", "HGNC:3", "HGNC:4")
-  )
-
-  # Replicate versioning logic
-  versioned <- test_data %>%
-    group_by(disease_ontology_id) %>%
-    mutate(n = 1) %>%
-    mutate(count = n()) %>%
-    mutate(version = cumsum(n)) %>%
-    ungroup() %>%
-    mutate(disease_ontology_id_version = case_when(
-      count == 1 ~ disease_ontology_id,
-      count >= 1 ~ paste0(disease_ontology_id, "_", version)
-    ))
-
-  expect_equal(versioned$disease_ontology_id_version[1], "OMIM:123456_1")
-  expect_equal(versioned$disease_ontology_id_version[2], "OMIM:123456_2")
-  expect_equal(versioned$disease_ontology_id_version[3], "OMIM:123456_3")
-  expect_equal(versioned$disease_ontology_id_version[4], "OMIM:789012")
-})
 
 # =============================================================================
 # build_omim_from_genemap2() integration tests

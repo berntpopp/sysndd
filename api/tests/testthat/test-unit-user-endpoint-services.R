@@ -200,23 +200,31 @@ test_that("svc_user_approval_apply rejects and deletes the user without touching
   expect_length(deleted, 1)
 })
 
-test_that("svc_user_approval_apply approves, hashes a new password, and reports email_sent = TRUE", {
-  updates <- list()
+# The database side of an approval is covered by test-integration-user-approval.R.
+approval_apply_env <- function(send_noreply_email, updates = new.env()) {
   env <- make_service_sandbox(overrides = list(
     random_password = function() "TempPass1!",
+    sanitize_log_value = identity,
     generate_initials = function(first, family) "AL",
     hash_password = function(pw) paste0("hashed:", pw),
-    user_update = function(user_id, fields) {
-      updates[[length(updates) + 1]] <<- list(user_id = user_id, fields = fields)
+    db_with_transaction = function(code, ...) code("txn"),
+    db_execute_query = function(sql, params, conn) {
+      tibble::add_column(new_approval_user_table(), abbreviation = NA_character_, password = NA_character_)
     },
-    user_update_password = function(user_id, hash) {
-      updates[[length(updates) + 1]] <<- list(user_id = user_id, hash = hash)
-    },
-    email_account_approved = function(user_name, temp_password, login_url) "<html></html>",
-    send_noreply_email = function(...) invisible(TRUE),
+    user_update = function(user_id, fields, conn) updates$fields <- fields,
+    user_update_password = function(user_id, hash, conn) updates$hash <- hash,
+    email_account_approved = function(...) "<html></html>",
+    send_noreply_email = send_noreply_email,
     dw = list(base_url = "https://sysndd.example")
   ))
+  load_service_into("services/user-approval-service.R", env)
   load_service_into("services/user-account-endpoint-service.R", env)
+  env
+}
+
+test_that("svc_user_approval_apply approves, hashes a new password, and reports email_sent = TRUE", {
+  updates <- new.env()
+  env <- approval_apply_env(function(...) "sent", updates)
 
   res <- make_mock_res()
   result <- env$svc_user_approval_apply(
@@ -225,21 +233,12 @@ test_that("svc_user_approval_apply approves, hashes a new password, and reports 
 
   expect_true(result$email_sent)
   expect_equal(result$user_id, 5)
-  expect_length(updates, 2)
+  expect_equal(updates$fields, list(approved = 1, abbreviation = "AL"))
+  expect_equal(updates$hash, "hashed:TempPass1!")
 })
 
 test_that("svc_user_approval_apply reports email_sent = FALSE (not an error) on SMTP failure", {
-  env <- make_service_sandbox(overrides = list(
-    random_password = function() "TempPass1!",
-    generate_initials = function(first, family) "AL",
-    hash_password = function(pw) paste0("hashed:", pw),
-    user_update = function(...) invisible(TRUE),
-    user_update_password = function(...) invisible(TRUE),
-    email_account_approved = function(...) "<html></html>",
-    send_noreply_email = function(...) stop("SMTP relay unavailable"),
-    dw = list(base_url = "https://sysndd.example")
-  ))
-  load_service_into("services/user-account-endpoint-service.R", env)
+  env <- approval_apply_env(function(...) stop("SMTP relay unavailable"))
 
   res <- make_mock_res()
   result <- env$svc_user_approval_apply(
@@ -282,32 +281,33 @@ test_that("svc_user_delete rejects a non-positive user_id", {
   load_service_into("services/user-account-endpoint-service.R", env)
 
   res <- make_mock_res()
-  result <- env$svc_user_delete(res, -1)
+  result <- env$svc_user_delete(make_mock_req(user_id = 1), res, -1)
 
   expect_equal(res$status, 400L)
 })
 
 test_that("svc_user_delete 404s when the user does not exist", {
   env <- make_service_sandbox(overrides = list(
-    db_execute_query = function(sql, params) tibble::tibble(count = 0)
+    db_execute_query = function(sql, params) tibble::tibble(user_role = character(0))
   ))
   load_service_into("services/user-account-endpoint-service.R", env)
 
   res <- make_mock_res()
-  result <- env$svc_user_delete(res, 42)
+  result <- env$svc_user_delete(make_mock_req(user_id = 1), res, 42)
 
   expect_equal(res$status, 404L)
 })
 
 test_that("svc_user_delete deletes an existing user", {
   env <- make_service_sandbox(overrides = list(
-    db_execute_query = function(sql, params) tibble::tibble(count = 1),
-    db_execute_statement = function(sql, params) 1L
+    db_execute_query = function(sql, params) tibble::tibble(user_role = "Viewer"),
+    db_with_transaction = function(code, ...) code("txn"),
+    svc_user_delete_rows = function(user_id, conn) 1L
   ))
   load_service_into("services/user-account-endpoint-service.R", env)
 
   res <- make_mock_res()
-  result <- env$svc_user_delete(res, 42)
+  result <- env$svc_user_delete(make_mock_req(user_id = 1), res, 42)
 
   expect_equal(result$message, "User successfully deleted.")
   expect_equal(res$status, 200L)

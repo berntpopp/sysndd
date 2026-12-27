@@ -66,7 +66,6 @@ test_that("PubTator mutation routes require Administrator role", {
   with_test_db_transaction({
     mutation_routes <- c(
       "^#\\*\\s+@post\\s+/pubtator/backfill-genes\\s*$",
-      "^#\\*\\s+@post\\s+/pubtator/update\\s*$",
       "^#\\*\\s+@post\\s+/pubtator/update/submit\\s*$",
       "^#\\*\\s+@post\\s+/pubtator/clear-cache\\s*$"
     )
@@ -81,7 +80,6 @@ test_that("PubTator mutation routes are not globally allowlisted", {
   source(file.path(get_api_dir(), "core", "middleware.R"), local = TRUE)
   forbidden <- c(
     "/api/publication/pubtator/backfill-genes",
-    "/api/publication/pubtator/update",
     "/api/publication/pubtator/update/submit",
     "/api/publication/pubtator/clear-cache"
   )
@@ -92,12 +90,9 @@ test_that("PubTator mutation routes are not globally allowlisted", {
 test_that("PubTator cache-status and update routes validate required query input", {
   with_test_db_transaction({
     cache_body <- publication_body_blob("^#\\*\\s+@get\\s+/pubtator/cache-status\\s*$")
-    update_body <- publication_body_blob("^#\\*\\s+@post\\s+/pubtator/update\\s*$")
     submit_body <- publication_body_blob("^#\\*\\s+@post\\s+/pubtator/update/submit\\s*$")
     expect_match(cache_body, "query")
     expect_match(cache_body, "400")
-    expect_match(update_body, "query")
-    expect_match(update_body, "400")
     expect_match(submit_body, "query")
     expect_match(submit_body, "400")
   })

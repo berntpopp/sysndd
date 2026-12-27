@@ -1,7 +1,7 @@
 source_mcp_analysis_repository <- function() {
   source("../../functions/llm-summary-config.R")
   source("../../functions/analysis-snapshot-presets.R")
-  source("../../functions/mcp-analysis-cache-repository.R")
+  source("../../functions/mcp-search-repository.R")
   source("../../functions/mcp-analysis-repository.R")
 }
 
@@ -161,6 +161,7 @@ test_that("MCP correlation and network readers use normalized projection rows", 
     if (grepl("mcp_public_analysis_network_node", sql, fixed = TRUE)) {
       return(tibble::tibble(hgnc_id = c("HGNC:1", "HGNC:2"), symbol = c("A", "B"), cluster = "1", category = "Definitive"))
     }
+    if (grepl("COUNT(*)", sql, fixed = TRUE)) return(tibble::tibble(total = 3L))
     tibble::tibble(source = "HGNC:1", target = "HGNC:2", confidence = 900)
   }, envir = .GlobalEnv)
   withr::defer(restore_mcp_binding("db_execute_query", old_query))
@@ -169,6 +170,7 @@ test_that("MCP correlation and network readers use normalized projection rows", 
   expect_equal(correlations$value[[1]], 0.8)
   network <- mcp_analysis_repo_get_snapshot_network(gene = "HGNC:1", max_edges = 5L)
   expect_equal(network$metadata$edge_count, 1L)
+  expect_equal(network$metadata$matching_edge_count, 3L)
 
   sql <- paste(vapply(calls, `[[`, character(1), "sql"), collapse = "\n")
   expect_match(sql, "mcp_public_analysis_correlation")
@@ -178,9 +180,7 @@ test_that("MCP correlation and network readers use normalized projection rows", 
 
 test_that("MCP analysis repositories have no raw delegates or result-cache readers", {
   repository <- paste(readLines("../../functions/mcp-analysis-repository.R", warn = FALSE), collapse = "\n")
-  retired <- paste(readLines("../../functions/mcp-analysis-cache-repository.R", warn = FALSE), collapse = "\n")
 
   expect_false(grepl("analysis_snapshot_get_public|nddscore_repo_|readRDS|memoise::|MCP_CACHE_DIR", repository))
-  expect_false(grepl("readRDS|memoise::|MCP_CACHE_DIR|analysis_snapshot_manifest", retired))
   expect_false(grepl("(?i)\\b(?:FROM|JOIN)\\s+(?!mcp_public_)", repository, perl = TRUE))
 })

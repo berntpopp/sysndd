@@ -8,9 +8,10 @@ import {
   calculateSafeStemHeight,
   determineRenderingMode,
   isGeneStructureVariantVisible,
+  type GeneStructureVariantLike,
 } from './geneStructureVariantPlotUtils';
 
-const variants = [
+const variants: GeneStructureVariantLike[] = [
   {
     genomicPosition: 1000,
     classification: 'Pathogenic',
@@ -33,8 +34,10 @@ describe('geneStructureVariantPlotUtils', () => {
     expect(aggregateVariantsByGenomicPosition(variants, 10000)).toEqual([
       {
         genomicPosition: 1020,
+        positionRange: [1000, 1040],
         count: 2,
         dominantClassification: 'Pathogenic',
+        dominantEffect: 'missense',
         classifications: {
           Pathogenic: 1,
           'Likely pathogenic': 1,
@@ -43,14 +46,31 @@ describe('geneStructureVariantPlotUtils', () => {
       },
       {
         genomicPosition: 5200,
+        positionRange: [5200, 5200],
         count: 1,
         dominantClassification: 'Benign',
+        dominantEffect: 'synonymous',
         classifications: {
           Benign: 1,
         },
         variants: [variants[2]],
       },
     ]);
+  });
+
+  it('colours a bin by its most severe class, so one Pathogenic is not hidden by many Benign', () => {
+    const [bin] = aggregateVariantsByGenomicPosition(
+      [
+        { ...variants[2], genomicPosition: 1001 },
+        { ...variants[2], genomicPosition: 1002 },
+        variants[0],
+        { ...variants[2], genomicPosition: 1003 },
+      ],
+      10000
+    );
+    expect(bin.dominantClassification).toBe('Pathogenic');
+    expect(bin.classifications).toEqual({ Benign: 3, Pathogenic: 1 });
+    expect(bin.dominantEffect).toBe('synonymous');
   });
 
   it('switches rendering mode only above the aggregation threshold', () => {
@@ -145,7 +165,7 @@ describe('conflicting visibility and aggregation (#607)', () => {
     other: true,
   };
 
-  const conflicting = {
+  const conflicting: GeneStructureVariantLike = {
     genomicPosition: 2000,
     classification: 'Conflicting',
     majorConsequence: 'missense_variant',

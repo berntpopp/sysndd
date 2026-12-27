@@ -99,6 +99,34 @@ normalize_network_layout_positions <- function(layout_matrix, node_ids) {
   )
 }
 
+#' Cluster membership for the network, sharing the snapshot builder's clustering.
+#'
+#' The network only draws membership. It reuses the full functional clustering when that
+#' is already cached (same genes, same key as the `functional_clusters` builder);
+#' otherwise it clusters without the STRING enrichment calls, one per cluster, whose
+#' results it would throw away and whose failure would fail the network too.
+#'
+#' @param hgnc_ids gene ids in any order.
+#' @param cluster_type "clusters" or "subclusters".
+#' @param string_id_table optional pre-fetched STRING ID table (daemon context).
+#' @return clusters tibble with `cluster` and `identifiers` (plus `subclusters`).
+#' @export
+network_functional_clusters <- function(hgnc_ids, cluster_type = "clusters", string_id_table = NULL) {
+  args <- list(canonical_clustering_genes(hgnc_ids), algorithm = "leiden")
+  if (!is.null(string_id_table)) {
+    args$string_id_table <- string_id_table
+  }
+  cached <- tryCatch(
+    isTRUE(do.call(memoise::has_cache(gen_string_clust_obj_mem), args)),
+    error = function(e) FALSE
+  )
+  if (!cached) {
+    args$enrichment <- FALSE
+    args$subcluster <- identical(cluster_type, "subclusters")
+  }
+  do.call(gen_string_clust_obj_mem, args)
+}
+
 #' Extract Network Edges from STRINGdb for Cytoscape.js Visualization
 #'
 #' Returns protein-protein interaction network data in a format suitable for
@@ -124,6 +152,14 @@ gen_network_edges <- function(
   # default (memoise hashes it); the body ignores it. Self-guarding for minimal envs.
   .cache_fingerprint = if (exists("analysis_cache_fingerprint", mode = "function")) {
     analysis_cache_fingerprint("string")
+  } else {
+    NULL
+  },
+  # This function reads the genes, categories and approvals itself, so its other
+  # arguments do not identify the data. Without this the disk cache kept answering with
+  # the network from before a curation change for up to a day.
+  .data_version = if (exists("analysis_data_cache_version", mode = "function")) {
+    analysis_data_cache_version()
   } else {
     NULL
   }
@@ -167,11 +203,10 @@ gen_network_edges <- function(
     ) %>%
     ungroup()
 
-  # Get clusters using existing function
-  functional_clusters <- gen_string_clust_obj_mem(
+  functional_clusters <- network_functional_clusters(
     genes_from_entity_table$hgnc_id,
-    algorithm = "leiden",
-    string_id_table = sysndd_db_string_id_table
+    cluster_type = cluster_type,
+    string_id_table = string_id_table
   )
 
   # Build cluster map (hgnc_id -> cluster number)
@@ -298,7 +333,10 @@ gen_network_edges <- function(
   # - FR with grid for medium graphs (500-1000): Faster but less accurate
   # - Standard FR for small graphs (<500): Best quality, current behavior
   # See: https://r.igraph.org/reference/layout_nicely.html
+  # All of them start from random positions; the seed keeps a rebuild of the same graph
+  # identical whether or not the clustering above came from the cache.
   node_count <- nrow(nodes)
+  set.seed(42)
 
   if (node_count > 1000) {
     # DrL for large graphs - designed for large-scale networks
@@ -387,7 +425,3 @@ gen_network_edges <- function(
   # Return structured result
   result
 }
-
-
-# Note: gen_network_edges_mem is defined in start_sysndd_api.R
-# using in-memory cache (cachem::cache_mem) for consistency with other memoized functions

@@ -58,7 +58,7 @@ make_seo_env <- function() {
       return(tibble::tibble(pmid = "22495309"))
     }
 
-    if (grepl("DATE_FORMAT\\(MAX\\(entry_date\\)", sql)) {
+    if (grepl("DATE_FORMAT\\(MAX\\(last_update\\)", sql)) {
       return(tibble::tibble(last_modified = "2026-05-09"))
     }
 
@@ -71,7 +71,8 @@ make_seo_env <- function() {
         disease_ontology_id_version = "OMIM:209850",
         hpo_mode_of_inheritance_term_name = "Autosomal dominant",
         category = "Definitive",
-        ndd_phenotype_word = "NDD"
+        ndd_phenotype_word = "NDD",
+        last_modified = "2026-05-09"
       ))
     }
 
@@ -79,7 +80,7 @@ make_seo_env <- function() {
     # also reference ndd_entity_review (approved-primary JOIN, #3-seo), so key on
     # its unique "SELECT synopsis" projection instead of the shared table name.
     if (grepl("SELECT synopsis", sql)) {
-      return(tibble::tibble(synopsis = "Curated CHD8 association.", last_modified = "2026-05-09"))
+      return(tibble::tibble(synopsis = "Curated CHD8 association."))
     }
 
     if (grepl("HPO_term", sql, ignore.case = TRUE)) {

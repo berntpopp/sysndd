@@ -35,31 +35,61 @@ new_password_valid <- function(new_pass_1, new_pass_2, old_pass = NULL) {
     password_meets_complexity(new_pass_1)
 }
 
-#' Process a password-reset REQUEST (email a one-time reset link, best-effort)
+#' The one answer to every well-formed password-reset request
 #'
-#' Pure, side-effect-injectable core of `POST /api/user/password/reset/request`.
-#' The handler collects the `user` table and delegates here so the flow can be
-#' unit-tested without a live SMTP relay or database.
+#' Identical for known and unknown addresses and for delivered and failed mail,
+#' so the endpoint cannot be used to find out who has an account.
+#'
+#' @return `list(status = <int>, body = <list>)`.
+password_reset_generic_response <- function() {
+  list(
+    status = 200L,
+    body = list(
+      message = paste0(
+        "If an account exists for that email address, ",
+        "a password reset link has been sent."
+      )
+    )
+  )
+}
+
+#' Fingerprint of the stored password, carried by a reset token
+#'
+#' Ties the token to the password it was issued for: once the password changes,
+#' the fingerprint no longer matches and the link is spent. HMAC-SHA256 with the
+#' server's salt as key, because a token is readable by whoever holds it and must
+#' not help to guess the stored value.
+#'
+#' @param password Stored `user.password` value; NA for an account without one.
+#' @param dw Config object (`salt`).
+#' @return Hex string.
+password_reset_fingerprint <- function(password, dw) {
+  as.character(openssl::sha256(
+    paste0("password-reset:", if (is.na(password)) "" else password),
+    key = as.character(dw$salt[[1]])
+  ))
+}
+
+#' Email a one-time password-reset link, best-effort
+#'
+#' Side-effect-injectable core of `POST /api/user/password/reset/request`, so the
+#' flow can be unit-tested without a live SMTP relay or database. The endpoint
+#' runs it after the response has been sent (see
+#' `svc_user_password_reset_request()`).
 #'
 #' Behaviour (see `test-unit-password-reset-request.R`):
 #' - Syntactically invalid email -> `400` (a client input error, not enumeration).
-#' - Any other outcome -> a SINGLE generic `200` response, whether or not the
-#'   email matches an account and whether or not the mail is delivered. This
-#'   makes the endpoint impossible to use for account enumeration.
+#' - Any other outcome -> `password_reset_generic_response()`.
+#' - An address without an account goes through the same steps for a placeholder
+#'   account that no row matches, and its mail is composed but not sent. The API
+#'   is one process, so work that is only done for real accounts would show in
+#'   the waiting time of the next request.
 #' - Email delivery is BEST-EFFORT: a send failure (most commonly an SMTP
-#'   outage) is logged loudly and swallowed, so the endpoint never returns a
-#'   `500`. This mirrors the signup (#470) and admin-approval email hardening;
-#'   the reset flow was previously the only email path that let an SMTP error
-#'   propagate as an opaque error to a locked-out user.
-#'
-#' The reset-token semantics (JWT claim, `md5(salt+password)` fingerprint,
-#' `password_reset_date` stamp, `iat`/`exp`) are byte-identical to the historic
-#' inline handler so the sibling `POST .../password/reset/change` still
-#' validates tokens minted here.
+#'   outage) is logged loudly and swallowed, mirroring signup (#470).
 #'
 #' @param email_request Raw email string from the request body.
-#' @param user_table Collected `user` table tibble (needs `user_id`,
-#'   `user_name`, `email`, `password`).
+#' @param user_table `user` rows that may match (needs `user_id`, `user_name`,
+#'   `email`, `password`).
 #' @param dw Config object (`secret`, `salt`, `refresh`, `base_url`).
 #' @param send_email Mailer, injectable for tests. Defaults to
 #'   `send_noreply_email`.
@@ -73,18 +103,13 @@ process_password_reset_request <- function(
   dw,
   send_email = send_noreply_email,
   update_reset_date = function(user_id, ts) {
-    user_update(user_id, list(password_reset_date = as.character(ts)))
+    # UTC, because that is how the column is read back and compared with `iat`.
+    user_update(user_id, list(
+      password_reset_date = format(ts, "%Y-%m-%d %H:%M:%S", tz = "UTC")
+    ))
   }
 ) {
-  generic_ok <- list(
-    status = 200L,
-    body = list(
-      message = paste0(
-        "If an account exists for that email address, ",
-        "a password reset link has been sent."
-      )
-    )
-  )
+  generic_ok <- password_reset_generic_response()
 
   if (!is_valid_email(email_request)) {
     return(list(status = 400L, body = list(error = "Invalid Parameter Value Error.")))
@@ -97,14 +122,28 @@ process_password_reset_request <- function(
     dplyr::filter(.data$email_lower == stringr::str_to_lower(email_request)) %>%
     dplyr::slice(1L)
 
-  if (nrow(matched) == 0L) {
-    return(generic_ok) # unknown email: identical generic response
+  known <- nrow(matched) > 0L
+  account <- if (known) {
+    matched
+  } else {
+    list(user_id = 0L, user_name = "placeholder", email = email_request, password = NA_character_)
   }
 
-  # Known account: mint the reset token, stamp the reset date, and email the
-  # link. The whole block is best-effort — any failure (SMTP outage, transient
-  # DB error) is logged and swallowed so the caller always receives `generic_ok`
-  # and the endpoint never 500s.
+  log_failure <- function(reason) {
+    msg <- sprintf(
+      "[password-reset] token processed but delivery FAILED for user_id=%s: %s",
+      account$user_id, reason
+    )
+    if (requireNamespace("logger", quietly = TRUE)) {
+      logger::log_error(logger::skip_formatter(msg))
+    } else {
+      message(msg)
+    }
+  }
+
+  # Mint the reset token, stamp the reset date, and email the link. The whole
+  # block is best-effort: any failure (SMTP outage, transient DB error) is logged
+  # and swallowed.
   tryCatch(
     {
       ts <- Sys.time()
@@ -112,13 +151,15 @@ process_password_reset_request <- function(
         if (is.list(dw$secret)) as.character(dw$secret[[1]]) else as.character(dw$secret)
       )
 
-      update_reset_date(matched$user_id, ts)
+      update_reset_date(account$user_id, ts)
 
       claim <- jose::jwt_claim(
-        user_id = matched$user_id,
-        user_name = matched$user_name,
-        email = matched$email,
-        hash = toString(md5(paste0(dw$salt, matched$password))),
+        user_id = account$user_id,
+        user_name = account$user_name,
+        email = account$email,
+        hash = password_reset_fingerprint(account$password, dw),
+        # Not a session: require_auth() refuses any token with a purpose.
+        purpose = JWT_PURPOSE_PASSWORD_RESET,
         iat = as.integer(ts),
         exp = as.integer(ts) + dw$refresh
       )
@@ -127,28 +168,21 @@ process_password_reset_request <- function(
 
       email_html <- email_password_reset(
         reset_url = reset_url,
-        user_name = matched$user_name,
+        user_name = account$user_name,
         expiry_minutes = round(dw$refresh / 60)
       )
 
       send_email(
         email_body = email_html,
         email_subject = "Reset Your SysNDD Password",
-        email_recipient = matched$email,
-        html_content = TRUE
+        email_recipient = account$email,
+        html_content = TRUE,
+        background = TRUE,
+        on_failure = log_failure,
+        dry_run = !known
       )
     },
-    error = function(e) {
-      msg <- sprintf(
-        "[password-reset] token processed but delivery FAILED for user_id=%s: %s",
-        matched$user_id, conditionMessage(e)
-      )
-      if (requireNamespace("logger", quietly = TRUE)) {
-        logger::log_error(msg)
-      } else {
-        message(msg)
-      }
-    }
+    error = function(e) log_failure(conditionMessage(e))
   )
 
   generic_ok

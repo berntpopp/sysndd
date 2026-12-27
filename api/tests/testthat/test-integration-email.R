@@ -12,8 +12,7 @@
 #   socketConnection()) and blastula email formatting rather than
 #   any DB-backed user-email flow. Mailpit inbox state is managed
 #   by `mailpit_delete_all()` between tests; no rollback scope is
-#   applicable to the relational DB. The C9 orphan absorption keeps
-#   this file green under `scripts/verify-test-gate.sh --extended`.
+#   applicable to the relational DB.
 
 library(testthat)
 

@@ -8,8 +8,13 @@
 import { watch, type Ref } from 'vue';
 import type { useAsyncJob } from '@/composables/useAsyncJob';
 import useToast from '@/composables/useToast';
+import { unsuccessfulJobNotice } from '@/utils/jobStatus';
+import { conflictMessage } from './useAnnotationFormatters';
 import * as api from './useAnnotationsApi';
-import type { OntologyBlockedState, UserOption } from '@/components/annotations/OntologyAnnotationsCard.vue';
+import type {
+  OntologyBlockedState,
+  UserOption,
+} from '@/components/annotations/OntologyAnnotationsCard.vue';
 
 type AsyncJob = ReturnType<typeof useAsyncJob>;
 type MakeToast = ReturnType<typeof useToast>['makeToast'];
@@ -48,7 +53,12 @@ export function useAnnotationJobReactions(deps: AnnotationJobReactionDeps): void
   } = deps;
 
   const toastDone = (msg: string): void => makeToast(msg, 'Success', 'success');
-  const toastFail = (msg: string): void => makeToast(msg, 'Error', 'danger');
+  /** Reports a job that ended without success; returns false for any other state. */
+  const reportFailure = (job: AsyncJob, failMsg: string): boolean => {
+    const notice = unsuccessfulJobNotice(job, failMsg);
+    if (notice) makeToast(notice.message, notice.title, notice.variant);
+    return notice !== null;
+  };
 
   // Ontology update has the Phase-76 "blocked" branch, so it is handled
   // explicitly rather than via the simple done/fail helper below.
@@ -85,14 +95,21 @@ export function useAnnotationJobReactions(deps: AnnotationJobReactionDeps): void
             } else {
               toastDone('Ontology annotations updated successfully');
             }
+            if (result && result.kind === 'ok' && result.conflictingEntities > 0) {
+              makeToast(conflictMessage(result.conflictingEntities), 'Please check', 'warning');
+            }
           }
         } catch {
-          toastDone('Ontology annotations updated successfully');
+          // The update may have been blocked: only the result says so.
+          makeToast(
+            'The ontology job completed, but its result could not be loaded. Check the job history.',
+            'Result unavailable',
+            'warning'
+          );
         }
         reload.annotationDates();
         reload.jobHistory();
-      } else if (newStatus === 'failed') {
-        toastFail(ontologyJob.error.value || 'Ontology update failed');
+      } else if (reportFailure(ontologyJob, 'Ontology update failed')) {
         reload.jobHistory();
       }
     }
@@ -107,8 +124,7 @@ export function useAnnotationJobReactions(deps: AnnotationJobReactionDeps): void
           toastDone(doneMsg);
           onDone?.();
           reload.jobHistory();
-        } else if (newStatus === 'failed') {
-          toastFail(job.error.value || failMsg);
+        } else if (reportFailure(job, failMsg)) {
           reload.jobHistory();
         }
       }

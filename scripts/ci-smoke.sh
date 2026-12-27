@@ -18,6 +18,7 @@
 #   1 — compose startup failed
 #   2 — health endpoint never returned 200 after retries
 #   3 — SPA header assertion failed
+#   4 — a service is not running or keeps restarting
 
 set -eu
 
@@ -61,6 +62,7 @@ RETRIES="${SMOKE_RETRIES:-30}"
 RETRY_SLEEP_SECONDS="${SMOKE_RETRY_SLEEP_SECONDS:-2}"
 SPA_RETRIES="${SMOKE_SPA_RETRIES:-30}"
 SPA_RETRY_SLEEP_SECONDS="${SMOKE_SPA_RETRY_SLEEP_SECONDS:-2}"
+SETTLE_SECONDS="${SMOKE_SETTLE_SECONDS:-20}"
 
 dump_context() {
   fail "dumping diagnostic context"
@@ -68,14 +70,14 @@ dump_context() {
   (cd "$REPO_ROOT" && docker compose -f docker-compose.yml logs --tail=80 api || true) >&2
 }
 
-log "step 1/3: start prod stack"
+log "step 1/5: start prod stack"
 if ! (cd "$REPO_ROOT" && docker compose -f docker-compose.yml up -d); then
   dump_context
   exit 1
 fi
 trap '(cd "$REPO_ROOT" && docker compose -f docker-compose.yml down) || true' EXIT
 
-log "step 2/3: curl -f -H 'Host: $HEALTH_HOST_HEADER' $HEALTH_URL (retries=$RETRIES, sleep=${RETRY_SLEEP_SECONDS}s)"
+log "step 2/5: curl -f -H 'Host: $HEALTH_HOST_HEADER' $HEALTH_URL (retries=$RETRIES, sleep=${RETRY_SLEEP_SECONDS}s)"
 i=0
 health_ok=0
 while [ "$i" -lt "$RETRIES" ]; do
@@ -97,12 +99,12 @@ fi
 # Step 3: assert the SPA root emits the security headers declared in
 # app/docker/nginx/security-headers.conf. Guards against two regression
 # classes:
-#   1. A new location{} block in local.conf/prod.conf forgetting the
+#   1. A new location{} block in local.conf forgetting the
 #      `include /etc/nginx/security-headers.conf;` line (nginx's add_header
 #      inheritance would silently drop the headers — this is exactly what
 #      #296 was).
 #   2. `server_tokens off` being reverted, leaking the nginx version.
-log "step 3/3: assert SPA security headers"
+log "step 3/5: assert SPA security headers"
 SPA_URL="${SMOKE_SPA_URL:-http://localhost/}"
 SPA_HEADERS=""
 i=0
@@ -153,6 +155,60 @@ if [ "$missing" -ne 0 ]; then
 fi
 
 log "all security headers present, nginx version not leaked"
+
+# Step 4: the workers, the enrichment lane and the cron containers have no route
+# that the steps above would notice. All services restart on failure, so a crash
+# loop shows as a growing restart count and not only as a stopped container.
+log "step 4/5: assert that every service stays up for ${SETTLE_SECONDS}s"
+
+service_states() {
+  # One "<service> <status> <restart count>" line per container.
+  (
+    cd "$REPO_ROOT"
+    for id in $(docker compose -f docker-compose.yml ps -aq); do
+      docker inspect --format \
+        '{{index .Config.Labels "com.docker.compose.service"}} {{.State.Status}} {{.RestartCount}}' "$id"
+    done
+  ) | sort
+}
+
+SERVICES=$(cd "$REPO_ROOT" && docker compose -f docker-compose.yml config --services)
+STATES_BEFORE=$(service_states)
+sleep "$SETTLE_SECONDS"
+STATES_AFTER=$(service_states)
+
+if [ -z "$SERVICES" ]; then
+  fail "docker compose lists no services"
+  exit 4
+fi
+unstable=0
+for service in $SERVICES; do
+  before=$(printf '%s\n' "$STATES_BEFORE" | grep "^$service " || true)
+  after=$(printf '%s\n' "$STATES_AFTER" | grep "^$service " || true)
+  # A service can have several containers (the api has two), one per line.
+  not_running=$(printf '%s\n' "$after" | grep -v "^$service running " || true)
+  if [ -z "$after" ] || [ -n "$not_running" ] || [ "$before" != "$after" ]; then
+    fail "service $service is not stable: before='${before:-missing}' after='${after:-missing}'"
+    (cd "$REPO_ROOT" && docker compose -f docker-compose.yml logs --tail=40 "$service" || true) >&2
+    unstable=1
+  fi
+done
+
+if [ "$unstable" -ne 0 ]; then
+  dump_context
+  exit 4
+fi
+
+log "all services are running and none restarted"
+
+# Step 5: a backup container that cannot log in keeps running and looks healthy.
+log "step 5/5: write a database backup"
+if ! (cd "$REPO_ROOT" && docker compose -f docker-compose.yml exec -T mysql-cron-backup /backup.sh); then
+  fail "the backup container could not dump the database"
+  (cd "$REPO_ROOT" && docker compose -f docker-compose.yml logs --tail=40 mysql-cron-backup || true) >&2
+  dump_context
+  exit 5
+fi
 exit 0
 
 # NOTE (#535): a runtime 404 check for /stats.html and /assets/*.map against the

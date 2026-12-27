@@ -22,7 +22,7 @@ describe("enrich_gnomad_constraints with chrX fallback", {
       `syn.exp` = 200, `syn.obs` = 200, `lof.z_score` = 3.5, `mis.z_score` = 0, `syn.z_score` = 0
     )
 
-    mockery::stub(enrich_gnomad_constraints, "download.file", function(...) invisible(NULL))
+    mockery::stub(enrich_gnomad_constraints, "import_download_file", function(...) invisible(NULL))
     mockery::stub(enrich_gnomad_constraints, "file.info", function(...) data.frame(size = 2e6))
     mockery::stub(enrich_gnomad_constraints, "readr::read_tsv", function(...) bulk_mock)
     mockery::stub(enrich_gnomad_constraints, "fetch_gnomad_constraints_batch",

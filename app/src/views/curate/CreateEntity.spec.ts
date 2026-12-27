@@ -16,12 +16,14 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
+import { BAlert } from 'bootstrap-vue-next';
 
 import { server } from '@/test-utils/mocks/server';
 import { primeAuth } from '@/test-utils/primeAuth';
 import { expectBearerHeader } from '@/test-utils/expectBearerHeader';
 import useAuth from '@/composables/useAuth';
+import useFormDraft from '@/composables/useFormDraft';
 
 // bootstrap-vue-next's toast wrapper requires a BApp provider we don't
 // mount here; stub the wrapper so the setup() call doesn't throw.
@@ -29,11 +31,20 @@ vi.mock('@/composables/useToast', () => ({
   default: () => ({ makeToast: vi.fn() }),
 }));
 
+// Wraps the real client, so the network specs below still reach MSW.
+const createEntityMock = vi.hoisted(() => vi.fn());
+vi.mock('@/api/entity', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/api/entity')>();
+  createEntityMock.mockImplementation(original.createEntity);
+  return { ...original, createEntity: createEntityMock };
+});
+
 import '@/plugins/axios';
 import '@/api/client'; // Ensure the request interceptor is installed.
 import CreateEntity from './CreateEntity.vue';
 
 afterEach(() => {
+  createEntityMock.mockClear();
   useAuth().logout();
 });
 
@@ -60,7 +71,7 @@ interface CreateEntityVm {
  * surfaces, so stubbing them lets a spec drive `formData` directly and exercise
  * the submission path without the whole form.
  */
-function mountCreateEntity() {
+function mountCreateEntity(stubs: Record<string, unknown> = {}) {
   return mount(CreateEntity, {
     global: {
       stubs: {
@@ -80,6 +91,7 @@ function mountCreateEntity() {
         StepClassification: { template: '<div />' },
         StepReview: { template: '<div />' },
         'router-link': true,
+        ...stubs,
       },
     },
   });
@@ -165,5 +177,96 @@ describe('CreateEntity — #611 ontology tag splitting', () => {
       { vario_id: 'VariO:0015', modifier_id: 1 },
       { vario_id: 'CURIE:part-with-hyphen', modifier_id: 5 },
     ]);
+  });
+});
+
+describe('CreateEntity — draft and submit', () => {
+  const storedDraft = () => localStorage.getItem('sysndd_draft_user-1_create-entity');
+
+  afterEach(() => vi.useRealTimers());
+
+  it('leaves no draft behind after a successful submit', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    primeAuth();
+    createEntityMock.mockResolvedValueOnce({ entity_id: 999 });
+    const wrapper = mountCreateEntity();
+    const vm = wrapper.vm as unknown as CreateEntityVm;
+    seedValidForm(vm);
+    await wrapper.vm.$nextTick();
+    vi.advanceTimersByTime(2000);
+    expect(storedDraft()).toContain('A sufficiently long synopsis');
+
+    await vm.handleSubmit();
+    vi.advanceTimersByTime(10_000);
+
+    expect(vm.formData.synopsis).toBe('');
+    expect(storedDraft()).toBeNull();
+  });
+
+  it('discards the offered draft when its notice is closed', async () => {
+    primeAuth();
+    const key = 'sysndd_draft_user-1_create-entity';
+    const first = mountCreateEntity();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    seedValidForm(first.vm as unknown as CreateEntityVm);
+    await first.vm.$nextTick();
+    vi.advanceTimersByTime(2000);
+    first.unmount();
+    vi.useRealTimers();
+    expect(localStorage.getItem(key)).not.toBeNull();
+
+    const wrapper = mountCreateEntity({ BAlert });
+    await vi.waitFor(() => wrapper.get('.btn-close'));
+    await wrapper.get('.btn-close').trigger('click');
+
+    expect(localStorage.getItem(key)).toBeNull();
+  });
+
+  it('never saves over a stored draft that was not restored or discarded yet', async () => {
+    primeAuth();
+    useFormDraft('create-entity').saveDraft({ synopsis: 'Written yesterday' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    // Typed before the option lists have loaded, and past the autosave delay.
+    const wrapper = mountCreateEntity();
+    const vm = wrapper.vm as unknown as CreateEntityVm & { dismissDraft: () => void };
+    vm.formData.synopsis = 'Typed today';
+    await wrapper.vm.$nextTick();
+    vi.advanceTimersByTime(10_000);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Unsaved draft found');
+    expect(storedDraft()).toContain('Written yesterday');
+
+    // Discarding turns autosave on again, also for what was typed meanwhile.
+    vm.dismissDraft();
+    vi.advanceTimersByTime(2000);
+    expect(storedDraft()).toContain('Typed today');
+  });
+
+  it('keeps the form and its draft when the submit fails', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    primeAuth();
+    createEntityMock.mockRejectedValueOnce(new Error('500'));
+    const wrapper = mountCreateEntity();
+    const vm = wrapper.vm as unknown as CreateEntityVm;
+    seedValidForm(vm);
+    await wrapper.vm.$nextTick();
+    vi.advanceTimersByTime(2000);
+    await vm.handleSubmit();
+
+    expect(vm.formData.synopsis).not.toBe('');
+    expect(storedDraft()).toContain('A sufficiently long synopsis');
+  });
+
+  it('submits once when the button is hit twice', async () => {
+    primeAuth();
+    createEntityMock.mockResolvedValueOnce({ entity_id: 999 });
+    const wrapper = mountCreateEntity();
+    const vm = wrapper.vm as unknown as CreateEntityVm;
+    seedValidForm(vm);
+    await wrapper.vm.$nextTick();
+    await Promise.all([vm.handleSubmit(), vm.handleSubmit()]);
+
+    expect(createEntityMock).toHaveBeenCalledOnce();
   });
 });

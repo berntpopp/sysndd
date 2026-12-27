@@ -41,6 +41,14 @@
         you. Force Apply proceeds with both.
       </p>
 
+      <p v-if="blocked.accepted_open_count > 0" class="mb-2 small">
+        {{ blocked.accepted_open_count }} version(s) accepted by an earlier Force Apply are still
+        open. They no longer block updates, but their entities still need a current disease.
+      </p>
+      <p v-if="blocked.conflicting_entity_count > 0" class="mb-2 small">
+        {{ conflictMessage(blocked.conflicting_entity_count) }}
+      </p>
+
       <div v-if="blocked.critical_entities.length > 0" class="mb-3">
         <div class="d-flex align-items-baseline gap-2">
           <strong class="small">Critical entities</strong>
@@ -50,6 +58,10 @@
           {{ blocked.critical_count }} entity-referenced version(s) with no automatic remapping. On
           Force Apply they are kept as inactive compatibility records (so existing curations stay
           valid) and queued in a re-review batch for an assigned curator.
+        </p>
+        <p v-if="hasDuplicates" class="text-muted small mb-1">
+          "Would duplicate an entity": the remapped entity would equal another one. Merge or change
+          one of the two entities, then run the update again.
         </p>
         <BTable
           :items="blocked.critical_entities"
@@ -62,6 +74,11 @@
         >
           <template #cell(disease_ontology_id_version)="row">
             <OmimVersionLink :version="row.item.disease_ontology_id_version" />
+          </template>
+          <template #cell(reason)="row">
+            {{
+              row.item.reason === 'duplicate_entity' ? 'Would duplicate an entity' : 'No successor'
+            }}
           </template>
         </BTable>
       </div>
@@ -154,9 +171,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import type { UseAsyncJobReturn } from '@/composables/useAsyncJob';
-import { formatDate } from '@/composables/annotations/useAnnotationFormatters';
+import { conflictMessage, formatDate } from '@/composables/annotations/useAnnotationFormatters';
 import AdminOperationPanel from '@/components/admin/AdminOperationPanel.vue';
 import JobProgressDisplay from './JobProgressDisplay.vue';
 import OmimVersionLink from './OmimVersionLink.vue';
@@ -166,6 +183,8 @@ export interface OntologyBlockedState {
   critical_count: number;
   auto_fixable_count: number;
   total_affected: number;
+  accepted_open_count: number;
+  conflicting_entity_count: number;
   critical_entities: Array<Record<string, unknown>>;
   auto_fixes: Array<Record<string, unknown>>;
 }
@@ -199,7 +218,12 @@ const criticalEntityFields = [
   { key: 'disease_ontology_name', label: 'Disease', sortable: true },
   { key: 'hgnc_id', label: 'Gene', sortable: true },
   { key: 'hpo_mode_of_inheritance_term', label: 'Inheritance', sortable: false },
+  { key: 'reason', label: 'Reason', sortable: false },
 ];
+
+const hasDuplicates = computed(
+  () => props.blocked?.critical_entities.some((row) => row.reason === 'duplicate_entity') ?? false
+);
 
 const autoFixFields = [
   { key: 'disease_ontology_name', label: 'Disease', sortable: true },

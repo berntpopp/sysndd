@@ -39,6 +39,7 @@ import { execSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from './fixtures/auth';
+import { savedId } from './fixtures/curation';
 import { testUsers } from './fixtures/test-users';
 import type { APIRequestContext, Page } from '@playwright/test';
 
@@ -75,14 +76,17 @@ async function curatorToken(request: APIRequestContext): Promise<string> {
  * The review's publication ids straight from the API — the DB truth, not the DOM.
  * The route is Reviewer+ (#535 P0-1), so it must be called with a token.
  */
-async function reviewPublicationIds(request: APIRequestContext): Promise<string[]> {
+async function reviewPublicationIds(
+  request: APIRequestContext,
+  reviewId: number
+): Promise<string[]> {
   const token = await curatorToken(request);
-  const res = await request.get(`/api/review/${REVIEW_ID}/publications`, {
+  const res = await request.get(`/api/review/${reviewId}/publications`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   expect(
     res.ok(),
-    `GET /api/review/${REVIEW_ID}/publications -> ${res.status()} ${(await res.text()).slice(0, 200)}`
+    `GET /api/review/${reviewId}/publications -> ${res.status()} ${(await res.text()).slice(0, 200)}`
   ).toBeTruthy();
   const rows = JSON.parse(await res.text()) as Array<{ publication_id: string }>;
   return rows.map((row) => row.publication_id);
@@ -126,7 +130,8 @@ function publicationChip(page: Page, pmid: string) {
 }
 
 /**
- * Save, and require the save to be an UPDATE.
+ * Save, and require the save to be an UPDATE. Returns the id of the review the
+ * edit was stored in: the edit of an approved review becomes a new draft.
  *
  * Deliberately narrower than the sibling specs' permissive matcher. Editing a queued
  * re-review is always an update, so a `create` here would mean `Review.vue`'s `isUpdate`
@@ -135,7 +140,7 @@ function publicationChip(page: Page, pmid: string) {
  * `ON DUPLICATE KEY UPDATE` on review 123 would not clean the duplicate up either, so
  * the damage would leak into whatever ran next.
  */
-async function saveReview(page: Page): Promise<void> {
+async function saveReview(page: Page): Promise<number> {
   const save = page.locator('.modal.show').getByRole('button', { name: /Save Review/i });
   await expect(save).toBeEnabled();
   const response = page.waitForResponse(
@@ -149,6 +154,7 @@ async function saveReview(page: Page): Promise<void> {
     '/api/review/update'
   );
   await expect(page.locator('.modal.show')).toHaveCount(0, { timeout: 20_000 });
+  return savedId(await res.json(), 'review_id');
 }
 
 test.describe('#635 re-review publication removal', () => {
@@ -169,7 +175,7 @@ test.describe('#635 re-review publication removal', () => {
     // Precondition stated, not assumed: a fixture drift would otherwise make this test
     // pass vacuously by removing nothing.
     expect(
-      await reviewPublicationIds(request),
+      await reviewPublicationIds(request, REVIEW_ID),
       'baseline seeds the publication this test removes'
     ).toContain(FIXTURE_PMID);
 
@@ -189,13 +195,13 @@ test.describe('#635 re-review publication removal', () => {
     await chip.locator('.b-form-tag-remove').click();
     await expect(chip, 'the chip disappears on click — this always worked').toHaveCount(0);
 
-    await saveReview(page);
+    const draftId = await saveReview(page);
     expect(server5xx, 'no server error during the save').toEqual([]);
 
     // THE assertion. Before the fix this still returned [FIXTURE_PMID] despite the 200.
     expect(
-      await reviewPublicationIds(request),
-      'the removed publication must be gone from the entity'
+      await reviewPublicationIds(request, draftId),
+      'the removed publication must be gone from the saved review'
     ).not.toContain(FIXTURE_PMID);
 
     // The reporter's own repro: revisit the tab and confirm it stayed removed.

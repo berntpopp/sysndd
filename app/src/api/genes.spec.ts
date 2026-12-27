@@ -17,7 +17,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { http, HttpResponse } from 'msw';
-import { getGene, getGeneBySymbol, listGenes, listGenesXlsx } from './genes';
+import { getGene, listGenes, listGenesXlsx } from './genes';
 import { getUniprotDomains } from './external';
 import { isApiError } from './client';
 import { server } from '@/test-utils/mocks/server';
@@ -93,30 +93,6 @@ describe('api/genes — typed helpers', () => {
       // `:` must be percent-encoded in the outgoing URL — otherwise callers
       // with symbols containing reserved characters would drop path segments.
       expect(observedPath).toBe('/api/gene/HGNC%3A4586');
-    });
-  });
-
-  // ---------------------------------------------------------------------------
-  // getGeneBySymbol
-  // ---------------------------------------------------------------------------
-
-  describe('getGeneBySymbol', () => {
-    it('wraps getGene with input_type=symbol', async () => {
-      let observedInputType: string | null = null;
-      let observedSymbol: string | null = null;
-      server.use(
-        http.get('/api/gene/:gene_input', ({ params, request }) => {
-          observedSymbol = String(params.gene_input);
-          observedInputType = new URL(request.url).searchParams.get('input_type');
-          return HttpResponse.json(geneLookupOk);
-        })
-      );
-
-      const rows = await getGeneBySymbol('GRIN2B');
-      expect(observedSymbol).toBe('GRIN2B');
-      expect(observedInputType).toBe('symbol');
-      expect(rows).toHaveLength(1);
-      expect(rows[0].symbol).toEqual(['GRIN2B']);
     });
   });
 

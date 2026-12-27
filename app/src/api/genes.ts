@@ -96,17 +96,6 @@ export async function getGene(
 }
 
 /**
- * Convenience wrapper for `getGene(symbol, 'symbol')`. Returns the same
- * possibly-empty array as `getGene`.
- */
-export async function getGeneBySymbol(
-  symbol: string,
-  config?: AxiosRequestConfig
-): Promise<GeneLookupResponse> {
-  return getGene(symbol, 'symbol', config);
-}
-
-/**
  * GET /api/gene
  * Cursor-paginated listing. All params map directly onto the plumber
  * endpoint's query string (`sort`, `filter`, `fields`, `page_after`,

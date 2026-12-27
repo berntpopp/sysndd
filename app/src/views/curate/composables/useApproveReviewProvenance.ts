@@ -3,9 +3,8 @@
  * #612 — the three-zone provenance picker for the ApproveReview edit modal.
  *
  * A thin owner around `useVariationProvenanceZones` so
- * `useApproveReviewController.ts` gains a handful of lines rather than the
- * zones' whole state surface: that file sits close to the repository's 600-line
- * ceiling, and the picker is a self-contained concern with its own lifecycle
+ * `useApprovalReviewEditor.ts` gains a handful of lines rather than the
+ * zones' whole state surface: the picker is a self-contained concern with its own lifecycle
  * (load when the modal opens, clear when it closes).
  *
  * WHY ApproveReview NEEDS IT
@@ -39,6 +38,7 @@ export default function useApproveReviewProvenance(selectedTags: Ref<string[]>) 
    * provenance layer is unavailable — it simply shows no zones.
    */
   async function load(entityId: number | string | null | undefined): Promise<void> {
+    confirmedTags.value = [];
     if (entityId === null || entityId === undefined || entityId === '') {
       zones.reset();
       return;

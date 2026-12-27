@@ -54,7 +54,13 @@
       aria-label="Entities over time chart"
     >
       <BSpinner v-if="loadingData" label="Loading..." class="spinner" />
-      <div v-show="!loadingData" id="my_dataviz" class="svg-container" />
+      <VisualizationState
+        v-if="loadFailed"
+        failed
+        message="The curated counts could not be loaded."
+        @retry="loadData"
+      />
+      <div v-show="!loadingData && !loadFailed" id="my_dataviz" class="svg-container" />
     </div>
   </AnalysisPanel>
 </template>
@@ -64,11 +70,13 @@ import { useToast, useText } from '@/composables';
 import DownloadImageButtons from '@/components/small/DownloadImageButtons.vue';
 import InlineHelpBadge from '@/components/small/InlineHelpBadge.vue';
 import AnalysisPanel from '@/components/analyses/AnalysisPanel.vue';
+import VisualizationState from '@/components/gene/VisualizationState.vue';
 import * as d3 from 'd3';
 import { addAxisTitle, countAxis, styleAxisText } from './chartAxes';
 
 // Typed API client (W5)
 import { getEntitiesOverTime } from '@/api/statistics';
+import { createTableRequestOwner } from '@/utils/tableRequestCoordinator';
 
 export default {
   name: 'AnalysesTimePlot',
@@ -76,6 +84,7 @@ export default {
     AnalysisPanel,
     DownloadImageButtons,
     InlineHelpBadge,
+    VisualizationState,
   },
   setup() {
     const { makeToast } = useToast();
@@ -84,6 +93,7 @@ export default {
     return {
       makeToast,
       ...text,
+      requestOwner: createTableRequestOwner(),
     };
   },
   data() {
@@ -106,6 +116,7 @@ export default {
       items: [],
       itemsMeta: [],
       loadingData: true, // Added loading state
+      loadFailed: false,
     };
   },
   computed: {
@@ -119,8 +130,9 @@ export default {
   watch: {
     selected_aggregate(newVal, oldVal) {
       if (newVal !== oldVal) {
-        this.selected_group = 'category';
-        this.loadData();
+        // Resetting the grouping loads the data; do not load twice.
+        if (this.selected_group === 'category') this.loadData();
+        else this.selected_group = 'category';
       }
     },
     selected_group() {
@@ -130,9 +142,15 @@ export default {
   mounted() {
     this.loadData();
   },
+  beforeUnmount() {
+    this.requestOwner.dispose();
+  },
   methods: {
     async loadData() {
+      // Only the latest selection may draw: the links combine its grouping with the data.
+      const intent = this.requestOwner.beginIntent();
       this.loadingData = true;
+      this.loadFailed = false;
 
       try {
         const data = await getEntitiesOverTime({
@@ -141,14 +159,19 @@ export default {
           filter: this.filter_string,
         });
 
+        if (!this.requestOwner.isCurrent(intent)) return;
         this.items = data.data;
         this.itemsMeta = data.meta;
 
         this.generateGraph();
       } catch (e) {
+        if (!this.requestOwner.isCurrent(intent)) return;
+        // The previous plot belongs to another selection: neither show nor export it.
+        this.loadFailed = true;
+        d3.select('#my_dataviz').selectAll('*').remove();
         this.makeToast(e, 'Error', 'danger');
       } finally {
-        this.loadingData = false; // Set loading to false after data is fetched
+        if (this.requestOwner.isCurrent(intent)) this.loadingData = false;
       }
     },
     /**
@@ -156,14 +179,12 @@ export default {
      * The API uses floor-based monthly aggregation, so "2025-02-01" represents
      * all entries from Feb 1-28. To include the full month in our filter,
      * we use lessThan(entry_date, nextMonthFirstDay).
+     * Calendar arithmetic in UTC, so the result does not depend on the time zone.
      */
     getNextMonthFirstDay(dateStr) {
-      const date = new Date(dateStr);
-      // Move to next month, day 1
-      date.setMonth(date.getMonth() + 1);
-      date.setDate(1);
-      // Format as YYYY-MM-DD
-      return date.toISOString().split('T')[0];
+      const [year, month] = dateStr.split('-').map(Number);
+      // Date.UTC counts months from 0, so the 1-based month is already the next one
+      return new Date(Date.UTC(year, month, 1)).toISOString().split('T')[0];
     },
     generateLink(d) {
       // BUG-06 fix: Include the same filter_string used by the API call
@@ -212,8 +233,8 @@ export default {
       const width = 600 - margin.left - margin.right;
       const height = 400 - margin.top - margin.bottom;
 
-      // first remove svg
-      d3.select('#my_dataviz').select('svg').remove();
+      // first remove the previous svg and its tooltip
+      d3.select('#my_dataviz').selectAll('*').remove();
 
       // append the svg object to the body of the page
       const svg = d3

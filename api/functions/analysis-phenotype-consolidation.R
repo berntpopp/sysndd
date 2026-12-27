@@ -307,11 +307,14 @@ phenotype_consolidation_landscape <- function(solutions, chosen, n, config) {
 #'
 #' @param coords numeric matrix (rows = entities; rownames = ids, else 1..n).
 #' @param k NULL (or <= 0) selects k by the rule; a positive k imposes it.
+#' @param landscape FALSE skips the optimisation landscape. It is a diagnostic over
+#'   the finished starts, so the labels are the same either way.
 #' @return list(cluster = named integer in INPUT row order, labelled 1..k by ascending
 #'   first-coordinate centroid; k; k_selected_by; ratio_curve; k_selection; centers;
-#'   within_inertia (W/n); converged; landscape; config)
+#'   within_inertia (W/n); converged; landscape (NULL when skipped); config)
 #' @export
-phenotype_cluster_coords <- function(coords, k = NULL, config = phenotype_consolidation_config()) {
+phenotype_cluster_coords <- function(coords, k = NULL, config = phenotype_consolidation_config(),
+                                     landscape = TRUE) {
   wt <- phenotype_ward_tree(coords)
   n <- nrow(wt$X)
   input_ids <- rownames(as.matrix(coords))
@@ -347,7 +350,30 @@ phenotype_cluster_coords <- function(coords, k = NULL, config = phenotype_consol
     k_selection = rule[c("k", "ratio", "runner_up_k", "runner_up_ratio", "margin")],
     centers = centers,
     within_inertia = best$tot_withinss / n, converged = isTRUE(best$converged),
-    landscape = phenotype_consolidation_landscape(ms$solutions, ms$chosen, n, config),
+    landscape = if (isTRUE(landscape)) {
+      phenotype_consolidation_landscape(ms$solutions, ms$chosen, n, config)
+    },
     config = config
   )
+}
+
+#' Member ids of every visible cluster: the labels-only form of the served procedure.
+#'
+#' Goes through the same `phenotype_cluster_coords()` as `gen_mca_clust_obj()`, so the
+#' memberships are identical, in the same order (first appearance in the input), and
+#' under the same names. It leaves out what only a served partition needs: the
+#' landscape, the FactoMineR cluster descriptions, and `post_db_hash()`, which writes
+#' one `table_hash` row per cluster. Validation refits the clustering over a hundred
+#' times on subsamples; none of those lists may reach the database.
+#'
+#' @param coords MCA coordinates (rownames = entity ids).
+#' @param k,config see `phenotype_cluster_coords()`.
+#' @param min_size clusters below this size are dropped, not merged.
+#' @return named list, cluster label -> character vector of entity ids.
+#' @export
+phenotype_cluster_members <- function(coords, k = NULL, min_size = 10,
+                                      config = phenotype_consolidation_config()) {
+  cluster <- phenotype_cluster_coords(coords, k = k, config = config, landscape = FALSE)$cluster
+  members <- split(names(cluster), factor(cluster, levels = unique(cluster)))
+  members[lengths(members) >= min_size]
 }

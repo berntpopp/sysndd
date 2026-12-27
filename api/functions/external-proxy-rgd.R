@@ -45,6 +45,7 @@ fetch_rgd_phenotypes_by_id <- function(rgd_id, gene_symbol = NULL) {
         if (!grepl("^[0-9]+$", clean_rgd_id)) {
           return(list(
             error = TRUE,
+            status = 400L,
             source = "rgd",
             message = paste("Invalid RGD ID format:", rgd_id)
           ))
@@ -186,6 +187,7 @@ fetch_rgd_phenotypes <- function(gene_symbol, rgd_id = NULL) {
         if (!validate_gene_symbol(gene_symbol)) {
           return(list(
             error = TRUE,
+            status = 400L,
             source = "rgd",
             message = paste("Invalid gene symbol format:", gene_symbol)
           ))

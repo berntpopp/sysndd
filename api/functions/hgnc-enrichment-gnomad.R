@@ -84,10 +84,12 @@ enrich_gnomad_constraints <- function(hgnc_tibble, progress_fn = NULL) {
   tmp_file <- tempfile(fileext = ".tsv")
   on.exit(unlink(tmp_file), add = TRUE)
 
+  # Own budget name: EXTERNAL_PROXY_GNOMAD_* tunes the short per-gene queries.
   tryCatch(
-    {
-      download.file(GNOMAD_CONSTRAINT_TSV_URL, destfile = tmp_file, mode = "wb", quiet = TRUE)
-    },
+    import_download_file(
+      GNOMAD_CONSTRAINT_TSV_URL, tmp_file, "gnomAD constraint metrics", "gnomad_tsv",
+      default_timeout = 300, default_max = 600
+    ),
     error = function(e) {
       stop(sprintf("[gnomAD enrichment] Failed to download TSV: %s", conditionMessage(e)))
     }

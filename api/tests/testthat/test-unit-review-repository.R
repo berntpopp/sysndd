@@ -3,13 +3,15 @@
 #
 # Tests for BUG-01, BUG-02, BUG-03 fixes:
 # - review_create must include review_user_id
-# - review_update must protect review_user_id from modification
+# - review_update accepts only synopsis and comment (test-unit-review-update-allowlist.R)
 
 library(testthat)
 library(tibble)
 
 # Source the review repository functions
 # Uses helper-paths.R (loaded automatically by setup.R)
+source_api_file("core/errors.R", local = FALSE)
+source_api_file("functions/response-helpers.R", local = FALSE)
 source_api_file("functions/review-repository.R", local = FALSE)
 
 # =============================================================================
@@ -78,92 +80,44 @@ test_that("review_create handles tibble input", {
 
 
 # =============================================================================
-# review_update Protection Tests
+# Text is stored exactly as given
 # =============================================================================
 
-test_that("review_update removes review_user_id from updates", {
-  # BUG-08 fix: review_user_id should never be modified
-  updates <- list(
-    synopsis = "Updated synopsis",
-    review_user_id = 999  # Attempt to modify should be blocked
-  )
+# Values are bound as parameters. Doubling quotes on top of that would store the
+# doubled quotes, and double them again on every further save.
+quoted_text <- "Patient's gait, 5'-UTR, O''Brien"
 
-  # Remove entity_id and review_id if present (matches function logic)
-  if ("entity_id" %in% names(updates)) {
-    updates$entity_id <- NULL
-  }
-  if ("review_id" %in% names(updates)) {
-    updates$review_id <- NULL
-  }
-  # Remove review_user_id (the protection logic)
-  if ("review_user_id" %in% names(updates)) {
-    updates$review_user_id <- NULL
-  }
-
-  # After protection, review_user_id should be removed
-  expect_null(updates$review_user_id)
-  expect_equal(updates$synopsis, "Updated synopsis")
-})
-
-test_that("review_update rejects empty updates after protection", {
-  # If only review_user_id was provided, update should fail
-  updates <- list(
-    review_user_id = 999
-  )
-
-  # Simulate the protection logic
-  updates$review_user_id <- NULL
-
-  expect_equal(length(updates), 0)
-})
-
-
-# =============================================================================
-# Synopsis Escaping Tests
-# =============================================================================
-
-test_that("synopsis single quotes are escaped", {
-  synopsis <- "Patient's symptoms include seizures"
-  escaped <- stringr::str_replace_all(synopsis, "'", "''")
-
-  expect_equal(escaped, "Patient''s symptoms include seizures")
-})
-
-test_that("synopsis with no quotes is unchanged", {
-  synopsis <- "Patient symptoms include seizures"
-  escaped <- stringr::str_replace_all(synopsis, "'", "''")
-
-  expect_equal(escaped, synopsis)
-})
-
-test_that("synopsis NA values are handled", {
-  synopsis <- NA
-
-  # Simulate the safe handling logic
-  if (!is.null(synopsis) && !is.na(synopsis) && is.character(synopsis)) {
-    synopsis <- stringr::str_replace_all(synopsis, "'", "''")
-  }
-
-  expect_true(is.na(synopsis))
-})
-
-
-# =============================================================================
-# Input Conversion Tests
-# =============================================================================
-
-test_that("logical values are converted to integer for MySQL", {
-  updates <- list(
-    is_primary = TRUE,
-    review_approved = FALSE
-  )
-
-  converted <- lapply(updates, function(v) {
-    if (is.logical(v)) as.integer(v) else v
+capture_params <- function(fn, call) {
+  captured <- NULL
+  mockery::stub(fn, "db_execute_statement", function(sql, params, conn = NULL) {
+    captured <<- params
+    1L
   })
+  mockery::stub(fn, "db_execute_query", function(...) tibble::tibble(review_id = 1L))
+  call(fn)
+  captured
+}
 
-  expect_equal(converted$is_primary, 1L)
-  expect_equal(converted$review_approved, 0L)
+test_that("review_create stores quotes unchanged", {
+  params <- capture_params(review_create, function(fn) {
+    fn(list(entity_id = 1L, synopsis = quoted_text, review_user_id = 3L))
+  })
+  expect_true(quoted_text %in% unlist(params))
+})
+
+test_that("review_update stores quotes unchanged and reopens the review", {
+  sql <- NULL
+  update_fn <- review_update
+  params <- NULL
+  mockery::stub(update_fn, "db_execute_statement", function(statement, values, conn = NULL) {
+    sql <<- statement
+    params <<- values
+    1L
+  })
+  update_fn(12L, list(synopsis = quoted_text, comment = NULL), conn = "conn")
+  expect_identical(params, list(quoted_text, 12L))
+  expect_match(sql, "review_approved = 0, approving_user_id = NULL", fixed = TRUE)
+  expect_error(update_fn(12L, list(comment = NULL)), class = "review_validation_error")
 })
 
 

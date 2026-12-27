@@ -33,6 +33,8 @@ db_execute_query <- base::get("db_execute_query", mode = "function", inherits = 
 db_execute_statement <- base::get("db_execute_statement", mode = "function", inherits = TRUE)
 db_with_transaction <- base::get("db_with_transaction", mode = "function", inherits = TRUE)
 
+# request_payload_json is deliberately absent: it can be megabytes long and only
+# the claiming worker reads it. Ask for it with include_payload = TRUE.
 ASYNC_JOB_BASE_COLUMNS <- c(
   "job_id",
   "job_type",
@@ -40,7 +42,6 @@ ASYNC_JOB_BASE_COLUMNS <- c(
   "priority",
   "status",
   "request_hash",
-  "request_payload_json",
   "submitted_by",
   "submitted_at",
   "scheduled_at",
@@ -63,16 +64,19 @@ ASYNC_JOB_BASE_COLUMNS <- c(
   "updated_at"
 )
 
-.async_job_select_clause <- function(include_result = FALSE) {
+.async_job_select_clause <- function(include_result = FALSE, include_payload = FALSE) {
   columns <- ASYNC_JOB_BASE_COLUMNS
+  if (isTRUE(include_payload)) {
+    columns <- c(columns, "request_payload_json")
+  }
   if (isTRUE(include_result)) {
     columns <- c(columns, "result_json")
   }
   paste(columns, collapse = ", ")
 }
 
-.async_job_build_select <- function(include_result = FALSE) {
-  paste("SELECT", .async_job_select_clause(include_result))
+.async_job_build_select <- function(include_result = FALSE, include_payload = FALSE) {
+  paste("SELECT", .async_job_select_clause(include_result, include_payload))
 }
 
 .async_job_require_fields <- function(job, required) {

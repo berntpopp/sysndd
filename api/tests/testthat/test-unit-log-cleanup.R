@@ -226,3 +226,21 @@ test_that("prune_dated_files retains N newest files and removes older ones", {
   expect_true(file.exists(file.path(temp_dir, "genemap2.2025-03-01.txt")))
   expect_true(file.exists(file.path(temp_dir, "other_file.txt")))
 })
+
+test_that("run_data_directory_cleanup covers every importer's dated files", {
+  root <- withr::local_tempdir()
+  files <- unlist(lapply(names(DATED_IMPORT_FILES), function(folder) {
+    dir <- file.path(root, folder)
+    dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+    file.path(dir, as.vector(outer(
+      DATED_IMPORT_FILES[[folder]], c("2025-01-01", "2025-02-01", "2025-03-01"), paste, sep = "."
+    )))
+  }))
+  file.create(files)
+  pruned <- run_data_directory_cleanup(
+    file.path(root, "data"), file.path(root, "results"), keep = 2L, logger = function(msg) NULL
+  )
+  expect_equal(pruned, length(files) / 3)
+  expect_false(any(file.exists(grep("2025-01-01", files, value = TRUE))))
+  expect_true(all(file.exists(grep("2025-0[23]-01", files, value = TRUE))))
+})

@@ -361,11 +361,67 @@ describe('useVariationProvenanceZones', () => {
       await zones.loadForEntity(7);
 
       expect(entityApiMocks.getEntityVariationSuggestions).not.toHaveBeenCalled();
-      expect(entityApiMocks.getEntityVariation).toHaveBeenCalledWith(7, {}, undefined);
+      expect(entityApiMocks.getEntityVariation).toHaveBeenCalledWith(
+        7,
+        {},
+        expect.objectContaining({ signal: expect.any(AbortSignal) })
+      );
       expect(zones.needsConfirmation.value).toHaveLength(1);
       expect(zones.suggestions.value).toEqual([]);
     }
   );
+
+  /** Answers of entity 1 that arrive only when `release` is called. */
+  function holdEntityOne() {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    entityApiMocks.getEntityVariation.mockImplementation(async (id: number) => {
+      if (id === 1) await held;
+      return [row(id === 1 ? 'VariO:0017' : 'VariO:0020', 1, 'active_unconfirmed')];
+    });
+    entityApiMocks.getEntityVariationSuggestions.mockImplementation(async (id: number) => {
+      if (id === 1) await held;
+      return id === 1 ? [suggestion('VariO:0508', 1)] : [];
+    });
+    return () => release();
+  }
+
+  it('ignores the late answer of an entity that another load replaced', async () => {
+    const release = holdEntityOne();
+    const { zones } = setup([]);
+    const first = zones.loadForEntity(1);
+    await zones.loadForEntity(2);
+    release();
+    await first;
+
+    expect(zones.suggestions.value).toEqual([]);
+    expect(zones.provenanceRows.value.map((r) => r.vario_id)).toEqual(['VariO:0020']);
+    expect(zones.loading.value).toBe(false);
+  });
+
+  it('reset cancels a running load, so its answer never fills the zones', async () => {
+    const release = holdEntityOne();
+    const { zones } = setup([]);
+    const first = zones.loadForEntity(1);
+    const { signal } = entityApiMocks.getEntityVariation.mock.calls.at(-1)![2];
+    zones.reset();
+    expect(signal.aborted).toBe(true);
+    release();
+    await first;
+
+    expect(zones.suggestions.value).toEqual([]);
+    expect(zones.hasZones.value).toBe(false);
+  });
+
+  it('starting a load drops the zones of the previous entity at once', async () => {
+    const release = holdEntityOne();
+    const { zones } = setup([]);
+    await zones.loadForEntity(2);
+    const next = zones.loadForEntity(1);
+    expect(zones.provenanceRows.value).toEqual([]);
+    release();
+    await next;
+  });
 
   it('reset clears fetched state and dismissals but leaves the selection alone', async () => {
     entityApiMocks.getEntityVariation.mockResolvedValue([

@@ -20,6 +20,8 @@ export interface UseProteinLollipopExportOptions {
   exportSVG: () => string | null;
   /** Rasterizes the current plot to a PNG data URL (from useD3Lollipop). */
   exportPNG: (scale?: number) => Promise<string | null>;
+  /** Called when the PNG cannot be created. */
+  onError?: (error: unknown) => void;
 }
 
 /** Download controls returned by the useProteinLollipopExport composable. */
@@ -52,7 +54,13 @@ export function useProteinLollipopExport(
   }
 
   async function downloadPNG(): Promise<void> {
-    const dataUrl = await options.exportPNG(2);
+    let dataUrl: string | null;
+    try {
+      dataUrl = await options.exportPNG(2);
+    } catch (error) {
+      options.onError?.(error);
+      return;
+    }
     if (!dataUrl) return;
 
     const link = document.createElement('a');

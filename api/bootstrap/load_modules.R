@@ -57,17 +57,21 @@ bootstrap_load_modules <- function() {
   function_files <- c(
     "functions/config-functions.R",
     "functions/logging-functions.R",
+    "functions/logging-query-builders.R",
+    "functions/logging-repository.R",
     # Transaction-scope helper first: db-helpers.R attaches RMariaDB, and this
     # decision (pool -> transaction, caller-owned connection -> savepoint) needs
     # only DBI.
     "functions/db-transaction-scope.R",
     "functions/db-helpers.R",
+    "functions/db-bulk-insert.R",
     "functions/db-version.R",
     "functions/metadata-refresh.R",
     "functions/ontology-status-service.R",
     "functions/async-job-repository.R",
     "functions/async-job-db-config.R",
     "functions/async-job-payload-scrub.R",
+    "functions/async-job-restore-cleanup.R",
     "functions/async-job-service.R",
     "functions/per-caller-throttle.R",
     "functions/clustering-submit-throttle.R",
@@ -108,8 +112,14 @@ bootstrap_load_modules <- function() {
     "functions/nddscore-repository.R",
     "functions/nddscore-admin-endpoint-helpers.R",
     "functions/entity-repository.R",
+    # Shared rules of the curation write path: which row is live, and which row
+    # an edit may write to. Used by the review and status repositories/services.
+    "functions/curation-approval.R",
+    "functions/curation-write-target.R",
+    "functions/re-review-batch-repository.R",
     "functions/review-repository.R",
     "functions/review-literature-parsing.R",
+    "functions/review-write-payload.R",
     "functions/publication-write-preparation.R",
     "functions/status-repository.R",
     "functions/re-review-sync.R",
@@ -132,7 +142,6 @@ bootstrap_load_modules <- function() {
     "functions/variation-provenance-approval.R",
     "functions/mcp-search-repository.R",
     "functions/mcp-repository.R",
-    "functions/mcp-analysis-cache-repository.R",
     "functions/mcp-analysis-repository.R",
     "functions/user-repository.R",
     "functions/user-endpoint-helpers.R",
@@ -142,6 +151,7 @@ bootstrap_load_modules <- function() {
     "functions/phenotype-endpoint-functions.R",
     "functions/panels-endpoint-functions.R",
     "functions/endpoint-functions.R",
+    "functions/public-statistics-cache.R",
     "functions/comparisons-list.R",
     # Comparisons refresh write-path (durable `comparisons_update` job). These
     # were historically only loaded into the mirai daemon pool via
@@ -149,6 +159,7 @@ bootstrap_load_modules <- function() {
     # durable System B job, so the async worker (which loads via this list) must
     # define comparisons_update_async() and its helpers too. Order: sources +
     # parsers + omim before comparisons-functions.R (which uses them).
+    "functions/import-guards.R",
     "functions/omim-functions.R",
     "functions/comparisons-sources.R",
     "functions/comparisons-parsers.R",
@@ -185,9 +196,14 @@ bootstrap_load_modules <- function() {
     "functions/analysis-cluster-validation.R",
     "functions/analysis-network-layout-functions.R",
     "functions/analysis-network-functions.R",
+    "functions/mail-transport.R",
     "functions/account-helpers.R",
     "functions/data-helpers.R",
+    "functions/observed-annotations.R",
     "functions/entity-helpers.R",
+    "functions/filter-apply.R",
+    "functions/search-ranking.R",
+    "functions/filter-parser.R",
     "functions/response-helpers.R",
     "functions/response-fields-helpers.R",
     "functions/email-templates.R",
@@ -208,18 +224,19 @@ bootstrap_load_modules <- function() {
     "functions/file-functions.R",
     "functions/hpo-functions.R",
     "functions/hgnc-functions.R",
+    "functions/hgnc-store.R",
     "functions/hgnc-enrichment-gnomad.R",
     "functions/llm-summary-config.R",
     "functions/llm-cache-repository.R",
     "functions/llm-cache-admin-repository.R",
-    "functions/llm-validation.R",
+    "functions/llm-settings-repository.R",
     "functions/llm-model-config.R",
     "functions/llm-client.R",
     "functions/llm-rate-limiter.R",
     "functions/llm-types.R",
-    "functions/llm-prompt-template-repository.R",
     "functions/llm-service.R",
     "functions/llm-judge-prompts.R",
+    "functions/llm-prompt-examples.R",
     "functions/llm-judge.R",
     "functions/llm-batch-cluster-data.R",
     "functions/llm-batch-generator.R",
@@ -229,9 +246,12 @@ bootstrap_load_modules <- function() {
     "functions/disease-ontology-mapping-repository.R",
     "functions/disease-ontology-mapping-refresh.R",
     "functions/ontology-functions.R",
+    "functions/ontology-entity-conflicts.R",
     "functions/ontology-object.R",
     "functions/pubtator-client.R",
+    "functions/pubtator-page-walk.R",
     "functions/pubtator-parser.R",
+    "functions/pubtator-store.R",
     "functions/pubtator-functions.R",
     "functions/pubtator-enrichment-metrics.R",
     "functions/pubtator-enrichment-collector.R",
@@ -239,12 +259,25 @@ bootstrap_load_modules <- function() {
     "functions/pubtatornidd-nightly.R",
     "functions/ensembl-functions.R",
     "functions/job-manager.R",
+    "functions/async-job-progress.R",
     "functions/job-progress.R",
+    "functions/backup-restore-filter.R",
     "functions/backup-functions.R",
-    "functions/ols-functions.R",
     "functions/openapi-helpers.R",
     "functions/migration-manifest.R",
-    "functions/migration-runner.R"
+    "functions/migration-runner.R",
+    # Durable worker runtime. Last, because async_job_handler_registry (in
+    # async-job-handlers.R) binds the family handlers by bare symbol when it is
+    # built. The API needs the registry too: it decides whether a running job may
+    # be cancelled.
+    "functions/async-job-heartbeat.R",
+    "functions/async-job-omim-apply.R",
+    "functions/async-job-force-apply-payload.R",
+    "functions/async-job-provider-handlers.R",
+    "functions/async-job-maintenance-handlers.R",
+    "functions/async-job-handlers.R",
+    "functions/async-job-worker.R",
+    "functions/async-job-worker-loop.R"
   )
   # --- end source list ---
 
@@ -253,21 +286,24 @@ bootstrap_load_modules <- function() {
     "core/errors.R",
     "core/responses.R",
     "core/logging_sanitizer.R",
+    "core/logging_setup.R",
+    "core/request_logging.R",
     "core/middleware.R",
     "core/filters.R"
   )
 
   service_files <- c(
     "services/auth-service.R",
+    "services/about-endpoint-service.R",
+    "services/user-approval-service.R",
     "services/user-service.R",
-    "services/status-service.R",
     "services/metadata-vocabulary-service.R",
-    "services/search-service.R",
     "services/entity-service.R",
     "services/entity-creation-service.R",
     "services/entity-rename-service.R",
-    "services/review-service.R",
     "services/review-write-service.R",
+    # Uses review_write_validate_lookup_ids() from the review write service.
+    "services/status-write-service.R",
     "services/genereviews-service.R",
     "services/approval-service.R",
     "services/re-review-selection-service.R",

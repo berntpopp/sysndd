@@ -6,7 +6,7 @@
  * from navigation guards in favour of returning the value directly. This spec
  * pins the new return-based contract:
  *
- *   - Unauthenticated navigation → guard resolves to `{ name: 'Login' }`.
+ *   - Unauthenticated navigation → guard resolves to `{ name: 'Login', query: { redirect } }`.
  *   - Authenticated + role-matched navigation → guard resolves to `true`.
  *
  * The factory delegates every auth decision to `useAuth()`, so we mock the
@@ -80,17 +80,17 @@ describe('createAuthGuard (via /User route beforeEnter) — Vue Router 4 return-
     from: RouteLocationNormalized
   ) => unknown;
 
-  it('returns { name: "Login" } when unauthenticated', () => {
-    const result = guard(fakeRoute('/User'), fakeRoute('/'));
-    expect(result).toEqual({ name: 'Login' });
+  it('sends an unauthenticated user to Login and remembers the page', () => {
+    const result = guard(fakeRoute('/User?tab=2'), fakeRoute('/'));
+    expect(result).toEqual({ name: 'Login', query: { redirect: '/User?tab=2' } });
   });
 
-  it('returns { name: "Login" } when authenticated but token is expired', () => {
+  it('does the same for an expired session', () => {
     mockAuthState.isAuthenticated.value = true;
     mockAuthState.isExpired.value = true;
     mockAuthState.roles = ['Administrator'];
     const result = guard(fakeRoute('/User'), fakeRoute('/'));
-    expect(result).toEqual({ name: 'Login' });
+    expect(result).toEqual({ name: 'Login', query: { redirect: '/User' } });
   });
 
   it('sends a signed-in user without the role Home with the role they need (not to Login, which signs them out)', () => {

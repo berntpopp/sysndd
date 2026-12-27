@@ -57,7 +57,9 @@ The gene page brings together everything SysNDD holds for one gene. Its address 
 
 Read the entity table first. It holds the curated statements. For *FBXO11* it has two rows, `sysndd:1848` (autosomal dominant, Definitive) and `sysndd:1998` (autosomal recessive, Refuted). The category belongs to each entity, not to the gene.
 
-The cards and plots below the table show data from gnomAD, ClinVar, MGI, RGD, UniProt and AlphaFold. SysNDD does not curate these data. They load from the external sources. When a source is unavailable, its card shows an error; in **Model Organisms**, the affected organism reads **Temporarily unavailable**.
+The cards and plots below the table show data from gnomAD, ClinVar, MGI, RGD, UniProt and AlphaFold. SysNDD does not curate these data. They load from the external sources. When a source is unavailable, its card or plot shows an error, and the ClinVar card and the plots offer **Retry**; in **Model Organisms**, the affected organism reads **Temporarily unavailable**.
+
+In **Gene Structure**, exons are numbered in the direction of transcription, so exon 1 of a gene on the reverse strand is on the right. Coding parts are drawn thicker than untranslated parts. Variants are drawn at the genomic position reported by the source. A note under the plot states how many positions are estimated from the variant name, and how many variants could not be placed and are not drawn.
 
 ## Read an entity page
 

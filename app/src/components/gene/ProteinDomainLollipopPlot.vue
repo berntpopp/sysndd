@@ -54,7 +54,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watchEffect } from 'vue';
+import { ref, reactive, computed, watch } from 'vue';
+import useToast from '@/composables/useToast';
 import * as d3 from 'd3';
 import { useD3Lollipop } from '@/composables/d3-lollipop';
 import {
@@ -146,10 +147,13 @@ const { isInitialized, renderPlot, exportSVG, exportPNG } = useD3Lollipop({
 });
 
 // DOM download mechanics (object-URL/anchor plumbing) for the export buttons
+const { makeToast } = useToast();
 const { downloadSVG, downloadPNG } = useProteinLollipopExport({
   geneSymbol: () => props.geneSymbol,
   exportSVG,
   exportPNG,
+  onError: () =>
+    makeToast('The PNG could not be created. Try the SVG download.', 'Download failed', 'danger'),
 });
 
 /**
@@ -354,13 +358,16 @@ function selectAllEffectTypes(): void {
 }
 
 /**
- * Reactive rendering: re-render when data or filter state changes
+ * Re-render when data or filter state changes. The sources are listed, because the
+ * plot redraws itself on zoom: tracking what renderPlot reads would draw it twice.
  */
-watchEffect(() => {
-  if (isInitialized.value && props.data) {
-    renderPlot(props.data, filterState);
-  }
-});
+watch(
+  [isInitialized, () => props.data, filterState],
+  () => {
+    if (isInitialized.value) renderPlot(props.data, filterState);
+  },
+  { immediate: true }
+);
 </script>
 
 <style scoped>

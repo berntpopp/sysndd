@@ -27,226 +27,105 @@ require(DBI)
 # B6: Derive disease cross-ontology mappings
 # ---------------------------------------------------------------------------
 
-#' Derive disease cross-ontology mapping rows from the DB
+#' Derive disease cross-ontology mapping rows
 #'
 #' For each distinct disease_ontology_id in disease_ontology_set:
 #' 1. Emits a sysndd_native mapping row (self-referencing, source = "sysndd_native").
 #' 2. Resolves a MONDO hub: if the prefix is MONDO, uses it directly; otherwise
-#'    looks up the strongest-predicate match in mondo_xref.
+#'    looks up the strongest-predicate match among the xrefs.
 #' 3. If a MONDO hub is found, emits a MONDO mapping row and all downstream
-#'    cross-ontology mappings from mondo_xref for the resolved hub.
+#'    cross-ontology mappings of the resolved hub.
 #'
 #' @param conn DBI connection.
 #' @param target_allowlist Character vector of prefixes to include in output.
 #'   Defaults to MONDO_TARGET_ALLOWLIST.
+#' @param xrefs Cross-references as returned by mondo_merge_xrefs(); by default
+#'   the stored `mondo_xref` rows. Passing them lets a rebuild derive the
+#'   mappings before it opens its write transaction.
+#' @param release_version MONDO release of `xrefs`.
 #' @return Tibble with columns: disease_ontology_id, mondo_id, target_prefix,
 #'   target_id, target_label, predicate, source, release_version.
 #' @export
-disease_mapping_derive <- function(conn, target_allowlist = MONDO_TARGET_ALLOWLIST) {
-  # Fetch distinct disease_ontology_id values
-  disease_ids_df <- DBI::dbGetQuery(
+disease_mapping_derive <- function(conn, target_allowlist = MONDO_TARGET_ALLOWLIST,
+                                   xrefs = NULL, release_version = NA_character_) {
+  disease_ids <- DBI::dbGetQuery(
     conn,
     "SELECT DISTINCT disease_ontology_id FROM disease_ontology_set"
-  )
+  )$disease_ontology_id
+  disease_ids <- as.character(disease_ids)
 
-  if (nrow(disease_ids_df) == 0L) {
-    return(tibble::tibble(
-      disease_ontology_id = character(),
-      mondo_id            = character(),
-      target_prefix       = character(),
-      target_id           = character(),
-      target_label        = character(),
-      predicate           = character(),
-      source              = character(),
-      release_version     = character()
-    ))
-  }
-
-  disease_ids <- disease_ids_df$disease_ontology_id
-
-  # Fetch all mondo_xref rows in one query (pulled into R memory)
-  # This is safe for the MONDO xref table which is a fixed-size ontology index
-  xref_df <- DBI::dbGetQuery(
-    conn,
-    paste0(
-      "SELECT mondo_id, target_prefix, target_id, target_id_upper, ",
-      "target_label, predicate, origin, source, release_version ",
-      "FROM mondo_xref"
-    )
-  )
-
-  # Derive the latest release version from xref table (or fall back to NA)
-  release_version <- if (nrow(xref_df) > 0L && !is.null(xref_df$release_version)) {
-    ver <- xref_df$release_version[!is.na(xref_df$release_version)]
-    if (length(ver) > 0L) ver[[1L]] else NA_character_
-  } else {
-    NA_character_
-  }
-
-  result_rows <- list()
-
-  for (did in disease_ids) {
-    # Determine prefix of this disease id
-    prefix <- if (!is.na(did) && grepl("^[A-Za-z][A-Za-z0-9_]*:.+$", did)) {
-      raw_prefix <- sub(":.*$", "", did)
-      raw_upper  <- toupper(raw_prefix)
-      aliases    <- .MONDO_PREFIX_ALIASES_FOR_DERIVE()
-      if (raw_upper %in% names(aliases)) aliases[[raw_upper]] else raw_prefix
-    } else {
-      NA_character_
-    }
-
-    # 1. Native mapping row (self-reference)
-    result_rows[[length(result_rows) + 1L]] <- list(
-      disease_ontology_id = did,
-      mondo_id            = NA_character_,
-      target_prefix       = prefix,
-      target_id           = did,
-      target_label        = NA_character_,
-      predicate           = NA_character_,
-      source              = "sysndd_native",
-      release_version     = release_version
-    )
-
-    # 2. Resolve MONDO hub
-    mondo_id <- NA_character_
-    if (!is.na(prefix) && prefix == "MONDO") {
-      mondo_id <- did
-    } else if (!is.na(did) && nrow(xref_df) > 0L) {
-      did_upper <- toupper(did)
-      candidate <- xref_df[
-        !is.na(xref_df$target_id_upper) & xref_df$target_id_upper == did_upper,
-        ,
-        drop = FALSE
-      ]
-      if (nrow(candidate) > 0L) {
-        # Pick row with lowest predicate rank
-        cand_ranks <- vapply(candidate$predicate, function(p) {
-          r <- MONDO_PREDICATE_RANK[p]
-          if (is.na(r)) 5L else as.integer(r)
-        }, integer(1L))
-        best_idx <- which.min(cand_ranks)
-        mondo_id <- candidate$mondo_id[[best_idx]]
-      }
-    }
-
-    if (is.na(mondo_id)) next
-
-    # 3a. Emit MONDO mapping row (unless native IS MONDO)
-    if (!is.na(prefix) && prefix != "MONDO") {
-      # Determine source based on origin of the xref that gave us the hub
-      did_upper  <- toupper(did)
-      anchor_row <- xref_df[
-        !is.na(xref_df$target_id_upper) & xref_df$target_id_upper == did_upper &
-        !is.na(xref_df$mondo_id)        & xref_df$mondo_id == mondo_id,
-        ,
-        drop = FALSE
-      ]
-      hub_source <- if (nrow(anchor_row) > 0L) {
-        if (isTRUE(anchor_row$origin[[1L]] == "sssom")) "mondo_sssom" else "mondo_obo_xref"
-      } else {
-        "mondo_obo_xref"
-      }
-
-      result_rows[[length(result_rows) + 1L]] <- list(
-        disease_ontology_id = did,
-        mondo_id            = mondo_id,
-        target_prefix       = "MONDO",
-        target_id           = mondo_id,
-        target_label        = NA_character_,
-        predicate           = if (nrow(anchor_row) > 0L) anchor_row$predicate[[1L]] else NA_character_,
-        source              = hub_source,
-        release_version     = release_version
+  if (is.null(xrefs)) {
+    xrefs <- DBI::dbGetQuery(
+      conn,
+      paste0(
+        "SELECT mondo_id, target_prefix, target_id, target_label, predicate, origin, release_version ",
+        "FROM mondo_xref"
       )
-    }
-
-    # 3b. Emit all other downstream xrefs for this mondo_id
-    downstream <- xref_df[
-      !is.na(xref_df$mondo_id) & xref_df$mondo_id == mondo_id &
-      xref_df$target_prefix %in% target_allowlist,
-      ,
-      drop = FALSE
-    ]
-    # Exclude: the native anchor (target_id == did) and MONDO self-ref
-    downstream <- downstream[
-      !(!is.na(downstream$target_id) & downstream$target_id == did) &
-      downstream$target_prefix != "MONDO",
-      ,
-      drop = FALSE
-    ]
-
-    if (nrow(downstream) == 0L) next
-
-    # Pick best predicate per (target_prefix, target_id)
-    downstream$prank <- vapply(downstream$predicate, function(p) {
-      r <- MONDO_PREDICATE_RANK[p]
-      if (is.na(r)) 5L else as.integer(r)
-    }, integer(1L))
-
-    downstream_deduped <- downstream |>
-      dplyr::group_by(target_prefix, target_id) |>
-      dplyr::slice_min(prank, n = 1, with_ties = FALSE) |>
-      dplyr::ungroup()
-
-    for (i in seq_len(nrow(downstream_deduped))) {
-      row <- downstream_deduped[i, , drop = FALSE]
-      xref_source <- if (isTRUE(row$origin == "sssom")) "mondo_sssom" else "mondo_obo_xref"
-      result_rows[[length(result_rows) + 1L]] <- list(
-        disease_ontology_id = did,
-        mondo_id            = mondo_id,
-        target_prefix       = row$target_prefix,
-        target_id           = row$target_id,
-        target_label        = if (is.na(row$target_label)) NA_character_ else row$target_label,
-        predicate           = row$predicate,
-        source              = xref_source,
-        release_version     = release_version
-      )
-    }
+    )
+    release_version <- as.character(xrefs$release_version[!is.na(xrefs$release_version)])[1]
   }
+  xrefs$source <- c("mondo_obo_xref", "mondo_sssom")[(xrefs$origin %in% "sssom") + 1L]
+  xrefs$prank <- mondo_predicate_rank(xrefs$predicate)
 
-  if (length(result_rows) == 0L) {
-    return(tibble::tibble(
-      disease_ontology_id = character(),
-      mondo_id            = character(),
-      target_prefix       = character(),
-      target_id           = character(),
-      target_label        = character(),
-      predicate           = character(),
-      source              = character(),
-      release_version     = character()
-    ))
-  }
-
-  tibble::tibble(
-    disease_ontology_id = vapply(result_rows, `[[`, character(1L), "disease_ontology_id"),
-    mondo_id            = vapply(result_rows, function(x) {
-      v <- x[["mondo_id"]]
-      if (is.null(v) || is.na(v)) NA_character_ else as.character(v)
-    }, character(1L)),
-    target_prefix       = vapply(result_rows, function(x) {
-      v <- x[["target_prefix"]]
-      if (is.null(v) || is.na(v)) NA_character_ else as.character(v)
-    }, character(1L)),
-    target_id           = vapply(result_rows, `[[`, character(1L), "target_id"),
-    target_label        = vapply(result_rows, function(x) {
-      v <- x[["target_label"]]
-      if (is.null(v) || is.na(v)) NA_character_ else as.character(v)
-    }, character(1L)),
-    predicate           = vapply(result_rows, function(x) {
-      v <- x[["predicate"]]
-      if (is.null(v) || is.na(v)) NA_character_ else as.character(v)
-    }, character(1L)),
-    source              = vapply(result_rows, `[[`, character(1L), "source"),
-    release_version     = vapply(result_rows, function(x) {
-      v <- x[["release_version"]]
-      if (is.null(v) || is.na(v)) NA_character_ else as.character(v)
-    }, character(1L))
+  native <- tibble::tibble(
+    disease_ontology_id = disease_ids,
+    mondo_id            = NA_character_,
+    target_prefix       = mondo_curie_prefix(disease_ids),
+    target_id           = disease_ids,
+    target_label        = NA_character_,
+    predicate           = NA_character_,
+    source              = "sysndd_native"
   )
+
+  # The hub is the MONDO term with the strongest predicate for this id. A MONDO
+  # id is its own hub.
+  by_strength <- order(xrefs$prank)
+  anchor_row <- by_strength[match(toupper(disease_ids), toupper(xrefs$target_id)[by_strength])]
+  is_mondo <- native$target_prefix %in% "MONDO"
+  hub <- as.character(xrefs$mondo_id)[anchor_row]
+  hub[is_mondo] <- disease_ids[is_mondo]
+
+  via_xref <- which(!is_mondo & !is.na(native$target_prefix) & !is.na(hub))
+  mondo_rows <- tibble::tibble(
+    disease_ontology_id = disease_ids[via_xref],
+    mondo_id            = hub[via_xref],
+    target_prefix       = "MONDO",
+    target_id           = hub[via_xref],
+    target_label        = NA_character_,
+    predicate           = as.character(xrefs$predicate)[anchor_row[via_xref]],
+    source              = xrefs$source[anchor_row[via_xref]]
+  )
+
+  # All other ids of the hub, once per (prefix, id), strongest predicate first.
+  # The disease's own id and MONDO are covered by the rows above.
+  downstream <- xrefs[by_strength, , drop = FALSE]
+  downstream <- downstream[
+    downstream$target_prefix %in% target_allowlist & downstream$target_prefix != "MONDO", ,
+    drop = FALSE
+  ]
+  downstream <- downstream[
+    !duplicated(downstream[c("mondo_id", "target_prefix", "target_id")]), ,
+    drop = FALSE
+  ]
+  rows_of_hub <- split(seq_len(nrow(downstream)), downstream$mondo_id)[hub]
+  row <- as.integer(unlist(rows_of_hub, use.names = FALSE))
+  disease <- rep(disease_ids, lengths(rows_of_hub))
+  other <- which(downstream$target_id[row] != disease)
+  row <- row[other]
+  downstream_rows <- tibble::tibble(
+    disease_ontology_id = disease[other],
+    mondo_id            = as.character(downstream$mondo_id)[row],
+    target_prefix       = as.character(downstream$target_prefix)[row],
+    target_id           = as.character(downstream$target_id)[row],
+    target_label        = as.character(downstream$target_label)[row],
+    predicate           = as.character(downstream$predicate)[row],
+    source              = as.character(downstream$source)[row]
+  )
+
+  result <- dplyr::bind_rows(native, mondo_rows, downstream_rows)
+  result$release_version <- rep(as.character(release_version), nrow(result))
+  result
 }
-
-# I2: Use the canonical .MONDO_PREFIX_ALIASES from mondo-index-builder.R directly.
-# Both files are sourced together at runtime; no duplication needed.
-.MONDO_PREFIX_ALIASES_FOR_DERIVE <- function() .MONDO_PREFIX_ALIASES
 
 # ---------------------------------------------------------------------------
 # B6: Write mappings to DB + refresh projection columns
@@ -299,14 +178,11 @@ disease_mapping_write <- function(conn, mapping_tbl, release_version) {
   }, character(1L))
   reset_parts <- reset_parts[nzchar(reset_parts)]
   if (length(reset_parts) > 0L) {
-    tryCatch(
-      DBI::dbExecute(
-        conn,
-        paste0("UPDATE disease_ontology_set SET ", paste(reset_parts, collapse = ", "))
-      ),
-      error = function(e) {
-        warning("disease_mapping_write: could not reset projection columns: ", e$message)
-      }
+    # An error must reach the caller's transaction: a deadlock has already rolled
+    # it back, and carrying on would commit only the statements after it.
+    DBI::dbExecute(
+      conn,
+      paste0("UPDATE disease_ontology_set SET ", paste(reset_parts, collapse = ", "))
     )
   }
 
@@ -332,12 +208,7 @@ disease_mapping_write <- function(conn, mapping_tbl, release_version) {
       ") best ON dos.disease_ontology_id = best.disease_ontology_id ",
       "SET dos.`", col, "` = best.joined_ids"
     )
-    tryCatch(
-      DBI::dbExecute(conn, sql, params = unname(list(prefix))),
-      error = function(e) {
-        warning("disease_mapping_write: could not update column '", col, "': ", e$message)
-      }
-    )
+    DBI::dbExecute(conn, sql, params = unname(list(prefix)))
   }
 
   # I3: Update ontology_mapping_release using a parameterized query.

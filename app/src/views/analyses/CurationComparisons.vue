@@ -72,6 +72,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { useHead } from '@unhead/vue';
+import { unwrapScalar } from '@/api/client';
 import { getComparisonsMetadata } from '@/api/comparisons';
 import { formatDateTime, formatLongDate } from '@/utils/dateUtils';
 import { formatCount } from '@/utils/displayFormat';
@@ -107,22 +108,17 @@ useHead({
   ],
 });
 
-// Helper to unwrap R/Plumber array values (scalars come as single-element arrays)
-function unwrapValue<T>(val: T | T[]): T {
-  return Array.isArray(val) && val.length === 1 ? val[0] : (val as T);
-}
-
 // Fetch comparisons metadata on mount
 async function fetchMetadata() {
   loadingMetadata.value = true;
   try {
     const data = await getComparisonsMetadata();
     metadata.value = {
-      last_full_refresh: unwrapValue(data.last_full_refresh),
-      last_refresh_status: unwrapValue(data.last_refresh_status) ?? 'never',
-      last_refresh_error: unwrapValue(data.last_refresh_error),
-      sources_count: unwrapValue(data.sources_count) ?? 0,
-      rows_imported: unwrapValue(data.rows_imported) ?? 0,
+      last_full_refresh: unwrapScalar(data.last_full_refresh),
+      last_refresh_status: unwrapScalar(data.last_refresh_status) ?? 'never',
+      last_refresh_error: unwrapScalar(data.last_refresh_error),
+      sources_count: unwrapScalar(data.sources_count) ?? 0,
+      rows_imported: unwrapScalar(data.rows_imported) ?? 0,
     };
   } catch (error) {
     console.warn('Failed to fetch comparisons metadata:', error);

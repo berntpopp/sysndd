@@ -333,10 +333,13 @@ export default defineComponent({
       if (debounceTimer) clearTimeout(debounceTimer);
     });
 
-    // Watch for external displayValue changes
+    // Watch for external displayValue changes. Typing over a selection clears the
+    // display value, and that echo must not wipe what the user has just typed.
+    let clearingSelection = false;
     watch(
       () => props.displayValue,
       (newValue) => {
+        if (clearingSelection && !newValue) return;
         if (newValue !== searchQuery.value) {
           searchQuery.value = newValue;
         }
@@ -368,8 +371,12 @@ export default defineComponent({
 
       // Clear selection if user modifies the input
       if (props.modelValue && searchQuery.value !== props.displayValue) {
+        clearingSelection = true;
         emit('update:modelValue', null);
         emit('update:displayValue', '');
+        void nextTick(() => {
+          clearingSelection = false;
+        });
       }
 
       debounceTimer = setTimeout(() => {

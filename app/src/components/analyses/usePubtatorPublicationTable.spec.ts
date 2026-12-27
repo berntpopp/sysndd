@@ -113,7 +113,6 @@ beforeEach(() => {
   listPubtatorTable.mockReset();
   listPubtatorTableXlsx.mockReset();
   listPubtatorTable.mockResolvedValue(makeResponse([]));
-  vi.stubEnv('VITE_URL', 'https://sysndd.test');
 });
 
 afterEach(() => {
@@ -323,6 +322,7 @@ describe('usePubtatorPublicationTable', () => {
       return el;
     });
 
+    window.history.replaceState(null, '', '/analyses/pubtator-table');
     api.sort.value = '-search_id';
     api.filter_string.value = 'contains(title,MECP2)';
     await api.requestExcel();
@@ -359,7 +359,7 @@ describe('usePubtatorPublicationTable', () => {
   it('copies a URL combining sort, filter, cursor, and page size, and toasts confirmation', async () => {
     const { api } = await mountComposable();
     await flushPromises();
-    const writeText = vi.fn();
+    const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText },
@@ -374,11 +374,14 @@ describe('usePubtatorPublicationTable', () => {
 
     expect(writeText).toHaveBeenCalledTimes(1);
     const [url] = writeText.mock.calls[0];
-    expect(url).toContain('sort=-search_id');
-    expect(url).toContain('filter=contains(title,MECP2)');
-    expect(url).toContain('page_after=40');
-    expect(url).toContain('page_size=25');
+    expect(Object.fromEntries(new URL(url).searchParams)).toMatchObject({
+      sort: '-search_id',
+      filter: 'contains(title,MECP2)',
+      page_after: '40',
+      page_size: '25',
+    });
     expect(url).toContain('/analyses/pubtator-table');
+    await flushPromises();
     expect(makeToastSpy).toHaveBeenCalledWith('Link copied to clipboard', 'Info', 'info');
   });
 

@@ -18,6 +18,7 @@ source_judge_env <- function() {
   env$get_default_gemini_model <- function() "gemini-test"
   env$generate_cluster_hash <- function(...) "IDENTIFIER_RECOMPUTED_HASH"
   env$calculate_derived_confidence <- function(...) list(score = "low")
+  env$llm_log_attempt_safe <- function(...) env$log_generation_attempt(...)
   source_api_file("functions/llm-judge-prompts.R", local = FALSE, envir = env)
   source_api_file("functions/llm-judge.R", local = FALSE, envir = env)
   env

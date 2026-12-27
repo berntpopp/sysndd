@@ -9,8 +9,6 @@
 #   because the tests are read-only HTTP probes against /api/version,
 #   a public endpoint that reads version_spec.json from disk and does
 #   not touch the database at all. No rollback scope is applicable.
-#   The C9 orphan absorption keeps this file green under
-#   `scripts/verify-test-gate.sh --extended`.
 
 library(testthat)
 library(httr2)

@@ -200,7 +200,6 @@ export function useD3Lollipop(options: LollipopOptions): D3LollipopState {
       .style('line-height', '1.4');
 
     isInitialized.value = true;
-    console.log('[useD3Lollipop] Initialized');
   };
 
   /**
@@ -272,6 +271,9 @@ export function useD3Lollipop(options: LollipopOptions): D3LollipopState {
 
     isLoading.value = true;
 
+    // A pinned tooltip may belong to a marker that is about to disappear
+    dismissLockedTooltip(ctx);
+
     // Clear existing content
     ctx.mainGroup.selectAll('*').remove();
 
@@ -300,9 +302,6 @@ export function useD3Lollipop(options: LollipopOptions): D3LollipopState {
     renderVariants(ctx, data.variants, filterState, yBase, zoomDomain ?? null, data.proteinLength);
 
     isLoading.value = false;
-    console.log(
-      `[useD3Lollipop] Rendered ${data.domains.length} domains, ${data.variants.length} variants`
-    );
   };
 
   /**
@@ -353,7 +352,6 @@ export function useD3Lollipop(options: LollipopOptions): D3LollipopState {
     ctx.currentFilterState = null;
 
     isInitialized.value = false;
-    console.log('[useD3Lollipop] Cleaned up');
   };
 
   // Lifecycle hooks

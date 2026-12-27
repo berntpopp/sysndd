@@ -52,7 +52,7 @@
 )
 
 .nddscore_clamp_page <- function(page, page_size) {
-  page <- suppressWarnings(as.integer(page %||% 1L))
+  page <- suppressWarnings(as.numeric(page %||% 1L))
   page_size <- suppressWarnings(as.integer(page_size %||% 25L))
 
   if (is.na(page) || page < 1L) {
@@ -62,6 +62,8 @@
     page_size <- 25L
   }
   page_size <- min(page_size, 200L)
+  # A page number past the integer range would make the SQL offset NA.
+  page <- as.integer(min(floor(page), .Machine$integer.max %/% page_size))
 
   list(
     page = page,
@@ -74,7 +76,7 @@
 .nddscore_check_sort <- function(sort, allowed) {
   sort <- sort %||% names(allowed)[[1]]
   if (!is.character(sort) || length(sort) != 1L || is.na(sort) || !nzchar(sort)) {
-    stop("Invalid sort column", call. = FALSE)
+    stop_for_bad_request("Invalid sort column")
   }
 
   direction <- "ASC"
@@ -85,7 +87,7 @@
   }
 
   if (!column %in% names(allowed)) {
-    stop(sprintf("Invalid sort column '%s'", column), call. = FALSE)
+    stop_for_bad_request(sprintf("Invalid sort column '%s'", column))
   }
 
   list(column = unname(allowed[[column]]), direction = direction)

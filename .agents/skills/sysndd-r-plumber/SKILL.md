@@ -21,3 +21,4 @@ These are runtime failures that parse fine and only bite in the fully-loaded API
 ## Deep reference
 
 - `references/runtime-footguns.md` — the full text of each rule with its failure mode and guard test.
+- `references/list-endpoints.md` — filter syntax, sorting, cursors and field specs of the list endpoints, and the statistics cache. Read it before you add or change a list endpoint.

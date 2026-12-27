@@ -2,7 +2,9 @@
 <!--
   Tooltip component for displaying ClinVar variant details.
 
-  Uses structured data props instead of v-html to avoid XSS vulnerabilities.
+  Uses structured data instead of v-html to avoid XSS vulnerabilities.
+  Holds its own hover state (show/hide are exposed), so hovering a row re-renders
+  this tooltip only and not the parent's list of up to several thousand variants.
   Renders variant notation, classification, and review status.
 
   Pattern inspired by hnf1b-db TimelineTooltip component.
@@ -10,7 +12,7 @@
 <template>
   <!-- Teleport to body to avoid positioning issues inside scrollable containers -->
   <Teleport to="body">
-    <div v-if="visible && data" class="variant-tooltip" :style="tooltipStyle">
+    <div v-if="data" class="variant-tooltip" :style="tooltipStyle">
       <!-- Variant notation (primary identifier) -->
       <div class="tooltip-header">
         <strong>{{ data.hgvsp || data.variantId }}</strong>
@@ -45,7 +47,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, type CSSProperties } from 'vue';
+import { computed, ref, type CSSProperties } from 'vue';
 
 /**
  * Tooltip data structure for variant display
@@ -67,32 +69,38 @@ export interface VariantTooltipData {
   conditions?: string[];
 }
 
-interface Props {
-  /** Whether tooltip is visible */
-  visible: boolean;
-  /** Tooltip data (variant info) */
-  data: VariantTooltipData | null;
-  /** Position coordinates */
-  position: { top: number; left: number };
+interface TooltipPosition {
+  top: number;
+  left: number;
 }
 
-const props = defineProps<Props>();
+const data = ref<VariantTooltipData | null>(null);
+const position = ref<TooltipPosition>({ top: 0, left: 0 });
+
+function show(next: VariantTooltipData, at: TooltipPosition): void {
+  data.value = next;
+  position.value = at;
+}
+
+function hide(): void {
+  data.value = null;
+}
+
+defineExpose({ show, hide });
 
 /**
  * Computed style for tooltip positioning
  */
 const tooltipStyle = computed<CSSProperties>(() => ({
-  top: `${props.position.top}px`,
-  left: `${props.position.left}px`,
-  opacity: props.visible ? 1 : 0,
-  visibility: props.visible ? 'visible' : 'hidden',
+  top: `${position.value.top}px`,
+  left: `${position.value.left}px`,
 }));
 
 /**
  * Generate star display for ClinVar review status
  */
 const reviewStars = computed(() => {
-  const stars = props.data?.goldStars ?? 0;
+  const stars = data.value?.goldStars ?? 0;
   return '★'.repeat(stars) + '☆'.repeat(4 - stars);
 });
 
@@ -100,7 +108,7 @@ const reviewStars = computed(() => {
  * Format conditions for compact tooltip display
  */
 const formattedConditions = computed(() => {
-  const list = props.data?.conditions;
+  const list = data.value?.conditions;
   if (!list || list.length === 0) return '';
   if (list.length <= 2) return list.join(', ');
   return `${list.slice(0, 2).join(', ')} (+${list.length - 2} more)`;

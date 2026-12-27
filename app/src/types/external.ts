@@ -157,6 +157,8 @@ export interface ExternalDataResponse {
       gene_id: string;
       variants: ClinVarVariant[];
       variant_count: number;
+      /** Whether the condition names of all variants were looked up */
+      conditions_status?: 'complete' | 'truncated' | 'partial';
     };
 
     // Other sources (uniprot, ensembl) represented as unknown for now

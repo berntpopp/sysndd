@@ -23,7 +23,12 @@
     no-close-on-backdrop
     header-class="border-bottom-0 pb-0"
     footer-class="border-top-0 pt-0"
-    @ok="$emit('ok')"
+    :busy="busy"
+    @ok="
+      $event.preventDefault();
+      $emit('ok');
+    "
+    @hide="holdOpenWhile(busy, $event)"
   >
     <template #title>
       <div class="d-flex align-items-center">
@@ -48,9 +53,8 @@
         </BBadge>
       </p>
       <p class="text-muted small text-center mb-3">
-        Use this for entries that are too complex or out of scope. The item
-        leaves your queue and is flagged for specialist / curator attention. It
-        will not change the curated classification.
+        Use this for entries that are too complex or out of scope. The item leaves your queue and is
+        flagged for specialist / curator attention. It will not change the curated classification.
       </p>
 
       <BFormGroup
@@ -61,6 +65,7 @@
         <BFormTextarea
           id="refuse-reason-input"
           :model-value="reason"
+          :disabled="busy"
           placeholder="e.g. Complex inheritance / outside my expertise"
           rows="3"
           max-rows="6"
@@ -74,6 +79,8 @@
 </template>
 
 <script>
+import { holdOpenWhile } from '@/utils/modalEvents';
+
 export default {
   name: 'RefuseConfirmModal',
   props: {
@@ -82,6 +89,8 @@ export default {
       required: true,
       validator: (value) => typeof value?.id === 'string' && typeof value?.title === 'string',
     },
+    /** The parent's write is running: no second confirm, and no closing underneath it. */
+    busy: { type: Boolean, default: false },
     reason: {
       type: String,
       default: '',
@@ -89,6 +98,7 @@ export default {
   },
   emits: ['ok', 'update:reason'],
   methods: {
+    holdOpenWhile,
     show() {
       this.$refs[this.modalDescriptor.id]?.show();
     },

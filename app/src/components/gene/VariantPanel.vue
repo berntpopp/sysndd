@@ -6,7 +6,7 @@
         >Variants ({{ filteredVariants.length }}/{{ mappableVariants.length }})</span
       >
       <BButton
-        v-if="selectedResidues.size > 0"
+        v-if="selectedVariantIds.size > 0"
         variant="link"
         size="sm"
         class="text-decoration-none p-0"
@@ -77,12 +77,7 @@
     </div>
 
     <!-- Variant List (scrollable) -->
-    <ul
-      v-else
-      ref="listContainer"
-      class="variant-list"
-      aria-label="ClinVar variants with protein positions"
-    >
+    <ul v-else class="variant-list" aria-label="ClinVar variants with protein positions">
       <li
         v-for="item in filteredVariants"
         :key="item.variant.variant_id"
@@ -93,7 +88,7 @@
         <label class="variant-item__label">
           <input
             type="checkbox"
-            :checked="selectedResidues.has(item.residue)"
+            :checked="selectedVariantIds.has(item.variant.variant_id)"
             :aria-label="`Highlight ${item.variant.hgvsp || item.variant.variant_id} on 3D structure`"
             @change="toggleVariant(item)"
           />
@@ -149,19 +144,14 @@
     </ul>
 
     <!-- Single shared tooltip (uses component to avoid v-html XSS warning) -->
-    <VariantTooltip
-      ref="tooltipEl"
-      :visible="tooltipVisible"
-      :data="tooltipData"
-      :position="tooltipPosition"
-    />
+    <VariantTooltip ref="tooltipEl" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive, computed, watch } from 'vue';
 import { BButton } from 'bootstrap-vue-next';
-import VariantTooltip, { type VariantTooltipData } from './VariantTooltip.vue';
+import VariantTooltip from './VariantTooltip.vue';
 import type { ClinVarVariant } from '@/types/external';
 import { ACMG_COLORS, type AcmgClassification } from '@/types/alphafold';
 import {
@@ -187,8 +177,8 @@ const emit = defineEmits<{
   'filter-change': [payload: { hiddenClassifications: AcmgClassification[] }];
 }>();
 
-// Track selected residues for checkbox state
-const selectedResidues = ref<Set<number>>(new Set());
+// Checkbox state by variant_id: several variants can share one residue
+const selectedVariantIds = ref<Set<string>>(new Set());
 
 // Search query for text filtering
 const searchQuery = ref('');
@@ -203,14 +193,7 @@ const filterState = reactive({
   conflicting: true,
 });
 
-// Refs for tooltip positioning
-const listContainer = ref<HTMLElement | null>(null);
 const tooltipEl = ref<InstanceType<typeof VariantTooltip> | null>(null);
-
-// Tooltip state (structured data for VariantTooltip component)
-const tooltipData = ref<VariantTooltipData | null>(null);
-const tooltipVisible = ref(false);
-const tooltipPosition = ref({ top: 0, left: 0 });
 
 // Filter variants to only those with parseable protein positions (missense/inframe only)
 // parseResidueNumber returns null for frameshift, stop, and splice variants
@@ -289,24 +272,19 @@ watch(
 
 // Toggle variant selection
 function toggleVariant(item: MappableVariant): void {
-  const isCurrentlySelected = selectedResidues.value.has(item.residue);
-  const newSelected = !isCurrentlySelected;
-
-  if (newSelected) {
-    selectedResidues.value.add(item.residue);
+  const id = item.variant.variant_id;
+  const selected = !selectedVariantIds.value.has(id);
+  if (selected) {
+    selectedVariantIds.value.add(id);
   } else {
-    selectedResidues.value.delete(item.residue);
+    selectedVariantIds.value.delete(id);
   }
-
-  // Force reactivity update (Set mutation doesn't trigger)
-  selectedResidues.value = new Set(selectedResidues.value);
-
-  emit('toggle-variant', { variant: item.variant, selected: newSelected });
+  emit('toggle-variant', { variant: item.variant, selected });
 }
 
 // Clear all selections
 function clearAll(): void {
-  selectedResidues.value = new Set();
+  selectedVariantIds.value.clear();
   emit('clear-all');
 }
 
@@ -326,17 +304,6 @@ function showTooltip(event: MouseEvent, item: MappableVariant): void {
   if (!targetElement) return;
   const itemRect = targetElement.getBoundingClientRect();
 
-  // Set structured tooltip data (avoids v-html XSS vulnerability)
-  tooltipData.value = {
-    hgvsp: typeof item.variant.hgvsp === 'string' ? item.variant.hgvsp : null,
-    hgvsc: typeof item.variant.hgvsc === 'string' ? item.variant.hgvsc : null,
-    variantId: item.variant.variant_id,
-    label: item.label,
-    color: item.color,
-    goldStars: item.variant.gold_stars,
-    conditions: item.variant.conditions,
-  };
-
   // Position to the left of the item in viewport coordinates (for position:fixed)
   let left = itemRect.left - TOOLTIP_WIDTH - TOOLTIP_GAP;
   let top = itemRect.top + itemRect.height / 2 - TOOLTIP_HEIGHT / 2;
@@ -351,16 +318,25 @@ function showTooltip(event: MouseEvent, item: MappableVariant): void {
     left = itemRect.right + TOOLTIP_GAP;
   }
 
-  tooltipPosition.value = { top, left };
-  tooltipVisible.value = true;
+  tooltipEl.value?.show(
+    {
+      hgvsp: typeof item.variant.hgvsp === 'string' ? item.variant.hgvsp : null,
+      hgvsc: typeof item.variant.hgvsc === 'string' ? item.variant.hgvsc : null,
+      variantId: item.variant.variant_id,
+      label: item.label,
+      color: item.color,
+      goldStars: item.variant.gold_stars,
+      conditions: item.variant.conditions,
+    },
+    { top, left }
+  );
 }
 
 /**
  * Hide tooltip
  */
 function hideTooltip(): void {
-  tooltipVisible.value = false;
-  tooltipData.value = null;
+  tooltipEl.value?.hide();
 }
 </script>
 
@@ -481,6 +457,12 @@ function hideTooltip(): void {
   padding: 0;
   margin: 0;
   list-style: none;
+}
+
+/* Skip layout and paint of off-screen rows; large genes list thousands. */
+.variant-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 48px;
 }
 
 .variant-item__label {

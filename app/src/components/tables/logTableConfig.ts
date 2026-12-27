@@ -39,7 +39,8 @@ export const LOG_TABLE_FIELDS: LogTableField[] = [
     class: 'text-center',
     thStyle: { width: '80px' },
   },
-  { key: 'path', label: 'Path', sortable: true },
+  // Free text such as the path cannot be sorted by the API.
+  { key: 'path', label: 'Path', sortable: false },
   {
     key: 'duration',
     label: 'Duration',

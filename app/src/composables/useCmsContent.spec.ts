@@ -8,9 +8,7 @@
  *
  * Coverage: one write-flow assertion per method (`loadDraft`,
  * `saveDraft`, `publish`) — each asserts `expectBearerHeader` inside the
- * MSW resolver. `loadPublished` is the one public helper that intentionally
- * does NOT require auth (it powers the anonymous /About page), so no
- * assertion is needed there.
+ * MSW resolver.
  */
 
 import { afterEach, describe, expect, it } from 'vitest';

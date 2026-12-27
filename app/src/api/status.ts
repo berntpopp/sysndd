@@ -82,6 +82,11 @@ export interface StatusCategoriesResponse {
 export interface StatusMutationParams {
   re_review?: boolean;
   /**
+   * Re-review row the save belongs to. Without it the server uses the open row of
+   * the entity that is assigned to the caller.
+   */
+  re_review_entity_id?: number;
+  /**
    * Curator+ only. When true the server approves the freshly written status
    * in the same request (mirrors the entity-create `direct_approval` flow in
    * `entity_endpoints.R`). R coerces "TRUE"/"FALSE"; non-Curator callers are

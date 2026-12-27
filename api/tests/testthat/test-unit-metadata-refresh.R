@@ -1,6 +1,7 @@
 library(testthat)
 library(mockery)
 
+source_api_file("functions/omim-functions.R", local = FALSE) # ontology_same_meaning()
 source_api_file("functions/metadata-refresh.R", local = FALSE)
 
 describe("metadata_with_foreign_key_checks_disabled", {
@@ -98,6 +99,15 @@ describe("refresh_disease_ontology_set", {
         state$appends <- c(state$appends, list(list(name = name, rows = nrow(value))))
         TRUE
       },
+      dbGetQuery = function(conn, statement, ...) {
+        if (grepl("SELECT \\* FROM disease_ontology_set", statement)) {
+          current_rows
+        } else if (grepl("LEFT JOIN disease_ontology_set", statement)) {
+          data.frame(disease_ontology_id_version = character())
+        } else {
+          data.frame(disease_ontology_id_version = current_rows$disease_ontology_id_version)
+        }
+      },
       .package = "DBI"
     )
 
@@ -112,14 +122,16 @@ describe("refresh_disease_ontology_set", {
       hpo_mode_of_inheritance_term = "HP:0000006",
       is_active = TRUE
     )
-    compatibility_rows <- dplyr::mutate(update_rows, disease_ontology_id_version = "OMIM:000001", is_active = FALSE)
+    current_rows <- dplyr::bind_rows(
+      dplyr::mutate(update_rows, disease_ontology_id_version = "OMIM:000001"),
+      dplyr::mutate(update_rows, disease_ontology_id_version = "OMIM:000002")
+    )
     auto_fixes <- tibble::tibble(old_version = "OMIM:000001", new_version = "OMIM:100001")
 
     result <- refresh_disease_ontology_set(
       conn = mock_conn,
       disease_ontology_set_update = update_rows,
-      auto_fixes = auto_fixes,
-      compatibility_rows = compatibility_rows
+      auto_fixes = auto_fixes
     )
 
     expect_true(state$transaction_used)
@@ -129,7 +141,7 @@ describe("refresh_disease_ontology_set", {
     expect_equal(vapply(state$appends, `[[`, integer(1), "rows"), c(1L, 1L))
     expect_equal(result$auto_fixes_applied, 1L)
     expect_equal(result$compatibility_rows, 1L)
-    expect_equal(state$params[[1]], list("OMIM:100001", "OMIM:000001"))
+    expect_equal(state$params[[1]], list("OMIM:000001", "OMIM:100001", "OMIM:000001"))
   })
 
   it("rolls back real database rows when an auto-fix update fails", {

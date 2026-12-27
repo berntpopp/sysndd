@@ -1,9 +1,11 @@
 export type ReReviewAssignmentFilter = 'assigned' | 'unassigned' | null;
 
 export interface ReReviewBatchRow {
+  assignment_id?: number | null;
   user_id?: number | null;
   user_name?: string | null;
   re_review_batch?: number | string | null;
+  batch_name?: string | null;
   [key: string]: unknown;
 }
 
@@ -18,6 +20,27 @@ export interface ReReviewSort {
   order?: 'asc' | 'desc' | string | null;
 }
 
+/** A batch has one row per assigned user; a batch without a user has no assignment id. */
+export function batchRowKey(row: ReReviewBatchRow): string {
+  return `${row.re_review_batch}-${row.assignment_id ?? 'none'}`;
+}
+
+/**
+ * One shape for "nothing there". A batch without a user or a name arrives with
+ * null, with the string "NA" or without the key, depending on the API version.
+ */
+export function normalizeReReviewBatch<T extends ReReviewBatchRow>(row: T): T {
+  const orNull = <V>(value: V): V | null =>
+    value === undefined || value === null || (value as unknown) === 'NA' ? null : value;
+  return {
+    ...row,
+    assignment_id: orNull(row.assignment_id),
+    user_id: orNull(row.user_id),
+    user_name: orNull(row.user_name),
+    batch_name: orNull(row.batch_name),
+  };
+}
+
 export function filterReReviewBatches<T extends ReReviewBatchRow>(
   rows: T[],
   filters: ReReviewBatchFilters
@@ -28,7 +51,8 @@ export function filterReReviewBatches<T extends ReReviewBatchRow>(
     if (searchTerm) {
       const userName = (row.user_name || '').toLowerCase();
       const batchId = String(row.re_review_batch || '');
-      if (!userName.includes(searchTerm) && !batchId.includes(searchTerm)) {
+      const batchName = (row.batch_name || '').toLowerCase();
+      if (![userName, batchId, batchName].some((value) => value.includes(searchTerm))) {
         return false;
       }
     }

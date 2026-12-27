@@ -14,7 +14,7 @@
 # this file — so any new globally-named helper reached on that code path
 # would be unresolved in that test. Everything else (entity/review/status
 # payload prep, phenotype/variation-ontology normalization, the atomic
-# svc_entity_create_full() call, and 201/cache-invalidation response
+# svc_entity_create_full() call, and 201 response
 # mapping) is reached exclusively on the path AFTER the publication check
 # that test never exercises, so it is safe to extract into
 # `svc_entity_create_finalize()` below.
@@ -70,52 +70,22 @@ svc_entity_create_finalize <- function(create_data, publications, direct_approva
     }
   )
 
-  # Prepare phenotypes
-  phenotypes <- NULL
-  if (length(compact(create_data$review$phenotypes)) > 0) {
-    phenotypes_raw <- tibble::as_tibble(create_data$review$phenotypes)
-    if ("value" %in% colnames(phenotypes_raw)) {
-      phenotypes <- phenotypes_raw %>%
-        mutate(
-          phenotype_id = sapply(value, function(x) {
-            parts <- strsplit(as.character(x), "-")[[1]]
-            if (length(parts) >= 2) paste(parts[2:length(parts)], collapse = "-") else x
-          }),
-          modifier_id = sapply(value, function(x) {
-            parts <- strsplit(as.character(x), "-")[[1]]
-            if (length(parts) >= 1) parts[1] else NA
-          })
-        ) %>%
-        dplyr::select(phenotype_id, modifier_id)
-    } else if (all(c("phenotype_id", "modifier_id") %in% colnames(phenotypes_raw))) {
-      phenotypes <- phenotypes_raw
-    }
-  }
-
-  # Prepare variation ontology
-  variation_ontology <- NULL
-  if (length(compact(create_data$review$variation_ontology)) > 0) {
-    vario_raw <- tibble::as_tibble(create_data$review$variation_ontology)
-    if ("value" %in% colnames(vario_raw)) {
-      variation_ontology <- vario_raw %>%
-        mutate(
-          vario_id = sapply(value, function(x) {
-            parts <- strsplit(as.character(x), "-")[[1]]
-            if (length(parts) >= 2) paste(parts[2:length(parts)], collapse = "-") else x
-          }),
-          modifier_id = sapply(value, function(x) {
-            parts <- strsplit(as.character(x), "-")[[1]]
-            if (length(parts) >= 1) parts[1] else NA
-          })
-        ) %>%
-        dplyr::select(vario_id, modifier_id)
-    } else if (all(c("vario_id", "modifier_id") %in% colnames(vario_raw))) {
-      variation_ontology <- vario_raw
-    }
-  }
+  # Same parsing and lookup checks as a review save: a malformed or unknown term
+  # is a 400 before any write, not a foreign key error halfway through.
+  phenotypes <- review_write_normalize_ontology(create_data$review$phenotypes, "phenotype_id")
+  variation_ontology <- review_write_normalize_ontology(
+    create_data$review$variation_ontology, "vario_id"
+  )
+  review_write_validate_lookup_ids(phenotypes$phenotype_id, "phenotype_list", "phenotype_id", pool)
+  review_write_validate_lookup_ids(
+    variation_ontology$vario_id, "variation_ontology_list", "vario_id", pool
+  )
+  review_write_validate_lookup_ids(
+    c(phenotypes$modifier_id, variation_ontology$modifier_id), "modifier_list", "modifier_id", pool
+  )
 
   # --- Transactional creation (all-or-nothing via service layer) ---
-  result <- svc_entity_create_full(
+  svc_entity_create_full(
     entity_data = entity_data,
     review_data = review_data,
     status_data = status_data,
@@ -126,14 +96,6 @@ svc_entity_create_finalize <- function(create_data, publications, direct_approva
     approving_user_id = if (direct_approval) user_id else NULL,
     pool = pool
   )
-
-  # Invalidate cached statistics after successful entity creation
-  if (result$status == 200) {
-    if (exists("generate_gene_news_tibble_mem")) memoise::forget(generate_gene_news_tibble_mem)
-    if (exists("generate_stat_tibble_mem")) memoise::forget(generate_stat_tibble_mem)
-  }
-
-  result
 }
 
 
@@ -211,7 +173,7 @@ svc_entity_body_entity_id <- function(data) {
 #'
 #' Fetches the current entity row, delegates the mutation-only decision to
 #' `svc_entity_deactivate_decision()`, and on approval calls
-#' `put_db_entity_deactivation()` + invalidates cached statistics.
+#' `put_db_entity_deactivation()`.
 #'
 #' @param deactivate_data Parsed `deactivate_json` request body.
 #' @param deactivate_user_id Integer, the authenticated curator's user id
@@ -262,12 +224,6 @@ svc_entity_deactivate_request <- function(deactivate_data, deactivate_user_id, p
     decision$entity_id,
     decision$replaced_by
   )
-
-  # Invalidate cached statistics after successful entity deactivation
-  if (response_new_entity$status == 200) {
-    if (exists("generate_gene_news_tibble_mem")) memoise::forget(generate_gene_news_tibble_mem)
-    if (exists("generate_stat_tibble_mem")) memoise::forget(generate_stat_tibble_mem)
-  }
 
   list(
     http_status = response_new_entity$status,
@@ -406,8 +362,6 @@ svc_entity_reactivate_request <- function(reactivate_data, reactivate_user_id, p
   }
 
   logger::log_info("Entity reactivated: entity_id={entity_id} user_id={reactivate_user_id}")
-  if (exists("generate_gene_news_tibble_mem")) memoise::forget(generate_gene_news_tibble_mem)
-  if (exists("generate_stat_tibble_mem")) memoise::forget(generate_stat_tibble_mem)
 
   list(
     http_status = 200,

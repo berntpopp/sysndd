@@ -100,10 +100,9 @@ svc_publication_pubtator_search <- function(req, res, current_page = 1,
   # nolint start: line_length_linter
   query <- '("intellectual disability" OR "mental retardation" OR "autism" OR "epilepsy" OR "neurodevelopmental disorder" OR "neurodevelopmental disease" OR "epileptic encephalopathy") AND (gene OR syndrome) AND (variant OR mutation)'
   # nolint end
-  max_pages <- 1
   current_page <- as.numeric(current_page)
 
-  res_pt <- search_fn(query, current_page, max_pages)
+  res_pt <- search_fn(query, current_page)
   if (isTRUE(res_pt$error)) {
     res$status <- res_pt$status %||% 503L
     return(list(error = "PubTator is temporarily unavailable.", source = "pubtator"))
@@ -158,22 +157,18 @@ svc_publication_list <- function(req, res,
     "publication-list"
   )
 
-  sort_col <- str_replace_all(sort, "^[+-]", "")
-  sort_desc <- str_sub(sort, 1, 1) == "-"
-
-  if (sort_col == "publication_id") {
-    publication_tbl <- publication_tbl %>%
-      dplyr::mutate(.pmid_numeric = as.numeric(str_replace(publication_id, "^PMID:", "")))
-    publication_tbl <- if (sort_desc) {
-      publication_tbl %>% dplyr::arrange(dplyr::desc(.pmid_numeric))
-    } else {
-      publication_tbl %>% dplyr::arrange(.pmid_numeric)
+  sort_rows <- function(rows) {
+    if (str_replace_all(sort, "^[+-]", "") != "publication_id") {
+      return(apply_sort_expressions(rows, sort_exprs))
     }
-    publication_tbl <- publication_tbl %>% dplyr::select(-.pmid_numeric)
-  } else {
-    publication_tbl <- publication_tbl %>%
-      dplyr::arrange(!!!rlang::parse_exprs(sort_exprs))
+    # PMIDs sort as numbers, not as text.
+    pmid <- as.numeric(str_replace(rows$publication_id, "^PMID:", ""))
+    rows[order(pmid, decreasing = str_sub(sort, 1, 1) == "-"), ]
   }
+  publication_tbl <- sort_rows(publication_tbl)
+  page_after <- resolve_page_after(
+    publication_tbl, page_after, "publication_id", pool_obj %>% dplyr::tbl("publication"), sort_rows, page_size
+  )
 
   publication_tbl <- select_tibble_fields(publication_tbl, fields, "publication_id")
 
@@ -236,12 +231,16 @@ svc_publication_pubtator_table <- function(req, res,
   filter_exprs <- generate_filter_expressions(filter,
     allowed_columns = pubtator_cache_allowed_cols)
 
+  sort_rows <- function(rows) apply_sort_expressions(rows, sort_exprs)
   table_data <- collect_with_filter_pushdown(
     pool_obj %>% dplyr::tbl("pubtator_search_cache"),
     filter_exprs,
     "pubtator-table"
   ) %>%
-    dplyr::arrange(!!!rlang::parse_exprs(sort_exprs))
+    sort_rows()
+  page_after <- resolve_page_after(
+    table_data, page_after, "search_id", pool_obj %>% dplyr::tbl("pubtator_search_cache"), sort_rows, page_size
+  )
 
   table_data <- select_tibble_fields(table_data, fields, unique_id = "search_id")
 
@@ -301,9 +300,8 @@ svc_publication_pubtator_genes <- function(req, res,
   enrichment_available <- identical(enrichment_meta$status, "current")
   effective_sort <- pubtator_resolve_genes_sort(sort, enrichment_available)
 
-  # TODO allowlist: filtering/sorting operate on computed post-collect fields
-  # that do not exist in the underlying view; pass NULL to preserve legacy
-  # behavior (bare-identifier check still applies).
+  # Filtering and sorting use fields computed after the fetch, so there is no
+  # view to derive an allowlist from; the apply_* helpers check the columns.
   sort_exprs <- generate_sort_expressions(effective_sort, unique_id = "gene_symbol",
     allowed_columns = NULL)
   filter_exprs <- generate_filter_expressions(filter, allowed_columns = NULL)
@@ -311,10 +309,11 @@ svc_publication_pubtator_genes <- function(req, res,
   df_counts <- summary_fn(pool_obj)$data
   df_counts <- join_enrichment_fn(df_counts, pool_obj)
 
-  df_filtered <- df_counts %>%
-    dplyr::filter(!!!rlang::parse_exprs(filter_exprs))
-  df_sorted <- df_filtered %>%
-    dplyr::arrange(!!!rlang::parse_exprs(sort_exprs))
+  sort_rows <- function(rows) apply_sort_expressions(rows, sort_exprs)
+  df_sorted <- df_counts %>%
+    apply_filter_expressions(filter_exprs) %>%
+    sort_rows()
+  page_after <- resolve_page_after(df_sorted, page_after, "gene_symbol", df_counts, sort_rows, page_size)
 
   df_selected <- select_tibble_fields(df_sorted, fields, unique_id = "gene_symbol")
 

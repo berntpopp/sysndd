@@ -39,8 +39,8 @@
       Comparisons data refreshed successfully. Check job history for details.
     </BAlert>
 
-    <BAlert v-if="job.status.value === 'failed'" variant="danger" show class="mt-2 mb-0">
-      {{ job.error.value || 'Comparisons refresh failed. Check job history for details.' }}
+    <BAlert v-if="notice" :variant="notice.variant" show class="mt-2 mb-0">
+      {{ notice.message }}
     </BAlert>
   </AdminOperationPanel>
 </template>
@@ -48,6 +48,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { UseAsyncJobReturn } from '@/composables/useAsyncJob';
+import { unsuccessfulJobNotice } from '@/utils/jobStatus';
 import { formatDate } from '@/composables/annotations/useAnnotationFormatters';
 import AdminOperationPanel from '@/components/admin/AdminOperationPanel.vue';
 import JobProgressDisplay from './JobProgressDisplay.vue';
@@ -70,6 +71,10 @@ defineEmits<{
   (e: 'refresh-metadata'): void;
   (e: 'start-refresh'): void;
 }>();
+
+const notice = computed(() =>
+  unsuccessfulJobNotice(props.job, 'Comparisons refresh failed. Check job history for details.')
+);
 
 const metaItems = computed(() =>
   [

@@ -136,12 +136,14 @@ llm_judge_verdict_type <- ellmer::type_object(
 #'   - pathways_valid: Logical
 #'   - confidence_appropriate: Logical
 #'   - reasoning: Character
-#'   - verdict: Character ("accept", "low_confidence", or "reject")
+#'   - verdict: Character ("accept", "accept_with_corrections", "low_confidence",
+#'     "reject", or "judge_unavailable" when no verdict could be obtained)
 #'
 #' @details
 #' - Uses same model as generation for consistency
 #' - Evaluates factual accuracy, grounding in data, pathway validity
-#' - Returns low_confidence verdict if judge fails (graceful degradation)
+#' - Returns "judge_unavailable" if the judge call fails; the summary is then
+#'   stored unvalidated and judged again by the next batch run
 #' - Logs all verdicts for calibration analysis
 #'
 #' @examples
@@ -193,30 +195,26 @@ validate_with_llm_judge <- function(summary, cluster_data, model = NULL, cluster
     build_functional_judge_prompt(summary, cluster_data)
   }
 
-  # Call judge LLM
   tryCatch(
     {
-      # Create chat instance
-      chat <- ellmer::chat_google_gemini(model = model)
-
-      # Get structured verdict
-      # Note: chat_structured expects prompt as unnamed argument (part of ...)
-      verdict <- chat$chat_structured(judge_prompt, type = llm_judge_verdict_type)
-
+      answer <- llm_chat_structured(judge_prompt, llm_judge_verdict_type, model)
+      verdict <- answer$value
       log_info("Judge verdict: {verdict$verdict} (reasoning: {substr(verdict$reasoning, 1, 80)}...)")
-
-      return(verdict)
+      c(verdict, answer[c("tokens_input", "tokens_output", "latency_ms")])
     },
     error = function(e) {
-      log_warn("LLM-as-judge failed: {e$message}, returning low_confidence verdict")
-      return(list(
+      # No verdict is not a "low confidence" verdict: the summary still has to be
+      # judged, so callers must be able to tell the two apart.
+      log_warn("LLM-as-judge failed: {conditionMessage(e)}")
+      list(
         is_factually_accurate = NA,
         is_grounded = NA,
         pathways_valid = NA,
         confidence_appropriate = NA,
         reasoning = paste("Judge validation failed:", conditionMessage(e)),
-        verdict = "low_confidence"
-      ))
+        verdict = "judge_unavailable",
+        permanent = isTRUE(e$permanent)
+      )
     }
   )
 }
@@ -277,7 +275,7 @@ apply_judge_corrections <- function(summary, judge_result) {
 
 #' Generate and validate cluster summary with LLM-as-judge
 #'
-#' Complete pipeline: generate summary, validate entities, validate with judge, cache.
+#' Complete pipeline: generate summary, validate with judge, cache.
 #' This is the main entry point for generating summaries with validation.
 #'
 #' @param cluster_data List containing identifiers and term_enrichment
@@ -285,24 +283,28 @@ apply_judge_corrections <- function(summary, judge_result) {
 #' @param model Character, Gemini model name (defaults to get_default_gemini_model())
 #'
 #' @return List with:
-#'   - success: Logical, TRUE if accepted or low_confidence, FALSE if rejected
+#'   - success: Logical, TRUE if the judge gave a verdict other than "reject"
 #'   - summary: List with structured summary (if success)
 #'   - cache_id: Integer, cache ID (if cached)
-#'   - validation_status: Character, "validated", "pending", or "rejected"
+#'   - validation_status: Character, "validated", "pending", "rejected" (as
+#'     stored), or "generation_failed" when there is no summary at all
+#'   - provider_error: Logical, TRUE when Gemini could not be used, for the
+#'     generation or for the judge
+#'   - permanent: Logical, TRUE when that error would hit every cluster
 #'   - judge_result: List with judge verdict and reasoning
 #'   - error: Character, error message (if failed)
 #'
 #' @details
 #' Pipeline steps:
-#' 1. Generate summary with generate_cluster_summary() (includes entity validation)
+#' 1. Generate summary with generate_cluster_summary()
 #' 2. Validate summary with LLM-as-judge
 #' 3. Map verdict to validation_status:
 #'    - accept -> validated
-#'    - low_confidence -> pending
+#'    - low_confidence, judge_unavailable -> pending
 #'    - reject -> rejected
 #' 4. Add judge metadata (verdict, reasoning, derived_confidence)
 #' 5. Save to cache with appropriate validation_status
-#' 6. Return success=FALSE for rejected summaries (triggers retry in batch)
+#' 6. Return success=FALSE for rejected summaries (one more try in the batch)
 #'
 #' @examples
 #' \dontrun{
@@ -377,7 +379,9 @@ generate_and_validate_with_judge <- function(
     return(list(
       success = FALSE,
       error = gen_result$error,
-      validation_status = "rejected"
+      validation_status = "generation_failed",
+      provider_error = !is.null(gen_result$error_code),
+      permanent = isTRUE(gen_result$permanent)
     ))
   }
 
@@ -396,11 +400,11 @@ generate_and_validate_with_judge <- function(
     "accept_with_corrections" = "validated",  # Corrected summaries are validated
     "low_confidence" = "pending",
     "reject" = "rejected",
-    "pending"  # Fallback
+    "pending"  # "judge_unavailable" and anything unexpected
   )
 
-  # Determine success flag (reject -> FALSE to trigger retry)
-  success <- validation_status != "rejected"
+  judge_unavailable <- identical(judge_result$verdict, "judge_unavailable")
+  success <- validation_status != "rejected" && !judge_unavailable
 
   log_info("Judge verdict: {judge_result$verdict} -> validation_status={validation_status}, success={success}")
 
@@ -428,20 +432,27 @@ generate_and_validate_with_judge <- function(
   # NULL validation_errors, so operator SQL cannot see the rejection. Record a
   # distinct 'validation_failed' log row carrying the judge reasoning + the
   # authoritative cluster_hash so a rejected/low-confidence cluster is
-  # diagnosable. Best-effort: a logging failure must not fail the pipeline.
-  if (!judge_result$verdict %in% c("accept", "accept_with_corrections")) {
-    tryCatch(
-      log_generation_attempt(
-        cluster_type = cluster_type,
-        cluster_number = as.integer(cluster_number),
-        cluster_hash = final_hash,
-        model_name = model,
-        status = "validation_failed",
-        prompt_text = paste0("[judge] verdict=", judge_result$verdict %||% "unknown"),
-        response_json = summary_with_metadata,
-        validation_errors = judge_result$reasoning %||% NA_character_
-      ),
-      error = function(e) log_warn("Failed to log judge outcome: {conditionMessage(e)}")
+  # diagnosable. An accepting judge call is logged only for its token usage.
+  accepted <- judge_result$verdict %in% c("accept", "accept_with_corrections")
+  if (!accepted || !is.null(judge_result$tokens_input)) {
+    llm_log_attempt_safe(
+      cluster_type = cluster_type,
+      cluster_number = as.integer(cluster_number),
+      cluster_hash = final_hash,
+      model_name = model,
+      status = if (accepted) {
+        "success"
+      } else if (judge_unavailable) {
+        "api_error"
+      } else {
+        "validation_failed"
+      },
+      prompt_text = paste0("[judge] verdict=", judge_result$verdict %||% "unknown"),
+      response_json = summary_with_metadata,
+      validation_errors = if (accepted) NULL else judge_result$reasoning %||% NA_character_,
+      tokens_input = judge_result$tokens_input,
+      tokens_output = judge_result$tokens_output,
+      latency_ms = judge_result$latency_ms
     )
   }
 
@@ -468,7 +479,7 @@ generate_and_validate_with_judge <- function(
     return(list(
       success = FALSE,
       error = "Failed to save to cache",
-      validation_status = validation_status,
+      validation_status = "save_failed",
       judge_result = judge_result
     ))
   }
@@ -477,6 +488,9 @@ generate_and_validate_with_judge <- function(
 
   return(list(
     success = success,
+    error = if (judge_unavailable) judge_result$reasoning,
+    provider_error = judge_unavailable,
+    permanent = isTRUE(judge_result$permanent),
     summary = summary_with_metadata,
     cache_id = cache_id,
     validation_status = validation_status,

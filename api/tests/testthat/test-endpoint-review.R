@@ -38,9 +38,8 @@
 library(testthat)
 
 # -----------------------------------------------------------------------------
-# File path + handler-extraction helpers (file-local copy — we deliberately do
-# NOT mutate the shared `extract_plumber_handler` helper from test-endpoint-auth
-# to keep Layer A of verify-test-gate green).
+# File path + handler-extraction helpers (file-local copy of
+# `extract_plumber_handler` from test-endpoint-auth).
 # -----------------------------------------------------------------------------
 
 source_api_file("core/errors.R", local = FALSE)
@@ -52,6 +51,7 @@ source_api_file("functions/publication-write-preparation.R", local = FALSE)
 # (Same idiom as test-unit-re-review-endpoint-services.R. The other source_api_file
 # calls here get away with the default because their symbols are stubbed on the sandbox.)
 source_api_file("functions/review-literature-parsing.R", local = FALSE, envir = .GlobalEnv)
+source_api_file("functions/review-write-payload.R", local = FALSE)
 source_api_file("services/review-write-service.R", local = FALSE)
 
 review_endpoint_path <- function() {

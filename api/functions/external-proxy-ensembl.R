@@ -19,6 +19,7 @@ require(jsonlite) # JSON parsing
 #'   \item{Success}{list(source = "ensembl", gene_symbol, gene_id, chromosome,
 #'     start, end, strand, canonical_transcript = list(...))}
 #'   \item{Gene not found}{list(found = FALSE, source = "ensembl")}
+#'   \item{No canonical transcript}{list(found = FALSE, source = "ensembl", message)}
 #'   \item{Invalid symbol}{list(error = TRUE, source = "ensembl", message = "Invalid gene symbol")}
 #'   \item{Error}{list(error = TRUE, source = "ensembl", message = <details>)}
 #' }
@@ -37,6 +38,9 @@ require(jsonlite) # JSON parsing
 #' - exons: Array of exon objects, each with:
 #'   - id: Exon ID (ENSE...)
 #'   - start, end: Exon coordinates
+#' - cds_start, cds_end: Genomic bounds of the coding region, start codon to stop
+#'   codon, with cds_start < cds_end on both strands. Left out for transcripts
+#'   without a translation.
 #'
 #' Uses rate limiting (15 req/sec documented), retry with exponential backoff, and 30s timeout.
 #' Cached with 14-day TTL via memoised wrapper (fetch_ensembl_gene_structure_mem).
@@ -56,6 +60,7 @@ fetch_ensembl_gene_structure <- function(gene_symbol) {
   if (!validate_gene_symbol(gene_symbol)) {
     return(list(
       error = TRUE,
+      status = 400L,
       source = "ensembl",
       message = "Invalid gene symbol"
     ))
@@ -157,17 +162,26 @@ fetch_ensembl_gene_structure <- function(gene_symbol) {
               biotype = transcript$biotype,
               exons = exons_list
             )
+
+            # `expand=1` nests the translation in the transcript, so the coding
+            # bounds cost no extra request.
+            translation <- transcript$Translation
+            if (!is.null(translation$start) && !is.null(translation$end)) {
+              canonical_transcript$cds_start <- translation$start
+              canonical_transcript$cds_end <- translation$end
+            }
             break
           }
         }
       }
 
-      # If no canonical transcript found, return error
+      # A fact about the gene, not an upstream failure: "not found" like an unknown
+      # gene, so it is cached and never reported as an outage.
       if (is.null(canonical_transcript)) {
         return(list(
-          error = TRUE,
+          found = FALSE,
           source = "ensembl",
-          message = "No canonical transcript found for gene"
+          message = sprintf("Ensembl has no canonical transcript for gene %s", gene_symbol)
         ))
       }
 

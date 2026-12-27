@@ -30,9 +30,9 @@ interface TableDataState {
   totalRows: Ref<number>;
   currentPage: Ref<number>;
   currentItemID: Ref<number | string>;
-  prevItemID: Ref<number | null>;
-  nextItemID: Ref<number | null>;
-  lastItemID: Ref<number | null>;
+  prevItemID: Ref<number | string | null>;
+  nextItemID: Ref<number | string | null>;
+  lastItemID: Ref<number | string | null>;
   executionTime: Ref<number>;
   perPage: Ref<number>;
   pageOptions: Ref<number[]>;
@@ -56,9 +56,9 @@ export default function useTableData(options: TableDataOptions = {}): TableDataS
   const currentPage = ref<number>(1);
   const initialPageAfter = normalizePageAfterInput(options.pageAfterInput);
   const currentItemID = ref<number | string>(initialPageAfter);
-  const prevItemID = ref<number | null>(null);
-  const nextItemID = ref<number | null>(null);
-  const lastItemID = ref<number | null>(null);
+  const prevItemID = ref<number | string | null>(null);
+  const nextItemID = ref<number | string | null>(null);
+  const lastItemID = ref<number | string | null>(null);
   const executionTime = ref<number>(0);
   const perPage = ref<number>(Number(options.pageSizeInput) || 10);
   const pageOptions = ref<number[]>([10, 25, 50, 100]);

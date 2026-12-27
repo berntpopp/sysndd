@@ -37,6 +37,7 @@ services:
     volumes:
       - mcp_local_mysql:/var/lib/mysql
       - ${MCP_LOCAL_DUMP:-./secrets/mcp-local/admin/sysndd_db.sql.gz}:/dump/sysndd_db.sql.gz:ro
+      - ./api/functions/backup-restore-filter.awk:/dump/backup-restore-filter.awk:ro
       - ./scripts/mcp-local-restore.sh:/docker-entrypoint-initdb.d/20-restore.sh:ro
 
   bootstrap:
@@ -60,8 +61,9 @@ services:
       MCP_ADMIN_DB_NAME: sysndd_db
       MCP_ADMIN_DB_USER: root
       MCP_ADMIN_DB_PASSWORD_FILE: /run/mcp-admin/root-password
-      # The restore runs as root@localhost, which then owns the restored views.
-      MCP_EXPECTED_VIEW_DEFINER: root@localhost
+      # This container connects over TCP as root@%, which then owns the views that
+      # pending migrations create. The restore gives the dumped views to it too.
+      MCP_EXPECTED_VIEW_DEFINER: root@%
       MCP_DB_PASSWORD_OUTPUT_FILE: /run/mcp-local/mcp-db-password
       MCP_MIGRATION_PATH: /app/db/migrations/044_mcp_public_read_projections.sql
     depends_on:

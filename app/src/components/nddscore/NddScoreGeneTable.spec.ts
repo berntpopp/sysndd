@@ -24,6 +24,8 @@ const mocks = vi.hoisted(() => ({
   ]),
 }));
 
+vi.mock('@/composables/useToast', () => ({ default: () => ({ makeToast: vi.fn() }) }));
+
 vi.mock('vue-router', () => ({
   RouterLink: {
     props: ['to'],

@@ -29,7 +29,10 @@ INSERT INTO `about_content` (
   `status`,
   `version`,
   `published_at`
-) VALUES (
+)
+-- Only while nothing is published: a second run (after a crash before the runner
+-- recorded this file) must not add the same version again.
+SELECT
   1, -- admin user
   JSON_ARRAY(
     JSON_OBJECT(
@@ -85,4 +88,7 @@ INSERT INTO `about_content` (
   'published',
   1,
   NOW()
+FROM DUAL
+WHERE NOT EXISTS (
+  SELECT 1 FROM `about_content` existing WHERE existing.`status` = 'published'
 );

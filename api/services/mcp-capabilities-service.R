@@ -102,9 +102,9 @@ mcp_get_sysndd_capabilities <- function() {
       catalog = "get_sysndd_analysis_catalog documents available analysis sections, data classes, and limits.",
       gene_research = "get_gene_research_context aggregates curated, ML prediction, public-ready snapshot analysis, validated stored LLM summaries, and stored external identifiers with section_status labels.",
       snapshot_reads = "Derived analysis tools read public-ready snapshots only and never compute STRING, phenotype clustering, fCoSE layouts, or correlations on request.",
-      phenotype_correlations = "MCP phenotype correlations are global snapshot context; omit gene for mode='correlations' and use phenotype or clusters for focused follow-up.",
-      network_snapshot = "get_gene_network_context supports only the stored clusters/min_confidence=400/max_edges=10000 snapshot key; max_edges is a response trim cap.",
-      cluster_validation = "get_phenotype_analysis_context(mode='clusters') meta.validation reports read-only cluster-stability metrics (per-cluster bootstrap-Jaccard, mean silhouette for phenotype, data-driven k); functional cluster validation reports weighted modularity. Data class curated_derived_analysis. partition_scope='visible_top_level' scopes per-cluster Jaccard to the stored post-min_size clusters; modularity_scope='full_partition' reports modularity on the full optimized partition.",
+      phenotype_correlations = "MCP phenotype correlations are global snapshot context; omit gene for mode='correlations' and pass phenotype (an HPO ID, or part of a term name) or use clusters for focused follow-up.",
+      network_snapshot = "get_gene_network_context supports only the stored clusters/min_confidence=400/max_edges=10000 snapshot key; edges come strongest first, max_edges caps them, and only nodes attached to a returned edge are listed. meta.matching_edge_count is the number of stored edges before the cap.",
+      cluster_validation = "Cluster-stability metrics are not part of the MCP projections; the public REST analysis endpoints report them.",
       guardrails = "No Gemini, no prompt/query exposure, no live external providers, no writes, no raw SQL/R tools."
     ),
     resources = list(

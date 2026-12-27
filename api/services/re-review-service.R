@@ -21,8 +21,9 @@
 #' @return List with status, message, and entry (batch_id, entity_count)
 #'
 #' @details
-#' Uses db_with_transaction() for atomicity. If any step fails, the entire
-#' operation is rolled back.
+#' The batch, its entities, its name and the assignment are written in one
+#' transaction. When no entity matches, nothing is written and the status is 400.
+#' It is 409 when other batches were created at the same moment.
 #'
 #' Entity overlap prevention: Excludes entities already in active batches
 #' (where re_review_approved = 0 and batch has an assignment).
@@ -57,59 +58,23 @@ batch_create <- function(criteria, assigned_user_id = NULL, batch_name = NULL, p
   # Get batch_size from criteria or use default
   batch_size <- if (!is.null(criteria$batch_size)) criteria$batch_size else 20
 
-  # Use transaction for atomicity
-  # Pass a function that receives the transaction connection
-  result <- db_with_transaction(function(txn_conn) {
-    # 1. Generate batch_name if NULL
-    if (is.null(batch_name) || batch_name == "") {
-      batch_name <- format(Sys.time(), "Batch %Y-%m-%d %H:%M")
-    }
-
-    # 2. Get next batch_id
-    max_batch_result <- db_execute_query(
-      "SELECT COALESCE(MAX(re_review_batch), 0) + 1 as next_batch FROM re_review_entity_connect",
-      conn = txn_conn
-    )
-    batch_id <- max_batch_result$next_batch[1]
-
-    # 3. Find matching entities using gene-atomic helper (fixes issue #29)
+  result <- re_review_batch_transaction(function(txn_conn) {
+    # Gene-atomic selection (fixes issue #29)
     selection <- select_matching_entities(criteria, batch_size = batch_size, conn = txn_conn)
-    matching_entities <- selection$entities
-
-    if (nrow(matching_entities) == 0) {
-      stop("No entities match the specified criteria")
+    if (nrow(selection$entities) == 0) {
+      return(list(status = 400, message = "No entities match the specified criteria"))
     }
+    batch_id <- re_review_batch_insert(selection$entities, batch_name, assigned_user_id, txn_conn)
+    list(status = 200, entry = list(
+      batch_id = batch_id, entity_count = nrow(selection$entities)
+    ))
+  }, pool = pool)
 
-    # 4. Insert re_review_entity_connect records for each entity
-    for (i in seq_len(nrow(matching_entities))) {
-      entity <- matching_entities[i, ]
-      db_execute_statement(
-        "INSERT INTO re_review_entity_connect
-         (entity_id, re_review_batch, status_id, review_id,
-          re_review_review_saved, re_review_status_saved, re_review_submitted, re_review_approved)
-         VALUES (?, ?, ?, ?, 0, 0, 0, 0)",
-        list(
-          entity$entity_id,
-          batch_id,
-          entity$status_id,
-          entity$review_id
-        ),
-        conn = txn_conn
-      )
-    }
-
-    # 5. Create assignment if user specified
-    if (!is.null(assigned_user_id)) {
-      db_execute_statement(
-        "INSERT INTO re_review_assignment (user_id, re_review_batch) VALUES (?, ?)",
-        list(assigned_user_id, batch_id),
-        conn = txn_conn
-      )
-    }
-
-    # Return batch info
-    list(batch_id = batch_id, entity_count = nrow(matching_entities))
-  }, pool_obj = pool)
+  if (result$status != 200) {
+    logger::log_warn("Batch creation refused: {result$message}")
+    return(result)
+  }
+  result <- result$entry
 
   logger::log_info("Batch created",
     batch_id = result$batch_id,
@@ -126,74 +91,10 @@ batch_create <- function(criteria, assigned_user_id = NULL, batch_name = NULL, p
 }
 
 
-#' Assign a batch to a user
-#'
-#' Assigns an unassigned batch to a specified user.
-#'
-#' @param batch_id Integer batch ID to assign
-#' @param user_id Integer user ID to assign batch to
-#' @param pool Database connection pool
-#' @return List with status and message
-#'
-#' @examples
-#' \dontrun{
-#' result <- batch_assign(batch_id = 15, user_id = 5, pool)
-#' }
-#'
-#' @export
-batch_assign <- function(batch_id, user_id, pool) {
-  # Verify batch exists
-  batch_exists <- db_execute_query(
-    "SELECT COUNT(*) as count FROM re_review_entity_connect WHERE re_review_batch = ?",
-    list(batch_id),
-    conn = pool
-  )
-
-  if (batch_exists$count[1] == 0) {
-    logger::log_warn("Batch assignment failed: batch not found", batch_id = batch_id)
-    return(list(
-      status = 404,
-      message = "Batch not found"
-    ))
-  }
-
-  # Verify batch is not already assigned
-  existing_assignment <- db_execute_query(
-    "SELECT COUNT(*) as count FROM re_review_assignment WHERE re_review_batch = ?",
-    list(batch_id),
-    conn = pool
-  )
-
-  if (existing_assignment$count[1] > 0) {
-    logger::log_warn("Batch assignment failed: already assigned", batch_id = batch_id)
-    return(list(
-      status = 409,
-      message = "Batch is already assigned. Use reassign to change assignment."
-    ))
-  }
-
-  # Insert assignment
-  db_execute_statement(
-    "INSERT INTO re_review_assignment (user_id, re_review_batch) VALUES (?, ?)",
-    list(user_id, batch_id),
-    conn = pool
-  )
-
-  logger::log_info("Batch assigned",
-    batch_id = batch_id,
-    user_id = user_id
-  )
-
-  list(
-    status = 200,
-    message = "Batch assigned successfully"
-  )
-}
-
-
 #' Reassign a batch to a different user
 #'
-#' Changes the user assignment for an existing batch.
+#' Changes the user assignment for an existing batch, or assigns an unassigned
+#' one. An archived batch is refused with 409.
 #'
 #' @param batch_id Integer batch ID to reassign
 #' @param new_user_id Integer new user ID to assign batch to
@@ -207,19 +108,13 @@ batch_assign <- function(batch_id, user_id, pool) {
 #'
 #' @export
 batch_reassign <- function(batch_id, new_user_id, pool) {
-  # Verify batch exists
-  batch_exists <- db_execute_query(
-    "SELECT COUNT(*) as count FROM re_review_entity_connect WHERE re_review_batch = ?",
-    list(batch_id),
-    conn = pool
-  )
-
-  if (batch_exists$count[1] == 0) {
+  state <- re_review_batch_state(batch_id, conn = pool)
+  if (state$entity_count == 0) {
     logger::log_warn("Batch reassignment failed: batch not found", batch_id = batch_id)
-    return(list(
-      status = 404,
-      message = "Batch not found"
-    ))
+    return(list(status = 404, message = "Batch not found"))
+  }
+  if (state$archived) {
+    return(list(status = 409, message = "This batch is archived and cannot be assigned."))
   }
 
   # Check if assignment exists
@@ -264,51 +159,34 @@ batch_reassign <- function(batch_id, new_user_id, pool) {
 
 #' Archive a batch (soft delete)
 #'
-#' Archives a batch by removing its assignment. The re_review_entity_connect
-#' records are preserved for audit trail.
+#' Removes the batch's assignment and marks the batch as archived, so it is never
+#' assigned or recalculated again. The re_review_entity_connect records are
+#' preserved for audit trail; their entities can join a new batch.
 #'
 #' @param batch_id Integer batch ID to archive
+#' @param user_id Integer ID of the user who archives it
 #' @param pool Database connection pool
 #' @return List with status and message
 #'
 #' @examples
 #' \dontrun{
-#' result <- batch_archive(batch_id = 15, pool)
+#' result <- batch_archive(batch_id = 15, user_id = 3, pool)
 #' }
 #'
 #' @export
-batch_archive <- function(batch_id, pool) {
-  # Verify batch exists
-  batch_exists <- db_execute_query(
-    "SELECT COUNT(*) as count FROM re_review_entity_connect WHERE re_review_batch = ?",
-    list(batch_id),
-    conn = pool
-  )
-
-  if (batch_exists$count[1] == 0) {
+batch_archive <- function(batch_id, user_id, pool) {
+  if (re_review_batch_state(batch_id, conn = pool)$entity_count == 0) {
     logger::log_warn("Batch archive failed: batch not found", batch_id = batch_id)
-    return(list(
-      status = 404,
-      message = "Batch not found"
-    ))
+    return(list(status = 404, message = "Batch not found"))
   }
 
-  # Remove assignment (soft delete - preserves entity_connect records for audit)
-  affected_rows <- db_execute_statement(
-    "DELETE FROM re_review_assignment WHERE re_review_batch = ?",
-    list(batch_id),
-    conn = pool
-  )
+  db_with_transaction(function(txn_conn) {
+    re_review_batch_mark_archived(batch_id, user_id, txn_conn)
+  }, pool_obj = pool)
 
-  logger::log_info("Batch archived",
-    batch_id = batch_id,
-    assignment_removed = affected_rows > 0
-  )
+  logger::log_info("Batch archived", batch_id = batch_id, archived_by = user_id)
 
-  list(
-    status = 200,
-    message = "Batch archived successfully"
-  )
+  list(status = 200, message = "Batch archived successfully")
 }
 
 
@@ -324,10 +202,11 @@ batch_archive <- function(batch_id, pool) {
 #' @return List with status, message, and entry (batch_id, entity_count)
 #'
 #' @details
-#' Uses db_with_transaction() for atomicity. Validates that:
-#' - entity_ids is not empty
-#' - All entity_ids exist in the database
-#' - None of the entities are already in active batches
+#' Runs in one transaction and writes nothing unless:
+#' - entity_ids is not empty (400)
+#' - all entity_ids exist and are active (400)
+#' - none of the entities is already in an active batch (409)
+#' A repeated entity_id counts once.
 #'
 #' @examples
 #' \dontrun{
@@ -359,36 +238,39 @@ entity_assign <- function(entity_ids, user_id, batch_name = NULL, pool) {
     ))
   }
 
-  # Use transaction for atomicity
-  result <- db_with_transaction(function(txn_conn) {
-    # 1. Generate batch_name if NULL
-    if (is.null(batch_name) || batch_name == "") {
-      batch_name <- format(Sys.time(), "Batch %Y-%m-%d %H:%M")
-    }
+  entity_ids <- unique(entity_ids)
+  if (anyNA(entity_ids)) {
+    return(list(status = 400, message = "entity_ids must be integers"))
+  }
 
-    # 2. Validate all entity_ids exist
+  result <- re_review_batch_transaction(function(txn_conn) {
+    # Two Curators assigning the same entity: the second waits here and then
+    # sees the first one's batch in the check below.
+    curation_lock_entities(entity_ids, txn_conn)
+
     placeholders <- paste(rep("?", length(entity_ids)), collapse = ", ")
-    existing_entities <- db_execute_query(
+    entities <- db_execute_query(
       paste0(
-        "SELECT e.entity_id, s.status_id, r.review_id
+        "SELECT e.entity_id, MAX(s.status_id) AS status_id, MAX(r.review_id) AS review_id
          FROM ndd_entity_view e
          LEFT JOIN ndd_entity_review r ON e.entity_id = r.entity_id AND r.is_primary = 1
          LEFT JOIN ndd_entity_status s ON e.entity_id = s.entity_id AND s.is_active = 1
-         WHERE e.entity_id IN (", placeholders, ")"
+         WHERE e.entity_id IN (", placeholders, ")
+         GROUP BY e.entity_id"
       ),
       as.list(entity_ids),
       conn = txn_conn
     )
-
-    if (nrow(existing_entities) != length(entity_ids)) {
-      missing_count <- length(entity_ids) - nrow(existing_entities)
-      stop(paste("Some entity_ids do not exist or are inactive:", missing_count, "missing"))
+    missing <- setdiff(entity_ids, entities$entity_id)
+    if (length(missing) > 0) {
+      return(list(status = 400, message = paste(
+        "These entities do not exist or are inactive:", paste(missing, collapse = ", ")
+      )))
     }
 
-    # 3. Check for entities already in active batches
-    entities_in_active <- db_execute_query(
+    in_active_batch <- db_execute_query(
       paste0(
-        "SELECT rec.entity_id FROM re_review_entity_connect rec
+        "SELECT DISTINCT rec.entity_id FROM re_review_entity_connect rec
          INNER JOIN re_review_assignment ra ON rec.re_review_batch = ra.re_review_batch
          WHERE rec.entity_id IN (", placeholders, ")
            AND rec.re_review_approved = 0"
@@ -396,47 +278,22 @@ entity_assign <- function(entity_ids, user_id, batch_name = NULL, pool) {
       as.list(entity_ids),
       conn = txn_conn
     )
-
-    if (nrow(entities_in_active) > 0) {
-      stop(paste("Some entities are already in active batches:",
-                 paste(entities_in_active$entity_id, collapse = ", ")))
+    if (nrow(in_active_batch) > 0) {
+      return(list(status = 409, message = paste(
+        "These entities are already in active batches:",
+        paste(in_active_batch$entity_id, collapse = ", ")
+      )))
     }
 
-    # 4. Get next batch_id
-    max_batch_result <- db_execute_query(
-      "SELECT COALESCE(MAX(re_review_batch), 0) + 1 as next_batch FROM re_review_entity_connect",
-      conn = txn_conn
-    )
-    batch_id <- max_batch_result$next_batch[1]
+    batch_id <- re_review_batch_insert(entities, batch_name, user_id, txn_conn)
+    list(status = 200, entry = list(batch_id = batch_id, entity_count = nrow(entities)))
+  }, pool = pool)
 
-    # 5. Insert re_review_entity_connect records for each entity
-    for (i in seq_len(nrow(existing_entities))) {
-      entity <- existing_entities[i, ]
-      db_execute_statement(
-        "INSERT INTO re_review_entity_connect
-         (entity_id, re_review_batch, status_id, review_id,
-          re_review_review_saved, re_review_status_saved, re_review_submitted, re_review_approved)
-         VALUES (?, ?, ?, ?, 0, 0, 0, 0)",
-        list(
-          entity$entity_id,
-          batch_id,
-          entity$status_id,
-          entity$review_id
-        ),
-        conn = txn_conn
-      )
-    }
-
-    # 6. Create assignment for user
-    db_execute_statement(
-      "INSERT INTO re_review_assignment (user_id, re_review_batch) VALUES (?, ?)",
-      list(user_id, batch_id),
-      conn = txn_conn
-    )
-
-    # Return batch info
-    list(batch_id = batch_id, entity_count = nrow(existing_entities))
-  }, pool_obj = pool)
+  if (result$status != 200) {
+    logger::log_warn("Entity assignment refused: {result$message}")
+    return(result)
+  }
+  result <- result$entry
 
   logger::log_info("Entities assigned to user",
     batch_id = result$batch_id,
@@ -456,7 +313,8 @@ entity_assign <- function(entity_ids, user_id, batch_name = NULL, pool) {
 #' Recalculate batch entities based on updated criteria
 #'
 #' Re-calculates which entities belong in a batch based on new criteria.
-#' Only allowed for batches that are NOT yet assigned.
+#' Only allowed for batches nobody has worked on: an assigned, archived or
+#' started batch is refused with 409, because recalculating deletes its rows.
 #'
 #' @param batch_id Integer batch ID to recalculate
 #' @param criteria List with new batch criteria
@@ -464,11 +322,8 @@ entity_assign <- function(entity_ids, user_id, batch_name = NULL, pool) {
 #' @return List with status, message, and entry (batch_id, entity_count)
 #'
 #' @details
-#' Uses db_with_transaction() for atomicity. This operation:
-#' 1. Verifies the batch exists and is NOT assigned
-#' 2. Deletes existing re_review_entity_connect records for the batch
-#' 3. Re-queries entities using the new criteria
-#' 4. Inserts new re_review_entity_connect records
+#' Runs in one transaction. When no entity matches the new criteria the batch
+#' keeps its entities and the status is 400.
 #'
 #' @examples
 #' \dontrun{
@@ -495,81 +350,47 @@ batch_recalculate <- function(batch_id, criteria, pool) {
     ))
   }
 
-  # Verify batch exists
-  batch_exists <- db_execute_query(
-    "SELECT COUNT(*) as count FROM re_review_entity_connect WHERE re_review_batch = ?",
-    list(batch_id),
-    conn = pool
-  )
-
-  if (batch_exists$count[1] == 0) {
-    logger::log_warn("Batch recalculation failed: batch not found", batch_id = batch_id)
-    return(list(
-      status = 404,
-      message = "Batch not found"
-    ))
-  }
-
-  # Verify batch is NOT assigned (recalculation only allowed before assignment)
-  is_assigned <- db_execute_query(
-    "SELECT COUNT(*) as count FROM re_review_assignment WHERE re_review_batch = ?",
-    list(batch_id),
-    conn = pool
-  )
-
-  if (is_assigned$count[1] > 0) {
-    logger::log_warn("Batch recalculation failed: batch is assigned", batch_id = batch_id)
-    return(list(
-      status = 409,
-      message = "Cannot recalculate assigned batch. Only unassigned batches can be recalculated."
-    ))
-  }
-
   # Get batch_size from criteria or use default
   batch_size <- if (!is.null(criteria$batch_size)) criteria$batch_size else 20
 
-  # Use transaction for atomicity
   result <- db_with_transaction(function(txn_conn) {
-    # 1. Delete existing re_review_entity_connect records for this batch
-    deleted_count <- db_execute_statement(
+    state <- re_review_batch_state(batch_id, conn = txn_conn, for_update = TRUE)
+    if (state$entity_count == 0) {
+      return(list(status = 404, message = "Batch not found"))
+    }
+    refusal <- if (state$archived) {
+      "This batch is archived and cannot be recalculated."
+    } else if (state$assigned) {
+      "Cannot recalculate assigned batch. Only unassigned batches can be recalculated."
+    } else if (state$started) {
+      "Cannot recalculate a batch that has already been worked on."
+    }
+    if (!is.null(refusal)) {
+      return(list(status = 409, message = refusal))
+    }
+
+    # Gene-atomic selection (fixes issue #29)
+    selection <- select_matching_entities(criteria, batch_size = batch_size, conn = txn_conn)
+    if (nrow(selection$entities) == 0) {
+      return(list(status = 400, message = "No entities match the specified criteria"))
+    }
+
+    db_execute_statement(
       "DELETE FROM re_review_entity_connect WHERE re_review_batch = ?",
       list(batch_id),
       conn = txn_conn
     )
-
-    # 2. Find matching entities using gene-atomic helper (fixes issue #29)
-    selection <- select_matching_entities(criteria, batch_size = batch_size, conn = txn_conn)
-    matching_entities <- selection$entities
-
-    if (nrow(matching_entities) == 0) {
-      stop("No entities match the specified criteria")
-    }
-
-    # 3. Insert new re_review_entity_connect records
-    for (i in seq_len(nrow(matching_entities))) {
-      entity <- matching_entities[i, ]
-      db_execute_statement(
-        "INSERT INTO re_review_entity_connect
-         (entity_id, re_review_batch, status_id, review_id,
-          re_review_review_saved, re_review_status_saved, re_review_submitted, re_review_approved)
-         VALUES (?, ?, ?, ?, 0, 0, 0, 0)",
-        list(
-          entity$entity_id,
-          batch_id,
-          entity$status_id,
-          entity$review_id
-        ),
-        conn = txn_conn
-      )
-    }
-
-    # Return batch info
+    re_review_batch_insert_entities(batch_id, selection$entities, txn_conn)
     list(
-      batch_id = batch_id,
-      entity_count = nrow(matching_entities),
-      old_count = deleted_count
+      status = 200, batch_id = batch_id,
+      entity_count = nrow(selection$entities), old_count = state$entity_count
     )
   }, pool_obj = pool)
+
+  if (result$status != 200) {
+    logger::log_warn("Batch recalculation refused: {result$message}", batch_id = batch_id)
+    return(result)
+  }
 
   logger::log_info("Batch recalculated",
     batch_id = result$batch_id,

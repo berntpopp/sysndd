@@ -474,7 +474,7 @@ test_that("gene network context budget accounts for nodes and metadata", {
   expect_true(result$budget$truncated)
 })
 
-test_that("phenotype clusters expose validation but ignore unprojected db_release", {
+test_that("phenotype clusters do not announce metrics the projection does not hold", {
   source_mcp_analysis_repository()
   source("../../services/mcp-service.R")
 
@@ -483,15 +483,7 @@ test_that("phenotype clusters expose validation but ignore unprojected db_releas
   assign("mcp_analysis_repo_public_snapshot_status", function(...) "available", envir = .GlobalEnv)
   assign("mcp_analysis_repo_get_snapshot_phenotype_clusters", function(...) list(
     records = tibble::tibble(cluster = "1", hgnc_id = "HGNC:1", entity_id = 1L, symbol = "A"),
-    meta = list(snapshot = list(
-      validation = list(partition_scope = "visible_top_level", mean_silhouette = 0.4,
-                        k = 3L, algorithm = "mca_hcpc",
-                        separation_z = 3.1, silhouette_z = 3.1,
-                        silhouette_p_empirical = 0.012, null_model = "label_permutation",
-                        dip_statistic = 0.02, dip_p = 0.4,
-                        silhouette_interpretation = "no_substantial_structure_continuum"),
-      db_release = list(version = "v3.2.0", commit = "abc1234")
-    ))
+    meta = list(snapshot = list(snapshot_id = 1L, db_release = list(version = "v3.2.0")))
   ), envir = .GlobalEnv)
   withr::defer({
     if (!is.null(old_status)) assign("mcp_analysis_repo_public_snapshot_status", old_status, envir = .GlobalEnv)
@@ -500,43 +492,7 @@ test_that("phenotype clusters expose validation but ignore unprojected db_releas
 
   result <- mcp_get_phenotype_analysis_context(mode = "clusters", limit = 10L)
 
-  expect_equal(result$meta$validation$partition_scope, "visible_top_level")
-  expect_null(result$meta$db_release)
-  expect_equal(result$meta$data_classes$validation, "curated_derived_analysis")
-  expect_null(result$meta$data_classes$db_release)
-  # Additive null-calibrated separation diagnostics surface read-only as their own
-  # operational_metadata block (validation schema >= 2.0), never recomputed on MCP.
-  expect_equal(result$meta$separation_statistics$separation_z, 3.1)
-  expect_equal(result$meta$separation_statistics$silhouette_interpretation,
-               "no_substantial_structure_continuum")
-  expect_equal(result$meta$separation_statistics$null_model, "label_permutation")
-  expect_null(result$meta$separation_statistics$mean_silhouette)
-  expect_equal(result$meta$data_classes$separation_statistics, "operational_metadata")
-})
-
-test_that("phenotype clusters tool omits separation_statistics on pre-2.0 snapshots", {
-  source_mcp_analysis_repository()
-  source("../../services/mcp-service.R")
-
-  old_status <- get0("mcp_analysis_repo_public_snapshot_status", envir = .GlobalEnv, ifnotfound = NULL)
-  old_reader <- get0("mcp_analysis_repo_get_snapshot_phenotype_clusters", envir = .GlobalEnv, ifnotfound = NULL)
-  assign("mcp_analysis_repo_public_snapshot_status", function(...) "available", envir = .GlobalEnv)
-  assign("mcp_analysis_repo_get_snapshot_phenotype_clusters", function(...) list(
-    records = tibble::tibble(cluster = "1", hgnc_id = "HGNC:1", entity_id = 1L, symbol = "A"),
-    meta = list(snapshot = list(
-      validation = list(partition_scope = "visible_top_level", mean_silhouette = 0.4,
-                        k = 3L, algorithm = "mca_hcpc"),
-      db_release = list(version = "v3.2.0", commit = "abc1234")
-    ))
-  ), envir = .GlobalEnv)
-  withr::defer({
-    if (!is.null(old_status)) assign("mcp_analysis_repo_public_snapshot_status", old_status, envir = .GlobalEnv)
-    if (!is.null(old_reader)) assign("mcp_analysis_repo_get_snapshot_phenotype_clusters", old_reader, envir = .GlobalEnv)
-  })
-
-  result <- mcp_get_phenotype_analysis_context(mode = "clusters", limit = 10L)
-
-  expect_null(result$meta$separation_statistics)
-  expect_null(result$meta$data_classes$separation_statistics)
-  expect_equal(result$meta$data_classes$validation, "curated_derived_analysis")
+  expect_length(result$records, 1L)
+  expect_false(any(c("validation", "separation_statistics", "data_classes", "db_release") %in% names(result$meta)))
+  expect_false(grepl("meta.validation", mcp_get_sysndd_capabilities()$analysis_tools$cluster_validation, fixed = TRUE))
 })

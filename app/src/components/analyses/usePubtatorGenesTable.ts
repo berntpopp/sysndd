@@ -1,28 +1,28 @@
 // src/components/analyses/usePubtatorGenesTable.ts
 //
 // Table orchestration for the PubTator gene-prioritization table
-// (PubtatorNDDGenes.vue): filter/URL state, cursor-paginated loading, the
-// enrichment-freshness notice, page/sort handlers, Excel export, and the
-// server fspec -> local fields merge (issue #346). Pure per-column display
+// (PubtatorNDDGenes.vue): prioritization filters, the enrichment-freshness
+// notice, Excel export, and the server fspec -> local fields merge. Loading,
+// cursor pagination and filters come from useCursorTable. Pure per-column display
 // formatting stays in pubtatorEnrichmentDisplay.ts, filter-object helpers
 // stay in pubtatorGeneFilters.ts, and the per-gene publication-detail cache
 // stays in usePubtatorGenePublications.ts -- this composable orchestrates
 // them, it does not fold their logic in.
 
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
-import { listPubtatorGenes } from '@/api/publication';
+import { computed, onUnmounted, ref, watch } from 'vue';
+import { listPubtatorGenes, type PubtatorGenesResponse } from '@/api/publication';
 import { useColumnTooltip } from '@/composables/useColumnTooltip';
-import useTableData from '@/composables/useTableData';
+import { useCursorTable } from '@/composables/useCursorTable';
 import useToast from '@/composables/useToast';
-import useUrlParsing from '@/composables/useUrlParsing';
 import { useExcelExport } from '@/composables/useExcelExport';
 import { usePubtatorGenePublications } from '@/composables/usePubtatorGenePublications';
-import { useUiStore } from '@/stores/ui';
 import { formatLongDate, parseApiDate } from '@/utils/dateUtils';
+import { warnAboutCutExport } from '@/utils/exportLimit';
 import {
   applyPubtatorGenePrioritizationFilters,
   createDefaultPubtatorGeneFilter,
+  CUSTOM_CHOICE,
+  readPubtatorGenePrioritization,
   type PubtatorGeneFilter,
 } from './pubtatorGeneFilters';
 import {
@@ -163,65 +163,18 @@ export function usePubtatorGenesTable(
 ) {
   const { makeToast } = useToast();
   const { getCompactTooltipText } = useColumnTooltip();
-  const { filterObjToStr, filterStrToObj, sortStringToVariables } = useUrlParsing();
-  const tableData = useTableData({
-    pageSizeInput: props.pageSizeInput,
-    sortInput: props.sortInput,
-    pageAfterInput: props.pageAfterInput,
-  });
-  const { isExporting, exportToExcel } = useExcelExport();
-  const route = useRoute();
+  const { isExporting: isWritingExcel, exportToExcel } = useExcelExport();
+  const isFetchingExport = ref(false);
+  const isExporting = computed(() => isFetchingExport.value || isWritingExcel.value);
 
-  const {
-    items,
-    totalRows,
-    perPage,
-    currentPage,
-    sortBy,
-    sort,
-    loading,
-    isBusy,
-    downloading,
-    currentItemID,
-    prevItemID,
-    nextItemID,
-    lastItemID,
-    filter_string: filterString,
-    pageOptions,
-    removeFiltersButtonTitle,
-    removeFiltersButtonVariant,
-  } = tableData;
-
-  // Table fields (includes issue #175 enrichment columns) and the
-  // component-specific filter object.
+  // Table fields (includes the enrichment columns), and the non-blocking notice
+  // shown when the gene ranking is not yet computed or is stale.
   const fields = ref<FieldDefinition[]>(createPubtatorGeneFields());
-  const filter = ref<PubtatorGeneFilter>(createDefaultPubtatorGeneFilter());
-
-  // Prioritization filter options.
-  const minPublications = ref<string>('all');
-  const pubCountOptions = [
-    { value: 'all', text: 'All' },
-    { value: '2', text: '2+' },
-    { value: '5', text: '5+' },
-    { value: '10', text: '10+' },
-  ];
-
-  const dateRange = ref<string>('all');
-  const dateRangeOptions = [
-    { value: 'all', text: 'All time' },
-    { value: '1', text: 'Last 1 year' },
-    { value: '2', text: 'Last 2 years' },
-    { value: '5', text: 'Last 5 years' },
-  ];
-
-  // Cursor pagination info, and the non-blocking notice shown when the genes
-  // API reports the gene ranking is not yet computed / is stale.
-  const totalPages = ref(0);
   const enrichmentNotice = ref<string | null>(null);
 
-  // Per-gene publication-detail cache (extracted composable). Scoped to the
-  // current filter/sort: resetCache() runs on every reload so an expanded row
-  // never shows publications fetched under a previous query.
+  // Per-gene publication-detail cache. Scoped to the current filter/sort: every
+  // reload resets it, so an expanded row never shows publications fetched under a
+  // previous query.
   const {
     fetchPublications,
     getPublications,
@@ -230,6 +183,64 @@ export function usePubtatorGenesTable(
     resetCache: resetPublicationCache,
     cancelAll: cancelAllPublicationFetches,
   } = usePubtatorGenePublications({ makeToast });
+
+  const table = useCursorTable<PubtatorGeneFilter, PubtatorGenesResponse>({
+    inputs: props,
+    createFilter: createDefaultPubtatorGeneFilter,
+    defaultSort: { key: 'enrichment_ratio', order: 'desc' },
+    makeToast,
+    debounceMs: 0,
+    onBeforeLoad: resetPublicationCache,
+    fetchPage: ({ sort: sortString, filter: filterString, pageAfter, pageSize }) =>
+      listPubtatorGenes({
+        sort: sortString,
+        filter: filterString,
+        page_after: pageAfter,
+        page_size: String(pageSize),
+        fields: props.fspecInput,
+      }),
+    onMeta: (meta) => {
+      if (Array.isArray(meta.fspec)) {
+        fields.value = mergePubtatorGeneFields(meta.fspec as FieldDefinition[], fields.value);
+      }
+      // Absent on older API responses.
+      enrichmentNotice.value = deriveEnrichmentNotice(
+        meta.enrichmentStatus as string | undefined,
+        meta.enrichmentRefreshedAt as string | undefined
+      );
+    },
+  });
+  const { items, sort, sortBy, filter, filter_string, filtered } = table;
+
+  // Prioritization filter options.
+  const linkedFilter = readPubtatorGenePrioritization(filter.value);
+  const minPublications = ref<string>(linkedFilter.minPublications);
+  // A link can carry a value that the selects do not offer, such as an older cut-off.
+  const linkedOption = (selected: string, text: string) =>
+    selected === CUSTOM_CHOICE ? [{ value: CUSTOM_CHOICE, text }] : [];
+  const pubCountOptions = computed(() => [
+    { value: 'all', text: 'All' },
+    { value: '2', text: '2+' },
+    { value: '5', text: '5+' },
+    { value: '10', text: '10+' },
+    ...linkedOption(minPublications.value, `${filter.value.publication_count.content}+`),
+  ]);
+
+  const dateRange = ref<string>(linkedFilter.dateRangeYears);
+  const dateRangeOptions = computed(() => [
+    { value: 'all', text: 'All time' },
+    { value: '1', text: 'Last 1 year' },
+    { value: '2', text: 'Last 2 years' },
+    { value: '5', text: 'Last 5 years' },
+    ...linkedOption(dateRange.value, `Since ${filter.value.oldest_pub_date.content}`),
+  ]);
+
+  // The filter is replaced as a whole when it comes from a link or is cleared.
+  watch(filter, (current) => {
+    const linked = readPubtatorGenePrioritization(current);
+    minPublications.value = linked.minPublications;
+    dateRange.value = linked.dateRangeYears;
+  });
 
   // sortBy as a properly typed array for BTable; "any" filter string binding.
   const sortByArray = computed(() => sortBy.value);
@@ -291,133 +302,13 @@ export function usePubtatorGenesTable(
       minPublications: minPublications.value,
       dateRangeYears: dateRange.value,
     });
-    currentItemID.value = 0;
     filtered();
-  };
-
-  // Monotonic request id: only the newest in-flight load may commit its
-  // result, so an overlapping filter/sort/page change can never have a slow,
-  // stale response replace a newer response that already landed.
-  let latestRequestId = 0;
-
-  const loadData = async () => {
-    isBusy.value = true;
-
-    // The gene set is about to change (filter / sort / page). Drop the per-gene
-    // publication cache so an expanded row cannot show publications fetched under
-    // the previous query (correctness fix).
-    resetPublicationCache();
-
-    const requestId = ++latestRequestId;
-
-    try {
-      const response = await listPubtatorGenes({
-        sort: sort.value,
-        filter: filterString.value,
-        page_after: currentItemID.value,
-        page_size: String(perPage.value),
-        fields: props.fspecInput,
-      });
-
-      // A newer load already started (and may have already landed); this
-      // response is stale and must not overwrite the newer state.
-      if (requestId !== latestRequestId) return;
-
-      items.value = response.data || [];
-
-      const metaObj = normalizePubtatorGenesMeta(response.meta);
-      if (metaObj) {
-        totalRows.value = metaObj.totalItems || 0;
-        totalPages.value = metaObj.totalPages || 1;
-        prevItemID.value = metaObj.prevItemID || null;
-        currentItemID.value = metaObj.currentItemID || 0;
-        nextItemID.value = metaObj.nextItemID || null;
-        lastItemID.value = metaObj.lastItemID || null;
-
-        currentPage.value = metaObj.currentPage || 1;
-
-        if (metaObj.fspec && Array.isArray(metaObj.fspec)) {
-          fields.value = mergePubtatorGeneFields(metaObj.fspec, fields.value);
-        }
-
-        enrichmentNotice.value = deriveEnrichmentNotice(
-          metaObj.enrichmentStatus,
-          metaObj.enrichmentRefreshedAt
-        );
-      }
-
-      const uiStore = useUiStore();
-      uiStore.requestScrollbarUpdate();
-    } catch (error) {
-      if (requestId !== latestRequestId) return;
-      makeToast(error, 'Error', 'danger');
-    } finally {
-      if (requestId === latestRequestId) {
-        isBusy.value = false;
-      }
-    }
-  };
-
-  const handlePageChange = (value: number) => {
-    if (value === 1) {
-      currentItemID.value = 0;
-    } else if (value === totalPages.value) {
-      currentItemID.value = lastItemID.value || 0;
-    } else if (value > currentPage.value) {
-      currentItemID.value = nextItemID.value || 0;
-    } else if (value < currentPage.value) {
-      currentItemID.value = prevItemID.value || 0;
-    }
-    filtered();
-  };
-
-  const handlePerPageChange = (newSize: number | string) => {
-    perPage.value = parseInt(String(newSize), 10) || 10;
-    currentItemID.value = 0;
-    filtered();
-  };
-
-  // Rebuild the filter string and reload.
-  const filtered = () => {
-    const filterStringLoc = filterObjToStr(filter.value);
-    if (filterStringLoc !== filterString.value) {
-      filterString.value = filterStringLoc;
-    }
-    loadData();
   };
 
   const removeFilters = () => {
-    filter.value = createDefaultPubtatorGeneFilter();
     minPublications.value = 'all';
     dateRange.value = 'all';
-    currentItemID.value = 0;
-    filtered();
-  };
-
-  const removeSearch = () => {
-    filter.value.any.content = null;
-  };
-
-  const handleSortByUpdate = (newSortBy: Array<{ key: string; order: 'asc' | 'desc' }>) => {
-    sortBy.value = newSortBy;
-    currentItemID.value = 0;
-    if (newSortBy && newSortBy.length > 0) {
-      const sortKey = newSortBy[0].key;
-      const sortDesc = newSortBy[0].order === 'desc';
-      sort.value = (sortDesc ? '-' : '+') + sortKey;
-    }
-    filtered();
-  };
-
-  const copyLinkToClipboard = () => {
-    const urlParam =
-      `sort=${sort.value}` +
-      `&filter=${filterString.value}` +
-      `&page_after=${currentItemID.value}` +
-      `&page_size=${perPage.value}`;
-    const fullUrl = `${import.meta.env.VITE_URL}${route.path}?${urlParam}`;
-    navigator.clipboard.writeText(fullUrl);
-    makeToast('Link copied to clipboard', 'Info', 'info');
+    table.removeFilters();
   };
 
   const handleExcelExport = async () => {
@@ -426,21 +317,31 @@ export function usePubtatorGenesTable(
       return;
     }
 
-    const exportData = (items.value as PubtatorGeneItem[]).map((gene) => ({
-      gene_symbol: gene.gene_symbol,
-      gene_name: gene.gene_name,
-      publication_count: gene.publication_count,
-      background_count: gene.background_count ?? '',
-      enrichment_ratio: gene.enrichment_ratio ?? '',
-      npmi: gene.npmi ?? '',
-      fisher_p: gene.fisher_p ?? '',
-      fdr_bh: gene.fdr_bh ?? '',
-      oldest_pub_date: gene.oldest_pub_date || '',
-      source: gene.is_novel === 1 ? 'Literature Only' : 'Curated',
-      pmids: gene.pmids || '',
-    }));
-
+    isFetchingExport.value = true;
+    const matchingRows = table.totalRows.value;
     try {
+      // All genes that match the filter, not only the page on screen.
+      const { data: genes = [] } = await listPubtatorGenes({
+        sort: sort.value,
+        filter: filter_string.value,
+        page_after: 0,
+        page_size: 'all',
+        fields: `${props.fspecInput},fisher_p`,
+      });
+      const exportData = (genes as PubtatorGeneItem[]).map((gene) => ({
+        gene_symbol: gene.gene_symbol,
+        gene_name: gene.gene_name,
+        publication_count: gene.publication_count,
+        background_count: gene.background_count ?? '',
+        enrichment_ratio: gene.enrichment_ratio ?? '',
+        npmi: gene.npmi ?? '',
+        fisher_p: gene.fisher_p ?? '',
+        fdr_bh: gene.fdr_bh ?? '',
+        oldest_pub_date: gene.oldest_pub_date || '',
+        source: gene.is_novel === 1 ? 'Literature Only' : 'Curated',
+        pmids: gene.pmids || '',
+      }));
+
       await exportToExcel(exportData, {
         filename: `pubtator_genes_${new Date().toISOString().split('T')[0]}`,
         sheetName: 'Gene Prioritization',
@@ -458,9 +359,13 @@ export function usePubtatorGenesTable(
           pmids: 'PMIDs',
         },
       });
-      makeToast('Excel file downloaded', 'Success', 'success');
-    } catch (_error) {
-      makeToast('Export failed', 'Error', 'danger');
+      if (!warnAboutCutExport(matchingRows, makeToast)) {
+        makeToast('Excel file downloaded', 'Success', 'success');
+      }
+    } catch (error) {
+      makeToast(error, 'Export failed', 'danger');
+    } finally {
+      isFetchingExport.value = false;
     }
   };
 
@@ -469,36 +374,9 @@ export function usePubtatorGenesTable(
     cancelAllPublicationFetches();
   });
 
-  onMounted(() => {
-    const sortObject = sortStringToVariables(props.sortInput);
-    sortBy.value = sortObject.sortBy;
-    sort.value = props.sortInput;
-
-    if (props.filterInput && props.filterInput !== 'null' && props.filterInput !== '') {
-      filter.value = filterStrToObj(props.filterInput, filter.value);
-    }
-
-    // Slight delay, then show the table.
-    setTimeout(() => {
-      loading.value = false;
-    }, 300);
-
-    loadData();
-  });
-
   return {
-    // table state
-    items,
-    totalRows,
-    perPage,
+    ...table,
     fields,
-    filter,
-    loading,
-    isBusy,
-    downloading,
-    pageOptions,
-    removeFiltersButtonTitle,
-    removeFiltersButtonVariant,
     sortByArray,
     enrichmentNotice,
     // prioritization filters
@@ -510,18 +388,10 @@ export function usePubtatorGenesTable(
     getFilterContent,
     setFilterContent,
     applyPrioritizationFilters,
-    // pagination / sort / filter handlers
-    handlePageChange,
-    handlePerPageChange,
-    handleSortByUpdate,
-    filtered,
     removeFilters,
-    removeSearch,
     // export
     isExporting,
     handleExcelExport,
-    // link
-    copyLinkToClipboard,
     // publications (per-gene detail cache passthrough)
     handleRowExpand,
     isLoadingPublications,

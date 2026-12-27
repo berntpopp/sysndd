@@ -10,8 +10,10 @@
     ok-variant="danger"
     cancel-title="Cancel"
     cancel-variant="outline-secondary"
+    :busy="busy"
     @ok.prevent="$emit('confirm')"
     @cancel="$emit('cancel')"
+    @hide="holdOpenWhile(busy, $event)"
   >
     <template #title>
       <i class="bi bi-exclamation-triangle-fill me-2" />
@@ -31,11 +33,14 @@
 
 <script lang="ts">
 import { computed, defineComponent, type PropType } from 'vue';
+import { holdOpenWhile } from '@/utils/modalEvents';
 
 export default defineComponent({
   name: 'UserDeleteConfirmModal',
   props: {
     visible: { type: Boolean, default: false },
+    /** True while the request runs: the dialog cannot be answered or closed. */
+    busy: { type: Boolean, default: false },
     user: {
       type: Object as PropType<{ user_id: number; user_name: string } | null>,
       default: null,
@@ -47,7 +52,7 @@ export default defineComponent({
       get: () => props.visible,
       set: (v) => emit('update:visible', v),
     });
-    return { proxyVisible };
+    return { holdOpenWhile, proxyVisible };
   },
 });
 </script>

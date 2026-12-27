@@ -79,20 +79,35 @@ function humanizeToken(value: string | null): string | null {
   return value.replace(/_/g, ' ');
 }
 
-// Headline unit-free separation metric shared by both axes (validation schema
-// >= 2.0). Hidden entirely when `separation_z` is absent/non-finite so older
-// snapshots render unchanged. `pValue` is the axis-specific empirical p.
-function separationHeadline(v: ClusterValidation, pValue: number | null): ValidationMetric | null {
+// Functional headline: modularity against re-clustered null graphs. Hidden when
+// `separation_z` is absent/non-finite so older snapshots render unchanged.
+function separationHeadline(v: ClusterValidation): ValidationMetric | null {
   const z = toScalarNumber(v.separation_z);
   if (z == null) return null;
+  const p = toScalarNumber(v.modularity_p_empirical);
   const nullModel = humanizeToken(toScalarString(v.null_model));
   const parts: string[] = [];
-  if (pValue != null) parts.push(`p=${fmtPValue(pValue)}`);
+  if (p != null) parts.push(`p=${fmtPValue(p)}`);
   if (nullModel) parts.push(`vs ${nullModel}`);
   return {
     label: 'Separation z',
     value: fmtDecimal(z),
     hint: parts.length ? parts.join(' ') : undefined,
+  };
+}
+
+// The phenotype `separation_z` only compares the fitted labels with shuffled
+// labels; the null is never re-clustered. k-means scores far above shuffled
+// labels even on structureless data, so this is not comparable with the
+// functional z, and its p-value is not shown because it says nothing about
+// whether clusters exist. Mean silhouette and its band carry that information.
+function labelShuffleMetric(v: ClusterValidation): ValidationMetric | null {
+  const z = toScalarNumber(v.separation_z);
+  if (z == null) return null;
+  return {
+    label: 'Label-shuffle z',
+    value: fmtDecimal(z),
+    hint: 'vs shuffled labels; not a test for structure',
   };
 }
 
@@ -163,11 +178,10 @@ export function summarizeValidation(
 
   if (analysisType === 'phenotype_clusters' || algorithm === 'mca_hcpc') {
     const status = toScalarString(v.silhouette_status);
-    const headline = separationHeadline(v, toScalarNumber(v.silhouette_p_empirical));
+    const labelShuffle = labelShuffleMetric(v);
     const structure = structureMetric(v);
     const continuum = continuumMetric(v);
     return [
-      ...(headline ? [headline] : []),
       {
         label: 'Mean silhouette',
         value: fmtDecimal(toScalarNumber(v.mean_silhouette)),
@@ -178,9 +192,10 @@ export function summarizeValidation(
       resamples,
       ...(structure ? [structure] : []),
       ...(continuum ? [continuum] : []),
+      ...(labelShuffle ? [labelShuffle] : []),
     ];
   }
-  const headline = separationHeadline(v, toScalarNumber(v.modularity_p_empirical));
+  const headline = separationHeadline(v);
   const giantComponent = giantComponentMetric(v);
   const channel = channelMetric(v);
   const continuum = continuumMetric(v);

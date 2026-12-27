@@ -7,6 +7,7 @@
 #   POST /api/jobs/clustering/submit - Submit functional clustering job
 #   POST /api/jobs/phenotype_clustering/submit - Submit phenotype clustering job
 #   GET /api/jobs/<job_id>/status - Poll job status and retrieve results
+#   POST /api/jobs/<job_id>/cancel - Cancel a queued or running job (Administrator)
 #
 # Dependencies:
 #   - pool (global database connection pool)
@@ -98,7 +99,7 @@ function(req, res) {
 #* @post /ontology_update/submit
 function(req, res) {
   require_role(req, res, "Administrator")
-  svc_job_submit_ontology_update(res)
+  svc_job_submit_ontology_update(res, submitted_by = req$user_id)
 }
 
 ## -------------------------------------------------------------------##
@@ -116,7 +117,7 @@ function(req, res) {
 #* @post /hgnc_update/submit
 function(req, res) {
   require_role(req, res, "Administrator")
-  svc_job_submit_hgnc_update(res)
+  svc_job_submit_hgnc_update(res, submitted_by = req$user_id)
 }
 
 ## -------------------------------------------------------------------##
@@ -137,7 +138,7 @@ function(req, res) {
 #* @post /comparisons_update/submit
 function(req, res) {
   require_role(req, res, "Administrator")
-  svc_job_submit_comparisons_update(res)
+  svc_job_submit_comparisons_update(res, submitted_by = req$user_id)
 }
 
 ## -------------------------------------------------------------------##
@@ -166,9 +167,33 @@ function(req, res, limit = 20) {
 #* Poll job status and retrieve results when complete.
 #* Returns Retry-After header for running jobs.
 #*
+#* A full clustering result carries p-values and FDRs, so numbers are not rounded.
+#*
 #* @tag jobs
-#* @serializer json list(na="string", auto_unbox=TRUE)
+#* @serializer json list(na="string", auto_unbox=TRUE, digits=NA)
 #* @get /<job_id>/status
 function(job_id, result_mode = "summary", req, res) {
   svc_job_get_status(job_id, result_mode, req, res)
+}
+
+## -------------------------------------------------------------------##
+## Job Cancellation
+## -------------------------------------------------------------------##
+
+#* Cancel Job
+#*
+#* A queued job, or a failed job waiting for a retry, is cancelled immediately
+#* (200). A running job is asked to stop (202) when its type allows it; poll the
+#* status URL until it reports `cancelled`. Requires Administrator role.
+#*
+#* @tag jobs
+#* @serializer json list(na="string", auto_unbox=TRUE)
+#* @response 200 Cancelled
+#* @response 202 Running job asked to stop
+#* @response 404 Unknown job
+#* @response 409 The job is finished, or its type cannot be stopped while running
+#* @post /<job_id>/cancel
+function(job_id, req, res) {
+  require_role(req, res, "Administrator")
+  svc_job_cancel(job_id, req, res)
 }

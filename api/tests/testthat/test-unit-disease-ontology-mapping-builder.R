@@ -55,13 +55,13 @@ test_that(".resolve_sssom_url body references DISEASE_ONTOLOGY_MONDO_SSSOM_URL",
   expect_true(any(grepl("DISEASE_ONTOLOGY_MONDO_SSSOM_URL", fn_body)))
 })
 
-test_that("download_mondo_sssom_full uses external_proxy_budget not hardcoded timeout", {
+test_that("download_mondo_sssom_full uses the budgeted downloader, not a hardcoded timeout", {
   source_api_file("functions/mondo-functions.R", local = FALSE)
 
   fn_body <- deparse(body(download_mondo_sssom_full))
 
-  # Must use external_proxy_budget
-  expect_true(any(grepl("external_proxy_budget", fn_body)))
+  # import_download_file() derives timeout and retries from external_proxy_budget()
+  expect_true(any(grepl("import_download_file", fn_body)))
 
   # Must NOT hardcode req_timeout with a literal number (e.g., req_timeout(30))
   hardcoded_timeout <- any(grepl("req_timeout\\s*\\(\\s*[0-9]", fn_body))

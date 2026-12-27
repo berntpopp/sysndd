@@ -126,12 +126,20 @@ export interface ClusterValidation {
   subsample_fraction?: number | number[];
   n_resamples?: number | number[];
   n_resamples_effective?: number | number[];
-  // Null-calibrated separation statistics (validation schema >= 2.0, #510/#511).
-  // Additive + optional so pre-refresh snapshots still type-check; values may
-  // arrive Plumber-wrapped as 1-element arrays.
+  // Null-model statistics (validation schema >= 2.0, #510/#511). Additive +
+  // optional so pre-refresh snapshots still type-check; values may arrive
+  // Plumber-wrapped as 1-element arrays.
   // — both axes —
+  /**
+   * Observed statistic against `null_model`, in null SDs. NOT comparable between
+   * the axes. Functional: every null graph is re-clustered, so a high value is
+   * evidence of modular structure. Phenotype (`label_permutation`): labels are
+   * only shuffled, so a high value is expected even without any structure.
+   */
   separation_z?: number | number[];
   null_model?: string | string[];
+  /** Plain-text reading of `separation_z` for this null model (phenotype only). */
+  null_model_note?: string | string[];
   dip_statistic?: number | number[];
   dip_p?: number | number[];
   dip_interpretation?: string | string[];
@@ -152,6 +160,8 @@ export interface ClusterValidation {
     edge_retention?: number | number[];
   };
   // — phenotype (mca_hcpc) —
+  // The next three come from shuffled labels: they describe the labels, not
+  // whether clusters exist. Do not present the p-value as evidence of structure.
   silhouette_z?: number | number[];
   silhouette_p_empirical?: number | number[];
   shared_modularity_z?: number | number[];

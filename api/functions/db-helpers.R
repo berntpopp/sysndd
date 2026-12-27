@@ -113,6 +113,31 @@ get_db_connection <- function() {
   return(conn)
 }
 
+#' Take the offending value out of a duplicate-key message before logging it.
+#'
+#' MySQL quotes it ("Duplicate entry 'ada@example.org' for key 'user.email'").
+#' Only for log lines: callers read the key name from the original message.
+#'
+#' @param message Error message.
+#' @return Message without the value.
+#' @export
+db_loggable_message <- function(message) {
+  gsub("(Duplicate entry ).*( for key )", "\\1[redacted]\\2", message)
+}
+
+# A duplicate key is an ordinary answer to user input (a taken name, a second
+# click), so it is a warning, and what the user typed stays out of the log.
+.db_log_failure <- function(what, message, sql, sanitized_params) {
+  if (grepl("Duplicate entry", message, fixed = TRUE)) {
+    log_warn("{what} refused by a unique key: {db_loggable_message(message)} | SQL: {sql}")
+    return(invisible(NULL))
+  }
+  log_error(
+    "{what} execution failed: {message} | SQL: {sql} | params: {params_str}",
+    params_str = paste(sanitized_params, collapse = ", ")
+  )
+}
+
 #' Execute a SELECT query and return results as a tibble
 #'
 #' Uses the global pool object (or provided connection) to execute parameterized
@@ -211,11 +236,7 @@ db_execute_query <- function(sql, params = list(), conn = NULL) {
       return(tibble::as_tibble(data))
     },
     error = function(e) {
-      log_error(
-        "Query execution failed: {e$message} | SQL: {sql} | params: {params_str}",
-        params_str = paste(sanitized_params, collapse = ", "),
-        sql = sql
-      )
+      .db_log_failure("Query", e$message, sql, sanitized_params)
 
       rlang::abort(
         message = paste("Database query failed:", e$message),
@@ -331,11 +352,7 @@ db_execute_statement <- function(sql, params = list(), conn = NULL) {
       return(affected)
     },
     error = function(e) {
-      log_error(
-        "Statement execution failed: {e$message} | SQL: {sql} | params: {params_str}",
-        params_str = paste(sanitized_params, collapse = ", "),
-        sql = sql
-      )
+      .db_log_failure("Statement", e$message, sql, sanitized_params)
 
       rlang::abort(
         message = paste("Database statement failed:", e$message),
@@ -437,7 +454,7 @@ db_with_transaction <- function(code, pool_obj = NULL) {
     },
     error = function(e) {
       # Transaction automatically rolled back by dbWithTransaction
-      log_warn("Transaction rolled back due to error: {e$message}")
+      log_warn("Transaction rolled back due to error: {db_loggable_message(e$message)}")
 
       rlang::abort(
         message = paste("Transaction failed:", e$message),

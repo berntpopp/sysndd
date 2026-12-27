@@ -6,8 +6,8 @@
 # scope. To work regardless of caller environment or working directory, resolve
 # the sibling modules relative to THIS file's own directory.
 # The actual implementations live in:
-#   account-helpers.R, data-helpers.R, entity-helpers.R, response-helpers.R,
-#   response-fields-helpers.R
+#   account-helpers.R, data-helpers.R, observed-annotations.R, entity-helpers.R,
+#   filter-parser.R, filter-apply.R, response-helpers.R, response-fields-helpers.R
 
 if (!exists("random_password", mode = "function") ||
     !exists("generate_filter_expressions", mode = "function") ||
@@ -25,8 +25,9 @@ if (!exists("random_password", mode = "function") ||
       tryCatch(file.path(get_api_dir(), "functions"), error = function(e) "functions")
     }
   })
-  for (.f in c("account-helpers.R", "data-helpers.R", "entity-helpers.R",
-               "response-helpers.R", "response-fields-helpers.R")) {
+  for (.f in c("account-helpers.R", "data-helpers.R", "observed-annotations.R",
+               "entity-helpers.R", "filter-parser.R", "filter-apply.R", "response-helpers.R",
+               "response-fields-helpers.R")) {
     .p <- file.path(.funcs_dir, .f)
     if (file.exists(.p)) source(.p, local = FALSE)
   }

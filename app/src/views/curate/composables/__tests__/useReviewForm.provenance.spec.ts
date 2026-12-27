@@ -45,18 +45,6 @@ const entityApiMocks = vi.hoisted(() => ({
 vi.mock('@/api/review', () => reviewApiMocks);
 vi.mock('@/api/entity', () => entityApiMocks);
 
-vi.mock('@/composables/useFormDraft', () => ({
-  default: vi.fn(() => ({
-    hasDraft: { value: false },
-    lastSavedFormatted: { value: '' },
-    isSaving: { value: false },
-    loadDraft: vi.fn(() => null),
-    clearDraft: vi.fn(),
-    checkForDraft: vi.fn(() => false),
-    scheduleSave: vi.fn(),
-  })),
-}));
-
 import useReviewForm from '../useReviewForm';
 import { primeAuth } from '@/test-utils/primeAuth';
 

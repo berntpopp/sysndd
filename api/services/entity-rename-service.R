@@ -116,9 +116,7 @@ svc_entity_rename_full <- function(rename_data, user_id, pool) {
   )
   duplicate <- svc_entity_check_duplicate(destination, pool)
   if (!is.null(duplicate)) {
-    return(list(status = 409,
-                message = "Conflict. Destination quadruple already exists.",
-                entry = duplicate))
+    return(svc_entity_duplicate_response(duplicate))
   }
 
   # Cheap precondition check, deliberately OUTSIDE the transaction and
@@ -154,6 +152,14 @@ svc_entity_rename_full <- function(rename_data, user_id, pool) {
   tryCatch(
     {
       result <- db_with_transaction(function(txn_conn) {
+        # The rename copies only the live review and status. A draft would stay
+        # behind on the deactivated entity, where nobody works on it any more, so
+        # the Curator decides on it first. Nothing is written yet at this point.
+        drafts <- svc_entity_rename_pending_drafts(old_entity_id, txn_conn)
+        if (length(drafts) > 0L) {
+          return(list(pending = drafts))
+        }
+
         # 0. Read the snapshot we are about to copy forward INSIDE this
         #    transaction, under a row lock (#640). See
         #    svc_entity_rename_load_source() for why reading it beforehand was a
@@ -252,6 +258,16 @@ svc_entity_rename_full <- function(rename_data, user_id, pool) {
         list(entity_id = new_entity_id, review_id = new_review_id, status_id = new_status_id)
       }, pool_obj = pool)
 
+      if (!is.null(result$pending)) {
+        return(list(
+          status = 409,
+          message = paste0(
+            "Conflict. This entity has a pending ", paste(result$pending, collapse = " and a pending "),
+            ". Approve or dismiss it before renaming; the rename would leave it behind."
+          )
+        ))
+      }
+
       logger::log_info(
         "Disease rename completed atomically",
         old_entity_id = old_entity_id,
@@ -269,6 +285,10 @@ svc_entity_rename_full <- function(rename_data, user_id, pool) {
       ))
     },
     db_transaction_error = function(e) {
+      race <- svc_entity_duplicate_race(e, destination, pool)
+      if (!is.null(race)) {
+        return(race)
+      }
       logger::log_error(
         "Rename transaction failed - all changes rolled back",
         old_entity_id = old_entity_id,

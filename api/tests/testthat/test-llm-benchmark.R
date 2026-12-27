@@ -46,9 +46,6 @@ tryCatch({
     if (file.exists("functions/llm-service.R")) {
       source("functions/llm-service.R")
     }
-    if (file.exists("functions/llm-validation.R")) {
-      source("functions/llm-validation.R")
-    }
   })
 }, error = function(e) {
   message("Note: LLM functions not loaded - ", e$message)

@@ -73,46 +73,118 @@ metadata_apply_ontology_auto_fixes <- function(conn, auto_fixes) {
     return(0L)
   }
 
-  auto_fixes_applied <- 0L
-  for (i in seq_len(nrow(auto_fixes))) {
-    fix <- auto_fixes[i, ]
-    DBI::dbExecute(
-      conn,
-      "UPDATE ndd_entity SET disease_ontology_id_version = ? WHERE disease_ontology_id_version = ?",
-      params = unname(list(fix$new_version, fix$old_version))
-    )
-    auto_fixes_applied <- auto_fixes_applied + 1L
-  }
+  # One statement: applied one by one, "A becomes B" and "B becomes C" would move
+  # the entities of A to C.
+  old <- as.character(auto_fixes$old_version)
+  new <- as.character(auto_fixes$new_version)
+  DBI::dbExecute(
+    conn,
+    sprintf(
+      paste(
+        "UPDATE ndd_entity SET disease_ontology_id_version =",
+        "CASE disease_ontology_id_version %s ELSE disease_ontology_id_version END",
+        "WHERE disease_ontology_id_version IN (%s)"
+      ),
+      paste(rep("WHEN ? THEN ?", length(old)), collapse = " "),
+      paste(rep("?", length(old)), collapse = ", ")
+    ),
+    params = as.list(c(rbind(old, new), old))
+  )
 
-  auto_fixes_applied
+  length(old)
 }
 
+#' Disease rows that ndd_entity references but disease_ontology_set lacks
+#' @keywords internal
+metadata_orphaned_disease_versions <- function(conn) {
+  DBI::dbGetQuery(
+    conn,
+    paste(
+      "SELECT DISTINCT e.disease_ontology_id_version FROM ndd_entity e",
+      "LEFT JOIN disease_ontology_set d",
+      "ON d.disease_ontology_id_version = e.disease_ontology_id_version",
+      "WHERE e.disease_ontology_id_version IS NOT NULL",
+      "AND d.disease_ontology_id_version IS NULL"
+    )
+  )$disease_ontology_id_version
+}
+
+#' Replace disease_ontology_set and keep every entity reference intact
+#'
+#' Foreign key checks are off while the table is replaced, so this function
+#' guarantees what the key would: every version id that any entity references
+#' (approved or not) still exists afterwards and still stands for the same gene
+#' and inheritance. Referenced rows that the update no longer has stay in the
+#' table with `is_active = FALSE`.
+#'
+#' @param conn DBI connection without an open transaction.
+#' @param disease_ontology_set_update The new rows.
+#' @param auto_fixes Tibble with old_version and new_version; entities move from
+#'   the old to the new version id.
+#' @return List with auto_fixes_applied and compatibility_rows (rows kept as
+#'   inactive).
+#' @export
 refresh_disease_ontology_set <- function(conn,
                                          disease_ontology_set_update,
                                          auto_fixes = tibble::tibble(
                                            old_version = character(0),
                                            new_version = character(0)
-                                         ),
-                                         compatibility_rows = tibble::tibble()) {
+                                         )) {
   metadata_with_foreign_key_checks_disabled(conn, function() {
     DBI::dbWithTransaction(conn, {
-      DBI::dbExecute(conn, "DELETE FROM disease_ontology_set")
+      # The locking reads make entities created meanwhile wait for the new set.
+      current <- DBI::dbGetQuery(conn, "SELECT * FROM disease_ontology_set FOR UPDATE")
+      referenced <- DBI::dbGetQuery(
+        conn, "SELECT disease_ontology_id_version FROM ndd_entity FOR SHARE"
+      )$disease_ontology_id_version
+      orphaned_before <- metadata_orphaned_disease_versions(conn)
+      current <- current[
+        current$disease_ontology_id_version %in% setdiff(referenced, auto_fixes$old_version), ,
+        drop = FALSE
+      ]
 
+      position <- match(
+        current$disease_ontology_id_version,
+        disease_ontology_set_update$disease_ontology_id_version
+      )
+      repurposed <- !is.na(position) & !ontology_same_meaning(
+        current$hgnc_id, current$hpo_mode_of_inheritance_term,
+        disease_ontology_set_update$hgnc_id[position],
+        disease_ontology_set_update$hpo_mode_of_inheritance_term[position]
+      )
+      if (any(repurposed)) {
+        stop(sprintf(
+          paste(
+            "Ontology refresh refused: %d version id(s) used by entities would stand for another",
+            "gene or inheritance (%s). Nothing was replaced; run the ontology update again."
+          ),
+          sum(repurposed),
+          paste(head(current$disease_ontology_id_version[repurposed], 5), collapse = ", ")
+        ), call. = FALSE)
+      }
+      retained <- current[is.na(position), , drop = FALSE]
+
+      DBI::dbExecute(conn, "DELETE FROM disease_ontology_set")
       if (nrow(disease_ontology_set_update) > 0) {
         DBI::dbAppendTable(conn, "disease_ontology_set", disease_ontology_set_update)
       }
-
-      compat_count <- 0L
-      if (nrow(compatibility_rows) > 0) {
-        DBI::dbAppendTable(conn, "disease_ontology_set", compatibility_rows)
-        compat_count <- nrow(compatibility_rows)
+      if (nrow(retained) > 0) {
+        retained$is_active <- FALSE
+        DBI::dbAppendTable(conn, "disease_ontology_set", retained)
       }
-
       auto_fixes_applied <- metadata_apply_ontology_auto_fixes(conn, auto_fixes)
+
+      orphaned <- setdiff(metadata_orphaned_disease_versions(conn), orphaned_before)
+      if (length(orphaned) > 0) {
+        stop(sprintf(
+          "Ontology refresh refused: entities would lose their disease (%s). Nothing was replaced.",
+          paste(head(orphaned, 5), collapse = ", ")
+        ), call. = FALSE)
+      }
 
       list(
         auto_fixes_applied = auto_fixes_applied,
-        compatibility_rows = compat_count
+        compatibility_rows = nrow(retained)
       )
     })
   })

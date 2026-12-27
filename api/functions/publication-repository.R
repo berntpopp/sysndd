@@ -4,11 +4,9 @@
 # Publications connect reviews to literature references.
 #
 # Key responsibilities:
-# - Find publication records by ID(s)
 # - Validate publication IDs against allowed list
 # - Connect publications to reviews with type classification
 # - Replace all publications for a review (atomic operation)
-# - Find publications with review/entity context
 #
 # Dependencies: db-helpers.R (db_execute_query, db_execute_statement, db_with_transaction)
 
@@ -17,65 +15,6 @@ library(dplyr)
 library(tibble)
 library(rlang)
 library(logger)
-
-#' Find a single publication by ID
-#'
-#' @param publication_id Integer publication ID
-#'
-#' @return Tibble with publication record (0 rows if not found)
-#'
-#' @examples
-#' \dontrun{
-#' pub <- publication_find_by_id(123)
-#' }
-#'
-#' @export
-publication_find_by_id <- function(publication_id) {
-  db_execute_query(
-    "SELECT publication_id, pmid, title, publication_year
-     FROM publication
-     WHERE publication_id = ?",
-    list(publication_id)
-  )
-}
-
-#' Find multiple publications by IDs
-#'
-#' @param publication_ids Vector of publication IDs
-#'
-#' @return Tibble with publication records (0 rows if none found)
-#'
-#' @details
-#' - Handles empty input by returning empty tibble with correct columns
-#' - Uses parameterized IN clause for multiple IDs
-#'
-#' @examples
-#' \dontrun{
-#' pubs <- publication_find_by_ids(c(123, 124, 125))
-#' }
-#'
-#' @export
-publication_find_by_ids <- function(publication_ids) {
-  # Handle empty input
-  if (length(publication_ids) == 0) {
-    return(tibble::tibble(
-      publication_id = integer(),
-      pmid = character(),
-      title = character(),
-      publication_year = integer()
-    ))
-  }
-
-  # Generate placeholders for IN clause
-  placeholders <- paste(rep("?", length(publication_ids)), collapse = ", ")
-
-  db_execute_query(
-    paste0("SELECT publication_id, pmid, title, publication_year
-            FROM publication
-            WHERE publication_id IN (", placeholders, ")"),
-    as.list(publication_ids)
-  )
-}
 
 #' Validate that publication IDs exist in the database
 #'
@@ -300,41 +239,4 @@ publication_replace_for_review <- function(review_id, entity_id, publications, c
   }
 
   return(nrow(publications_submission))
-}
-
-#' Find publications with review and entity context
-#'
-#' @param publication_ids Vector of publication IDs
-#'
-#' @return Tibble with publication data joined with review and entity context
-#'
-#' @details
-#' Joins publication table with ndd_review_publication_join and ndd_entity_review
-#' to provide full context for where publications are used.
-#'
-#' @examples
-#' \dontrun{
-#' pubs_with_context <- publication_find_with_context(c(123, 124))
-#' }
-#'
-#' @export
-publication_find_with_context <- function(publication_ids) {
-  # Handle empty input
-  if (length(publication_ids) == 0) {
-    return(tibble::tibble())
-  }
-
-  # Generate placeholders for IN clause
-  placeholders <- paste(rep("?", length(publication_ids)), collapse = ", ")
-
-  db_execute_query(
-    paste0("SELECT p.publication_id, p.pmid, p.title, p.publication_year,
-                   rpj.review_id, rpj.entity_id, rpj.publication_type,
-                   er.synopsis
-            FROM publication p
-            LEFT JOIN ndd_review_publication_join rpj ON p.publication_id = rpj.publication_id
-            LEFT JOIN ndd_entity_review er ON rpj.review_id = er.review_id
-            WHERE p.publication_id IN (", placeholders, ")"),
-    as.list(publication_ids)
-  )
 }

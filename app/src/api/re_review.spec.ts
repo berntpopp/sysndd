@@ -17,15 +17,11 @@ import {
   unassignReReviewBatch,
   getAssignmentTable,
   listAvailableReReviewEntities,
-  createReReviewBatch,
-  previewReReviewBatch,
   reassignReReviewBatch,
-  archiveReReviewBatch,
   assignReReviewEntities,
   recalculateReReviewBatch,
   type AssignBatchResponse,
   type AssignmentRow,
-  type BatchServiceResponse,
 } from './re_review';
 import { isApiError } from './client';
 import { server } from '@/test-utils/mocks/server';
@@ -229,6 +225,7 @@ describe('api/re_review — getAssignmentTable', () => {
         user_id: 7,
         user_name: 'pw_curator',
         re_review_batch: 5,
+        batch_name: 'Spring check',
         re_review_review_saved: 0,
         re_review_status_saved: 0,
         re_review_submitted: 0,
@@ -267,38 +264,6 @@ describe('api/re_review — listAvailableReReviewEntities', () => {
   });
 });
 
-describe('api/re_review — createReReviewBatch', () => {
-  it('POSTs the criteria body', async () => {
-    let receivedBody: unknown = null;
-    const ok: BatchServiceResponse = {
-      status: 200,
-      message: 'OK',
-      entry: { batch_id: 5 },
-    };
-    server.use(
-      http.post('/api/re_review/batch/create', async ({ request }) => {
-        receivedBody = await request.json();
-        return HttpResponse.json(ok);
-      })
-    );
-
-    await createReReviewBatch({ batch_size: 10, gene_list: [1, 2, 3] });
-    expect((receivedBody as { batch_size?: number }).batch_size).toBe(10);
-  });
-});
-
-describe('api/re_review — previewReReviewBatch', () => {
-  it('POSTs the criteria body', async () => {
-    server.use(
-      http.post('/api/re_review/batch/preview', () =>
-        HttpResponse.json({ status: 200, entry: { entities: [] } })
-      )
-    );
-    const result = await previewReReviewBatch({});
-    expect(result.status).toBe(200);
-  });
-});
-
 describe('api/re_review — reassignReReviewBatch', () => {
   it('forwards both query params', async () => {
     let observedQuery: URLSearchParams | null = null;
@@ -313,21 +278,6 @@ describe('api/re_review — reassignReReviewBatch', () => {
     const q = observedQuery as unknown as URLSearchParams;
     expect(q.get('re_review_batch')).toBe('5');
     expect(q.get('user_id')).toBe('7');
-  });
-});
-
-describe('api/re_review — archiveReReviewBatch', () => {
-  it('forwards re_review_batch query param', async () => {
-    let observedQuery: URLSearchParams | null = null;
-    server.use(
-      http.put('/api/re_review/batch/archive', ({ request }) => {
-        observedQuery = new URL(request.url).searchParams;
-        return HttpResponse.json({ status: 200 });
-      })
-    );
-
-    await archiveReReviewBatch({ re_review_batch: 5 });
-    expect((observedQuery as unknown as URLSearchParams).get('re_review_batch')).toBe('5');
   });
 });
 

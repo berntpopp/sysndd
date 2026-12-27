@@ -18,6 +18,7 @@ source_api_file("functions/analysis-snapshot-coherence.R", local = FALSE)
 # analysis_snapshot_functional_applied_params() unguarded. Sourced BEFORE the
 # builder, mirroring bootstrap/load_modules.R.
 source_api_file("functions/analysis-snapshot-provenance-generator.R", local = FALSE)
+source_api_file("functions/analysis-snapshot-rows.R", local = FALSE)
 source_api_file("functions/analysis-snapshot-builder.R", local = FALSE)
 # #512 reproducibility bundle: the builder attaches one on every cluster layer.
 source_api_file("functions/analysis-reproducibility.R", local = FALSE)

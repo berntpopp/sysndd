@@ -140,22 +140,15 @@ export default {
       },
       search: [],
       loading: true,
+      left: false,
     };
   },
-  mounted() {
+  // App.vue keys the page by its path, so every search term gets a new instance.
+  created() {
     this.loadSearchInfo();
   },
-  created() {
-    // watch the params of the route to fetch the data again
-    this.$watch(
-      () => this.$route.params,
-      () => {
-        this.loadSearchInfo();
-      },
-      // fetch the data when the view is created and the data is
-      // already being observed
-      { immediate: true }
-    );
+  beforeUnmount() {
+    this.left = true;
   },
   methods: {
     async loadSearchInfo() {
@@ -165,8 +158,11 @@ export default {
           helper: false,
         });
 
+        // The user went on in the meantime: do not redirect them back to a result.
+        if (this.left) return;
         this.search = data;
       } catch (e) {
+        if (this.left) return;
         this.makeToast(e, 'Error', 'danger');
       }
 

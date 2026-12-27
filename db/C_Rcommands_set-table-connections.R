@@ -388,8 +388,8 @@ dbClearResult(rs)
 rs <- dbSendQuery(sysndd_db, "CREATE OR REPLACE VIEW `ndd_database_comparison_view` AS
     SELECT hgnc_id, disease_ontology_id_version as disease_ontology_id, hpo_mode_of_inheritance_term as inheritance, category, '1' as pathogenicity_mode, 'SysNDD' as `list`, 'current' as version FROM `sysndd_db`.`ndd_entity`
     JOIN `sysndd_db`.`ndd_entity_status_approved_view` ON `sysndd_db`.`ndd_entity`.`entity_id` = `sysndd_db`.`ndd_entity_status_approved_view`.`entity_id`
-    JOIN `sysndd_db`.`ndd_entity_status_categories_list` ON `sysndd_db`.`ndd_entity_status_approved_view`.`category_id` = `sysndd_db`.`ndd_entity_status_categories_list`.`category_id`
-  UNION
+    JOIN `sysndd_db`.`ndd_entity_status_categories_list` ON `sysndd_db`.`ndd_entity_status_approved_view`.`category_id` = `sysndd_db`.`ndd_entity_status_categories_list`.`category_id` WHERE `sysndd_db`.`ndd_entity`.`is_active` = 1 AND `sysndd_db`.`ndd_entity`.`ndd_phenotype` = 1
+  UNION ALL
     SELECT hgnc_id, disease_ontology_id, inheritance, category, pathogenicity_mode, `list`, version FROM sysndd_db.ndd_database_comparison;")
 dbClearResult(rs)
 
@@ -701,7 +701,7 @@ rs <- dbSendQuery(sysndd_db, "CREATE OR REPLACE VIEW `sysndd_db`.`ndd_review_var
         JOIN `variation_ontology_list`
           ON (`ndd_review_variation_ontology_connect`.`vario_id` = `variation_ontology_list`.`vario_id`))
         JOIN `ndd_entity_review` 
-          ON (`ndd_review_variation_ontology_connect`.`review_id` = `ndd_entity_review`.`review_id`))
+          ON (`ndd_review_variation_ontology_connect`.`review_id` = `ndd_entity_review`.`review_id` AND `ndd_review_variation_ontology_connect`.`entity_id` = `ndd_entity_review`.`entity_id`))
     WHERE
         (`ndd_review_variation_ontology_connect`.`is_active` = 1
          AND `ndd_entity_review`.`is_primary` = 1

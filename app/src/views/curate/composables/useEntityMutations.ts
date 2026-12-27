@@ -119,39 +119,47 @@ export function useEntityMutations(options: UseEntityMutationsOptions = {}) {
     }
   }
 
-  async function submitReview(args: SubmitReviewArgs): Promise<void> {
-    submitting.value = 'review';
+  /**
+   * Creates the review row. Leaves `submitting` and all messages to the caller,
+   * so the combined status-and-review flow can report both parts itself.
+   */
+  async function postReview(args: SubmitReviewArgs) {
     const additional_clean = args.select_additional_references.map((s) => s.replace(/\s+/g, ''));
     const gene_reviews_clean = args.select_gene_reviews.map((s) => s.replace(/\s+/g, ''));
-    const replace_literature = new Literature(additional_clean, gene_reviews_clean);
 
     // The curation tag is "<modifier_id>-<ontology_CURIE>", and the CURIE half
     // may itself contain a hyphen. `split('-')[1]` returned only the segment
     // between the first two hyphens, silently submitting a truncated id (#611);
     // splitOntologyTag() splits on the FIRST separator only.
-    const replace_phenotype = args.select_phenotype.map((item) => {
-      const { modifierId, ontologyId } = splitOntologyTag(item);
-      return new Phenotype(ontologyId, modifierId);
-    });
-    const replace_variation = args.select_variation.map((item) => {
-      const { modifierId, ontologyId } = splitOntologyTag(item);
-      return new Variation(ontologyId, modifierId, args.provenance_action_for?.(item));
-    });
+    // The payload is a copy: a failed request must leave the form as it was.
+    const review_json = {
+      ...args.review_info,
+      literature: new Literature(additional_clean, gene_reviews_clean),
+      phenotypes: args.select_phenotype.map((item) => {
+        const { modifierId, ontologyId } = splitOntologyTag(item);
+        return new Phenotype(ontologyId, modifierId);
+      }),
+      variation_ontology: args.select_variation.map((item) => {
+        const { modifierId, ontologyId } = splitOntologyTag(item);
+        return new Variation(ontologyId, modifierId, args.provenance_action_for?.(item));
+      }),
+    };
 
-    args.review_info.literature = replace_literature;
-    args.review_info.phenotypes = replace_phenotype;
-    args.review_info.variation_ontology = replace_variation;
+    // direct_approval is appended as a query param so the wire shape stays
+    // `POST /api/review/create` (the spec pins this path). The server
+    // re-validates Curator role before approving — the flag is never trusted
+    // on its own.
+    return apiClient.raw.post(
+      `${apiBase}/api/review/create`,
+      { review_json },
+      args.direct_approval ? { params: { direct_approval: true } } : undefined
+    );
+  }
 
+  async function submitReview(args: SubmitReviewArgs): Promise<void> {
+    submitting.value = 'review';
     try {
-      // direct_approval is appended as a query param so the wire shape stays
-      // `POST /api/review/create` (the spec pins this path). The server
-      // re-validates Curator role before approving — the flag is never trusted
-      // on its own.
-      const response = await apiClient.raw.post(
-        `${apiBase}/api/review/create`,
-        { review_json: args.review_info },
-        args.direct_approval ? { params: { direct_approval: true } } : undefined
-      );
+      const response = await postReview(args);
       onToast?.(
         `The new review for this entity has been submitted (status ${response.status} (${response.statusText})).`,
         'Success',
@@ -172,5 +180,5 @@ export function useEntityMutations(options: UseEntityMutationsOptions = {}) {
     submitting.value = state;
   }
 
-  return { submitting, rename, deactivate, submitReview, setSubmittingState };
+  return { submitting, rename, deactivate, postReview, submitReview, setSubmittingState };
 }

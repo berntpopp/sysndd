@@ -13,13 +13,13 @@
  * refs (items, totalRows, currentPage, currentItemID, perPage, sortBy, sort,
  * filter_string, filterOn, downloading, loading, isBusy) and two computed
  * properties (sortDesc, sortColumn, removeFiltersButton*). The consumer is
- * expected to wire mutations to a fetch externally (see useTableMethods).
+ * expected to wire mutations to a fetch externally (see useCursorTableState).
  *
  * Scope per plan §3 C11: "sort, filter, pagination state transitions". Since
  * the composable contains no list-route fetch of its own, MSW handlers are
  * not required for these specs — the assertions are against the returned
  * refs and their derived computed properties. The network-assertion side of
- * the plan is covered by `useTableMethods.spec.ts`, where the callback
+ * the plan is covered by `useCursorTable.spec.ts`, where the callback
  * contract is exercised.
  *
  * Key learnings:
@@ -333,7 +333,7 @@ describe('useTableData', () => {
 
       expect(state.perPage.value).toBe(50);
       // Pagination pointers are independent refs; changing perPage does not
-      // reset them (that's useTableMethods.handlePerPageChange's job).
+      // reset them (that's useCursorTableState.handlePerPageChange's job).
       expect(state.currentItemID.value).toBe(0);
     });
 

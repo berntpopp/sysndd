@@ -109,3 +109,12 @@ export function authRequestConfig(): {
     withCredentials: true,
   };
 }
+
+/** What to do about entities that an ontology update reported as inconsistent. */
+export function conflictMessage(count: number): string {
+  return (
+    `${count} entit${count === 1 ? 'y has' : 'ies have'} another gene or inheritance than the ` +
+    'disease version they use. Nothing was changed; the administrator documentation describes ' +
+    'how to list and correct them.'
+  );
+}

@@ -4,7 +4,8 @@ const routes = [
   {
     name: 'curation comparisons',
     path: '/CurationComparisons/Table',
-    maxMobileRowHeight: 155,
+    // Two columns of chips, one chip for each of the eight sources.
+    maxMobileRowHeight: 220,
   },
   {
     name: 'entities',

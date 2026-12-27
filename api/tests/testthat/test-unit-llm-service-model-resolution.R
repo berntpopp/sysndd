@@ -41,12 +41,11 @@ tryCatch(
     # re-source its split modules (and so get_default_gemini_model is genuine).
     suppressMessages(source("functions/llm-model-config.R", local = FALSE))
 
-    # Stub DB/validation/generation dependencies so llm-service.R's guarded
+    # Stub DB/generation dependencies so llm-service.R's guarded
     # source() calls are skipped and no real DB or Gemini call happens.
     register_test_stub("generate_cluster_hash", function(identifiers, cluster_type = "functional") {
       "deadbeefcafef00d"
     })
-    register_test_stub("validate_summary_entities", function(...) list(is_valid = TRUE, errors = character(0)))
     register_test_stub("get_cached_summary", function(...) NULL)
     register_test_stub("save_summary_to_cache", function(...) 1L)
     register_test_stub("log_generation_attempt", function(...) invisible(NULL))
@@ -63,8 +62,7 @@ tryCatch(
       .captured_model_env$model <- model
       list(
         success = TRUE,
-        summary = list(model_name = model),
-        validation = list(is_valid = TRUE)
+        summary = list(model_name = model)
       )
     }
     register_test_stub("generate_cluster_summary", capture_generate_cluster_summary)

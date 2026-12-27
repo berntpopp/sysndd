@@ -9,12 +9,12 @@
  * - Interface Segregation: Exposes only necessary methods
  */
 
-import { ref, reactive, computed, watch } from 'vue';
+import { ref, reactive, computed } from 'vue';
 import Status from '@/assets/js/classes/submission/submissionStatus';
-import useFormDraft from '@/composables/useFormDraft';
 import { createFormLoadOwner, isAbortError } from './formLoadOwnership';
-import { getStatusById, createStatus, updateStatus } from '@/api/status';
+import { getStatusById, createStatus, updateStatus, type StatusMutationParams } from '@/api/status';
 import { getEntityStatus } from '@/api/entity';
+import { savedEntryId } from '@/api/savedEntry';
 
 /** Free text from an R endpoint that may send a missing value as null or the string "NA". */
 export const formText = (value: string | null | undefined): string =>
@@ -61,7 +61,7 @@ const validationRules = {
 /**
  * Main composable for status form management
  */
-export default function useStatusForm(entityId?: string | number) {
+export default function useStatusForm() {
   // Loading state
   const loading = ref(false);
   const loadOwner = createFormLoadOwner();
@@ -92,31 +92,6 @@ export default function useStatusForm(entityId?: string | number) {
   const touched = reactive<Record<string, boolean>>({
     category_id: false,
   });
-
-  // Draft persistence
-  const draftKey = entityId ? `status-form-${entityId}` : 'status-form-new';
-  const formDraft = useFormDraft<StatusFormData>(draftKey);
-  const {
-    hasDraft,
-    lastSavedFormatted,
-    isSaving,
-    loadDraft,
-    clearDraft,
-    checkForDraft,
-    scheduleSave,
-  } = formDraft;
-
-  // Watch for form changes and auto-save drafts
-  watch(
-    () => ({ ...formData }),
-    (newData) => {
-      // Only schedule save if form has meaningful content
-      if (newData.category_id !== null || newData.comment) {
-        scheduleSave(newData);
-      }
-    },
-    { deep: true }
-  );
 
   /**
    * Mark a field as touched (for validation display)
@@ -253,12 +228,18 @@ export default function useStatusForm(entityId?: string | number) {
    * @param directApproval Curator+ only. Forwards `?direct_approval=true` so
    *   the freshly written status is approved in the same request. The server
    *   re-checks the role; a non-Curator flag is rejected with 403.
+   * @param reReviewEntityId  The re-review row the save belongs to.
+   * @returns the id of the status that now holds the change, or `null` when the
+   *   response does not name one. An update of an approved status comes back
+   *   with a NEW id: the approved one stays published until the change is
+   *   approved.
    */
   const submitForm = async (
     isUpdate: boolean,
     reReview: boolean,
-    directApproval = false
-  ): Promise<void> => {
+    directApproval = false,
+    reReviewEntityId?: number
+  ): Promise<number | null> => {
     // Touch all fields to show validation errors
     touchField('category_id');
 
@@ -292,19 +273,16 @@ export default function useStatusForm(entityId?: string | number) {
     const body = {
       status_json: statusObj as unknown as Parameters<typeof createStatus>[0]['status_json'],
     };
-    const params: { re_review?: true; direct_approval?: true } = {};
+    const params: StatusMutationParams = {};
     if (reReview) params.re_review = true;
     if (directApproval) params.direct_approval = true;
+    if (reReviewEntityId != null) params.re_review_entity_id = reReviewEntityId;
 
     try {
-      if (isUpdate) {
-        await updateStatus(body, params);
-      } else {
-        await createStatus(body, params);
-      }
-
-      // Clear draft on successful submission
-      clearDraft();
+      const response = isUpdate
+        ? await updateStatus(body, params)
+        : await createStatus(body, params);
+      return savedEntryId(response, 'status_id');
     } catch (error) {
       console.error('Failed to submit status:', error);
       throw error;
@@ -336,18 +314,6 @@ export default function useStatusForm(entityId?: string | number) {
     });
   };
 
-  /**
-   * Restore form data from draft
-   */
-  const restoreFromDraft = (): boolean => {
-    const draft = loadDraft();
-    if (draft) {
-      Object.assign(formData, draft);
-      return true;
-    }
-    return false;
-  };
-
   return {
     // State
     formData,
@@ -370,13 +336,5 @@ export default function useStatusForm(entityId?: string | number) {
 
     // Form management
     resetForm,
-
-    // Draft persistence
-    hasDraft,
-    lastSavedFormatted,
-    isSaving,
-    checkForDraft,
-    restoreFromDraft,
-    clearDraft,
   };
 }

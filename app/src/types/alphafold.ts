@@ -104,7 +104,8 @@ export type AcmgClassification = keyof typeof ACMG_COLORS;
  * - Low (50-70): Yellow (#ffdb13)
  * - Very Low (<50): Orange (#ff7d45)
  *
- * NGL Viewer's 'bfactor' colorScheme auto-maps B-factor values to this gradient.
+ * The 3D viewer paints its representations with these bands through
+ * `composables/plddtColorScheme.ts`.
  */
 export const PLDDT_LEGEND = [
   { label: 'Very High (>90)', color: '#0053d6', min: 90, max: 100 },

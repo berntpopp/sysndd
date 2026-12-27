@@ -14,8 +14,7 @@
 
 #' Columns the re-review submit endpoint is permitted to write.
 #' The frontend submit action sends only `re_review_submitted`; the save-flags
-#' and review/status IDs are written by review_update_re_review_status() /
-#' status_update_re_review_status(), NOT here. Restricting to this single column
+#' and review/status IDs are written by re_review_link_saved_row(), NOT here. Restricting to this single column
 #' blocks SQL-identifier injection AND self-approval mass-assignment (#2, Codex).
 re_review_submit_allowed_fields <- function() {
   c("re_review_submitted")

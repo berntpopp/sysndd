@@ -24,7 +24,7 @@
 // general Plumber-array gotcha — see AGENTS.md). That defensive unwrap is
 // preserved unchanged in `extractUserRows`.
 
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch, type Ref } from 'vue';
 import {
   approveUser as apiApproveUser,
   changeUserRole as apiChangeUserRole,
@@ -32,6 +32,8 @@ import {
   getUserTable,
 } from '@/api/user';
 import type { UserTableRow } from '@/api/user';
+import { unwrapScalar } from '@/utils/apiUtils';
+import { approvalMailWarning, mailFailed } from '@/utils/mailNotice';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -133,6 +135,7 @@ export function useUserApprovalQueue(options: UseUserApprovalQueueOptions = {}) 
   const showReviewModal = ref(false);
   const showApproveModal = ref(false);
   const showRejectModal = ref(false);
+  const isDeciding = ref(false);
   const currentPage = ref(1);
   const perPage = ref(10);
   const pageOptions = PAGE_OPTIONS;
@@ -253,51 +256,72 @@ export function useUserApprovalQueue(options: UseUserApprovalQueueOptions = {}) 
     });
   }
 
-  async function handleUserApproval(userId: number, approved: boolean): Promise<void> {
+  /** Resolves true when the decision was saved; a failure is reported here. */
+  async function handleUserApproval(userId: number, approved: boolean): Promise<boolean> {
+    let result;
     try {
-      await apiApproveUser(userId, { status_approval: approved });
-      const message = approved ? 'User approved successfully.' : 'User application rejected.';
-      onToast?.(message, 'Success', approved ? 'success' : 'info');
-      onAnnounce?.(message);
-      // Fire-and-forget the reload to preserve the pre-refactor behavior: the
-      // approval modal closes immediately rather than waiting for the table
-      // reload to resolve. `void` marks the intentional floating promise.
-      void loadUserTableData();
+      result = await apiApproveUser(userId, { status_approval: approved });
     } catch (e) {
       onToast?.(e, 'Error', 'danger');
       onAnnounce?.('Error approving user', 'assertive');
+      return false;
     }
+    if (mailFailed(result)) {
+      const message = approvalMailWarning([unwrapScalar(result.user_name) ?? 'the user']);
+      onToast?.(message, 'Approved, but email not sent', 'warning', false);
+      onAnnounce?.(message, 'assertive');
+    } else {
+      const message = approved ? 'User approved successfully.' : 'User application rejected.';
+      onToast?.(message, 'Success', approved ? 'success' : 'info');
+      onAnnounce?.(message);
+    }
+    // The modal closes at once instead of waiting for the table reload.
+    void loadUserTableData();
+    return true;
   }
 
-  async function handleUserChangeRole(userId: number, userRole: string): Promise<void> {
+  /** Resolves true when the role was saved; a failure is reported here. */
+  async function handleUserChangeRole(userId: number, userRole: string): Promise<boolean> {
     try {
       await apiChangeUserRole(userId, { role_assigned: userRole });
+      return true;
     } catch (e) {
       onToast?.(e, 'Error', 'danger');
+      return false;
     }
   }
 
-  async function confirmApprove(): Promise<void> {
-    await handleUserApproval(selectedUser.value.user_id as number, true);
-    showApproveModal.value = false;
+  /**
+   * Runs one decision for the user the dialog was opened for. The dialog closes
+   * only after the decision was saved, and a second click is ignored meanwhile.
+   */
+  async function decide(
+    dialog: Ref<boolean>,
+    action: (user: Partial<UserTableRow>, userId: number) => Promise<boolean>
+  ): Promise<void> {
+    const user = { ...selectedUser.value };
+    if (isDeciding.value || user.user_id == null) return;
+    isDeciding.value = true;
+    try {
+      if (await action(user, user.user_id)) dialog.value = false;
+    } finally {
+      isDeciding.value = false;
+    }
   }
+
+  const confirmApprove = () =>
+    decide(showApproveModal, (_user, id) => handleUserApproval(id, true));
+  const confirmReject = () => decide(showRejectModal, (_user, id) => handleUserApproval(id, false));
 
   // Role assignment MUST be persisted before the approval call: approving
   // sends the welcome email against the user's then-current role, so a
-  // change_role call landing after approval would race that email. Keep
-  // this ordering unchanged.
-  async function handleApproveWithChanges(): Promise<void> {
-    if (selectedUser.value.user_role) {
-      await handleUserChangeRole(selectedUser.value.user_id as number, selectedUser.value.user_role);
-    }
-    await handleUserApproval(selectedUser.value.user_id as number, true);
-    showReviewModal.value = false;
-  }
-
-  async function confirmReject(): Promise<void> {
-    await handleUserApproval(selectedUser.value.user_id as number, false);
-    showRejectModal.value = false;
-  }
+  // change_role call landing after approval would race that email. When the
+  // role could not be saved, the user is not approved with the wrong one.
+  const handleApproveWithChanges = () =>
+    decide(showReviewModal, async (user, id) => {
+      if (user.user_role && !(await handleUserChangeRole(id, user.user_role))) return false;
+      return handleUserApproval(id, true);
+    });
 
   return {
     // static table config + pure display formatters (no reactive state)
@@ -314,6 +338,7 @@ export function useUserApprovalQueue(options: UseUserApprovalQueueOptions = {}) 
     showReviewModal,
     showApproveModal,
     showRejectModal,
+    isDeciding,
     currentPage,
     perPage,
     pageOptions,

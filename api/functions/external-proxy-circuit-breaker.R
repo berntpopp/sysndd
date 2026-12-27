@@ -61,6 +61,7 @@ external_proxy_cb_is_open <- function(source, now = Sys.time()) {
   if (identical(cb$state, "OPEN")) {
     if (elapsed >= cfg$cooldown_seconds) {
       cb$state <- "HALF-OPEN"
+      cb$probe_started_at <- now
       .external_proxy_cb_env[[src_key]] <- cb
       return(FALSE)
     }
@@ -68,6 +69,13 @@ external_proxy_cb_is_open <- function(source, now = Sys.time()) {
   }
 
   if (identical(cb$state, "HALF-OPEN")) {
+    # A probe that never reported back must not block the source forever.
+    probe_age <- as.numeric(difftime(now, cb$probe_started_at %||% cb$last_failure_time, units = "secs"))
+    if (probe_age >= cfg$cooldown_seconds) {
+      cb$probe_started_at <- now
+      .external_proxy_cb_env[[src_key]] <- cb
+      return(FALSE)
+    }
     return(TRUE)
   }
 
@@ -122,6 +130,10 @@ external_proxy_cb_record_failure <- function(source, status = 503L, message = NU
     (!is.null(message) && grepl("timeout|timed out|refused|reset|unavailable", message, ignore.case = TRUE))
 
   if (!should_count) {
+    # The upstream answered, so a recovery probe has served its purpose.
+    if (identical(.external_proxy_cb_env[[src_key]]$state, "HALF-OPEN")) {
+      external_proxy_cb_record_success(source, now = now)
+    }
     return(invisible(NULL))
   }
 
@@ -219,6 +231,71 @@ external_proxy_cb_reset <- function(source = NULL) {
     if (exists(src_key, envir = .external_proxy_cb_env)) {
       rm(list = src_key, envir = .external_proxy_cb_env)
     }
+  }
+  invisible(NULL)
+}
+
+# Sources whose breaker is held by a call further up the stack. Plumber and the
+# worker handle one call at a time per process.
+.external_proxy_cb_active <- new.env(parent = emptyenv())
+
+#' Run an upstream call under the circuit breaker of `source`
+#'
+#' The outermost call for a source owns the breaker: it checks the state once
+#' and records one outcome. Calls nested inside it for the same source run
+#' unguarded, so that a recovery probe is not blocked by its own inner requests
+#' and one failed operation is not counted twice.
+#'
+#' @param source Upstream source name (NULL runs `fn` unguarded).
+#' @param fn Zero-argument function returning a fetcher result
+#'   (`list(error = TRUE, status, message)` marks a failure).
+#' @return The result of `fn()`, or `external_proxy_cb_error()` if the breaker
+#'   is open.
+external_proxy_cb_run <- function(source, fn) {
+  if (is.null(source) || !nzchar(source)) {
+    return(fn())
+  }
+  src_key <- tolower(as.character(source)[[1]])
+  if (isTRUE(.external_proxy_cb_active[[src_key]])) {
+    return(fn())
+  }
+  if (external_proxy_cb_is_open(source)) {
+    return(external_proxy_cb_error(source))
+  }
+
+  .external_proxy_cb_active[[src_key]] <- TRUE
+  completed <- FALSE
+  on.exit({
+    rm(list = src_key, envir = .external_proxy_cb_active)
+    if (!completed) {
+      external_proxy_cb_record_failure(source, message = "call raised an error")
+    }
+  }, add = TRUE)
+
+  result <- fn()
+  completed <- TRUE
+  if (is.list(result) && isTRUE(result$error)) {
+    if (isTRUE(result$circuit_breaker_open) || isTRUE(result$request_budget_exceeded)) {
+      # This source was never contacted: another source or the request budget
+      # stopped the call. Hand a used-up recovery probe back.
+      external_proxy_cb_release_probe(source)
+    } else {
+      external_proxy_cb_record_failure(source, status = result$status %||% 503L, message = result$message)
+    }
+  } else {
+    external_proxy_cb_record_success(source)
+  }
+  result
+}
+
+#' Return a HALF-OPEN breaker to OPEN without a new failure or cooldown
+#' @keywords internal
+external_proxy_cb_release_probe <- function(source) {
+  src_key <- tolower(as.character(source)[[1]])
+  cb <- .external_proxy_cb_env[[src_key]]
+  if (identical(cb$state, "HALF-OPEN")) {
+    cb$state <- "OPEN"
+    .external_proxy_cb_env[[src_key]] <- cb
   }
   invisible(NULL)
 }

@@ -110,7 +110,7 @@ describe('useReviewActions', () => {
 
       const onError = vi.fn();
       const a = useReviewActions({ onError });
-      await a.submitReReviewEntity(701);
+      await expect(a.submitReReviewEntity(701)).resolves.toBe(false);
       await flushPromises();
 
       expect(onError).toHaveBeenCalledWith(err);
@@ -119,23 +119,37 @@ describe('useReviewActions', () => {
   });
 
   describe('approveEntity', () => {
-    it('PUTs `/api/re_review/approve/:id` with status_ok + review_ok params', async () => {
+    // The endpoint reads a missing flag as "leave this item alone", so an item
+    // that was not chosen must not be sent at all, not even as false.
+    it.each([
+      [{ status_ok: true, review_ok: false }, { status_ok: true }],
+      [{ status_ok: false, review_ok: true }, { review_ok: true }],
+      [
+        { status_ok: true, review_ok: true },
+        { status_ok: true, review_ok: true },
+      ],
+    ])('for %o PUTs `/api/re_review/approve/:id` with only %o', async (decision, params) => {
       const axios = await getAxiosMock();
       axios.put.mockResolvedValueOnce({ data: { message: 'ok' } });
 
       const a = useReviewActions();
-      await a.approveEntity(701, { status_ok: true, review_ok: false });
+      await expect(a.approveEntity(701, decision)).resolves.toBe(true);
       await flushPromises();
 
       const call = axios.put.mock.calls.find(
         (c) => (c[0] as string) === '/api/re_review/approve/701'
       );
       expect(call).toBeDefined();
-      const config = (
-        call as [string, unknown, { params?: { status_ok?: boolean; review_ok?: boolean } }]
-      )[2];
-      expect(config?.params?.status_ok).toBe(true);
-      expect(config?.params?.review_ok).toBe(false);
+      expect((call as [string, unknown, { params?: unknown }])[2]?.params).toEqual(params);
+    });
+
+    it('sends nothing when no item is chosen', async () => {
+      const axios = await getAxiosMock();
+      const a = useReviewActions();
+      await expect(a.approveEntity(701, { status_ok: false, review_ok: false })).resolves.toBe(
+        false
+      );
+      expect(axios.put).not.toHaveBeenCalled();
     });
   });
 
@@ -225,7 +239,7 @@ describe('useReviewActions', () => {
 
       const onError = vi.fn();
       const a = useReviewActions({ onError });
-      await a.applyForBatch();
+      await expect(a.applyForBatch()).resolves.toBe(false);
       await flushPromises();
 
       expect(onError).toHaveBeenCalledWith(err);

@@ -45,6 +45,7 @@ import { server } from '@/test-utils/mocks/server';
 import { primeAuth } from '@/test-utils/primeAuth';
 import { expectBearerHeader } from '@/test-utils/expectBearerHeader';
 import { useAuth } from '@/composables/useAuth';
+import { extractApiErrorMessage } from '@/utils/api-errors';
 import type { VariantOntologyRow } from '@/api/ontology';
 import { ONTOLOGY_EXPORT_HEADERS } from './ontologyTableConfig';
 import ManageOntology from './ManageOntology.vue';
@@ -71,7 +72,7 @@ interface OntologyVm {
   updateOntologyData: () => Promise<void>;
   editOntology: (item: VariantOntologyRow) => void;
   handlePageChange: (value: number) => void;
-  handleExport: () => void;
+  handleExport: () => Promise<void>;
   removeFilters: () => void;
   clearFilter: (key: string) => void;
   ontologyToEdit: Partial<VariantOntologyRow>;
@@ -564,27 +565,55 @@ describe('ManageOntology — #346 Wave 2 useOntologyAdminTable controller', () =
     await vm.updateOntologyData();
     await flushRequests();
 
-    expect(makeToastSpy).toHaveBeenCalledWith('vario_id not found', 'Error', 'danger');
+    // The toast takes the error itself and reads the API's message from it.
+    const [message, title, variant] = makeToastSpy.mock.calls[0];
+    expect(extractApiErrorMessage(message, '')).toBe('vario_id not found');
+    expect([title, variant]).toEqual(['Error', 'danger']);
     expect(vm.showEditModal).toBe(true);
   });
 
   // -------------------------------------------------------------------------
-  // Excel export (client-side, currently loaded page only)
+  // Excel export (every matching row, not only the loaded page)
   // -------------------------------------------------------------------------
 
-  it('handleExport() exports the loaded rows with the ontology_export_<date> filename and shared headers', async () => {
+  it('says when an export does not hold every term', async () => {
     server.use(
-      http.get('/api/ontology/variant/table', () => HttpResponse.json(ontologyListPayload()))
+      http.get('/api/ontology/variant/table', () =>
+        HttpResponse.json(ontologyListPayload({ totalItems: 10_500 }))
+      )
+    );
+    const wrapper = await mountView();
+    await (wrapper.vm as unknown as OntologyVm).handleExport();
+    expect(makeToastSpy).toHaveBeenCalledWith(
+      expect.stringContaining('10,000 of 10,500'),
+      'Export incomplete',
+      'warning'
+    );
+  });
+
+  it('handleExport() exports every matching row, not only the loaded page', async () => {
+    const secondRow: VariantOntologyRow = { ...DEFAULT_ROW, vario_id: 'VariO:0002' };
+    let exportQuery: Record<string, string> = {};
+    server.use(
+      http.get('/api/ontology/variant/table', ({ request }) => {
+        const query = Object.fromEntries(new URL(request.url).searchParams);
+        if (query.page_size !== 'all') {
+          return HttpResponse.json(ontologyListPayload({ totalItems: 2, totalPages: 2 }));
+        }
+        exportQuery = query;
+        return HttpResponse.json(ontologyListPayload({}, [DEFAULT_ROW, secondRow]));
+      })
     );
 
     const wrapper = await mountView();
     const vm = wrapper.vm as unknown as OntologyVm;
+    expect(vm.ontologies).toHaveLength(1);
 
-    vm.handleExport();
+    await vm.handleExport();
 
-    const expectedFilename = `ontology_export_${new Date().toISOString().split('T')[0]}`;
-    expect(exportToExcelSpy).toHaveBeenCalledWith(vm.ontologies, {
-      filename: expectedFilename,
+    expect(exportQuery).toMatchObject({ sort: vm.sort, page_after: '0' });
+    expect(exportToExcelSpy).toHaveBeenCalledWith([DEFAULT_ROW, secondRow], {
+      filename: `ontology_export_${new Date().toISOString().split('T')[0]}`,
       sheetName: 'Ontology',
       headers: ONTOLOGY_EXPORT_HEADERS,
     });

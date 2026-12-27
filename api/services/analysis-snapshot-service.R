@@ -100,6 +100,7 @@ service_analysis_snapshot_status_message <- function(status_code) {
       "The active public analysis snapshot was built from a different",
       "public source-data version and should be refreshed before serving."
     ),
+    schema_version_mismatch = "The active public analysis snapshot is from a different SysNDD release and is rebuilt.",
     dependency_snapshot_mismatch = paste(
       "The active phenotype-functional correlation snapshot was built from",
       "different cluster memberships and must be refreshed before serving."

@@ -14,13 +14,14 @@
             dismissible
             :model-value="true"
             class="create-entity-page__draft-alert"
-            @dismissed="dismissDraft"
+            @close="dismissDraft"
           >
             <div class="create-entity-page__draft">
               <div>
                 <i class="bi bi-clock-history me-2" />
                 <strong>Unsaved draft found</strong>
                 <span class="text-muted ms-2"> Last saved {{ draftLastSaved }} </span>
+                <div class="small">Autosave is paused until you restore or discard it.</div>
               </div>
               <div>
                 <BButton variant="outline-primary" size="sm" class="me-2" @click="restoreDraft">
@@ -96,7 +97,7 @@
 
 <script lang="ts">
 import AuthenticatedPageShell from '@/components/layout/AuthenticatedPageShell.vue';
-import { defineComponent, ref, provide, onMounted, watch, computed } from 'vue';
+import { defineComponent, ref, provide, nextTick, onMounted, watch, computed } from 'vue';
 import { BOverlay, BAlert, BButton } from 'bootstrap-vue-next';
 
 // Composables
@@ -194,8 +195,10 @@ export default defineComponent({
 
     // Local state
     const isSubmitting = ref(false);
-    const showDraftRecovery = ref(false);
-    const draftLastSaved = ref<string | null>(null);
+    // Looked up before the form can autosave: this page writes to the same key,
+    // so a stored draft has to be offered before anything replaces it.
+    const showDraftRecovery = ref(checkForDraft());
+    const draftLastSaved = ref<string | null>(draftLastSavedFormatted.value);
 
     // Entity option trees (inheritance / phenotype / variation / status),
     // loaded from the typed list API in a dedicated composable.
@@ -215,25 +218,19 @@ export default defineComponent({
     provide('isFormValid', isFormValid);
     provide('directApproval', directApproval);
 
-    // Watch form data for auto-save
+    // Watch form data for auto-save. While a stored draft waits for an answer
+    // nothing is saved over it.
+    let changedWhileOffered = false;
     watch(
       () => getFormSnapshot(),
       (newData) => {
-        scheduleSave(newData);
+        if (showDraftRecovery.value) changedWhileOffered = true;
+        else scheduleSave(newData);
       },
       { deep: true }
     );
 
-    // Load all options on mount
-    onMounted(async () => {
-      await loadAllOptions();
-
-      // Check for existing draft
-      if (checkForDraft()) {
-        showDraftRecovery.value = true;
-        draftLastSaved.value = draftLastSavedFormatted.value;
-      }
-    });
+    onMounted(loadAllOptions);
 
     // Gene search handler. With the W7-followup overload, passing
     // `{ tree: true }` to `searchGene` narrows the return type to
@@ -285,14 +282,15 @@ export default defineComponent({
       const draft = loadDraft();
       if (draft) {
         restoreFromSnapshot(draft);
-        showDraftRecovery.value = false;
         makeToast('Draft restored successfully', 'Draft Restored', 'success');
       }
+      showDraftRecovery.value = false;
     };
 
     const dismissDraft = () => {
       clearDraft();
       showDraftRecovery.value = false;
+      if (changedWhileOffered) scheduleSave(getFormSnapshot());
     };
 
     // Build submission object from form data. The JS-side submission
@@ -353,6 +351,7 @@ export default defineComponent({
 
     // Submit handler
     const handleSubmit = async () => {
+      if (isSubmitting.value) return;
       if (!isFormValid.value) {
         makeToast('Please fix validation errors before submitting', 'Validation Error', 'warning');
         return;
@@ -372,9 +371,13 @@ export default defineComponent({
 
         makeToast('Entity submitted successfully', 'Success', 'success');
 
-        // Clear draft and reset form on success
-        clearDraft();
+        // The reset reaches the auto-save watcher like any other edit, so the
+        // draft is cleared after it; otherwise an empty draft would be stored
+        // and offered on the next visit.
         resetForm();
+        await nextTick();
+        // A stored draft that was never answered holds other text: keep it.
+        if (!showDraftRecovery.value) clearDraft();
       } catch (e) {
         makeToast(e as Error, 'Submission Error', 'danger');
       } finally {

@@ -37,10 +37,12 @@ import DownloadImageButtons from '@/components/small/DownloadImageButtons.vue';
 import InlineHelpBadge from '@/components/small/InlineHelpBadge.vue';
 import AnalysisPanel from '@/components/analyses/AnalysisPanel.vue';
 import * as d3 from 'd3';
+import { phenotypeCountLink } from './countChartLinks';
 import { addAxisTitle, countAxis, styleAxisText } from './chartAxes';
 
 // Typed API client (W5)
 import { getPhenotypeCount } from '@/api/phenotype';
+import { escapeHtml } from '@/utils/escapeHtml';
 
 /**
  * Truncate label with ellipsis if it exceeds maximum length
@@ -186,7 +188,7 @@ export default {
        */
       const mousemove = function mousemove(event, d) {
         tooltip
-          .html(`Count: ${d.count}<br>(${d.HPO_term})`)
+          .html(`Count: ${d.count}<br>(${escapeHtml(d.HPO_term)})`)
           .style('left', `${event.layerX + 20}px`)
           .style('top', `${event.layerY + 20}px`);
       };
@@ -207,11 +209,7 @@ export default {
         .data(data)
         .enter()
         .append('a')
-        .attr(
-          'xlink:href',
-          (d) =>
-            `/Phenotypes/?sort=entity_id&filter=any(category,Definitive),all(modifier_phenotype_id,${d.phenotype_id})&page_after=0&page_size=10`
-        ) // Add links to the filtered phenotype table to the bars
+        .attr('xlink:href', (d) => phenotypeCountLink(d.phenotype_id)) // Add links to the filtered phenotype table to the bars
         .attr('aria-label', (d) => `Link to phenotypes table for ${d.phenotype_id}`)
         .append('rect')
         .attr('x', (d) => x(d.HPO_term))

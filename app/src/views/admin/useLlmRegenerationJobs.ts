@@ -5,7 +5,9 @@
 // admin-generated cached content; this composable only manages job lifecycle.
 
 import { computed, watch, type ComputedRef, type Ref } from 'vue';
+import { unwrapScalar } from '@/api/client';
 import { useAsyncJob } from '@/composables/useAsyncJob';
+import { unsuccessfulJobNotice } from '@/utils/jobStatus';
 import type { ClusterType, RegenerationJobResponse } from '@/types/llm';
 
 type RegenerationFeedbackVariant = 'success' | 'danger' | 'info' | 'warning';
@@ -50,10 +52,6 @@ const regenerationJobLabels: Record<ClusterType, string> = {
   functional: 'Functional regeneration',
   phenotype: 'Phenotype regeneration',
 };
-
-function unwrapValue<T>(val: T | T[]): T {
-  return Array.isArray(val) && val.length === 1 ? val[0] : (val as T);
-}
 
 function getSessionStorage(): Storage | null {
   return typeof window === 'undefined' ? null : window.sessionStorage;
@@ -194,7 +192,7 @@ export function useLlmRegenerationJobs(
       const jobId = jobIdFromRegenerationResult(result, type);
 
       if (jobId) {
-        const unwrappedJobId = unwrapValue(jobId);
+        const unwrappedJobId = unwrapScalar(jobId);
         regenerationJobs[type].reset();
         regenerationJobs[type].startJob(unwrappedJobId);
         persistRegenerationJob(type, unwrappedJobId);
@@ -203,9 +201,7 @@ export function useLlmRegenerationJobs(
       }
 
       if (child?.skipped) {
-        skipped.push(
-          `${regenerationJobLabels[type]} skipped: ${child.reason || 'No job created'}`
-        );
+        skipped.push(`${regenerationJobLabels[type]} skipped: ${child.reason || 'No job created'}`);
       }
     });
 
@@ -228,45 +224,30 @@ export function useLlmRegenerationJobs(
     regenerationFeedbackVariant.value = 'warning';
   }
 
-  watch(
-    () => functionalRegenerationJob.status.value,
-    async (newStatus) => {
-      if (newStatus === 'completed') {
-        clearPersistedRegenerationJob('functional');
-        regenerationFeedback.value =
-          'Functional regeneration completed. Cache statistics refreshed.';
-        regenerationFeedbackVariant.value = 'success';
-        makeToast('Functional regeneration completed', 'Success', 'success');
-        await fetchCacheStats();
-      } else if (newStatus === 'failed') {
-        clearPersistedRegenerationJob('functional');
-        regenerationFeedback.value =
-          functionalRegenerationJob.error.value || 'Functional regeneration failed.';
-        regenerationFeedbackVariant.value = 'danger';
-        makeToast(regenerationFeedback.value, 'Error', 'danger');
+  (Object.keys(regenerationJobs) as ClusterType[]).forEach((type) => {
+    const job = regenerationJobs[type];
+    const label = regenerationJobLabels[type];
+    watch(
+      () => job.status.value,
+      async (newStatus) => {
+        if (newStatus === 'completed') {
+          clearPersistedRegenerationJob(type);
+          regenerationFeedback.value = `${label} completed. Cache statistics refreshed.`;
+          regenerationFeedbackVariant.value = 'success';
+          makeToast(`${label} completed`, 'Success', 'success');
+          await fetchCacheStats();
+          return;
+        }
+        const notice = unsuccessfulJobNotice(job, `${label} failed.`);
+        if (!notice) return;
+        // Keep a job that was only unreachable, so the next visit resumes tracking it.
+        if (newStatus !== 'unknown' || job.isMissing.value) clearPersistedRegenerationJob(type);
+        regenerationFeedback.value = notice.message;
+        regenerationFeedbackVariant.value = notice.variant;
+        makeToast(notice.message, notice.title, notice.variant);
       }
-    }
-  );
-
-  watch(
-    () => phenotypeRegenerationJob.status.value,
-    async (newStatus) => {
-      if (newStatus === 'completed') {
-        clearPersistedRegenerationJob('phenotype');
-        regenerationFeedback.value =
-          'Phenotype regeneration completed. Cache statistics refreshed.';
-        regenerationFeedbackVariant.value = 'success';
-        makeToast('Phenotype regeneration completed', 'Success', 'success');
-        await fetchCacheStats();
-      } else if (newStatus === 'failed') {
-        clearPersistedRegenerationJob('phenotype');
-        regenerationFeedback.value =
-          phenotypeRegenerationJob.error.value || 'Phenotype regeneration failed.';
-        regenerationFeedbackVariant.value = 'danger';
-        makeToast(regenerationFeedback.value, 'Error', 'danger');
-      }
-    }
-  );
+    );
+  });
 
   return {
     regenerationFeedback,

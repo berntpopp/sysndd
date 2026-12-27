@@ -41,11 +41,7 @@ source_api_file("services/entity-rename-service.R", local = FALSE)
 
 test_that("service functions exist with svc_entity_ prefix", {
   expect_true(is.function(svc_entity_validate))
-  expect_true(is.function(svc_entity_create))
-  expect_true(is.function(svc_entity_deactivate))
-  expect_true(is.function(svc_entity_get_full))
   expect_true(is.function(svc_entity_check_duplicate))
-  expect_true(is.function(svc_entity_create_with_review_status))
   expect_true(is.function(svc_entity_create_full))
 })
 
@@ -60,14 +56,6 @@ test_that("repository functions are not shadowed by service functions", {
 })
 
 test_that("service functions have correct signatures", {
-  # svc_entity_create takes 3 args: entity_data, user_id, pool
-  svc_params <- names(formals(svc_entity_create))
-  expect_equal(svc_params, c("entity_data", "user_id", "pool"))
-
-  # svc_entity_deactivate takes 3 args: entity_id, replacement, pool
-  svc_deactivate_params <- names(formals(svc_entity_deactivate))
-  expect_equal(svc_deactivate_params, c("entity_id", "replacement", "pool"))
-
   # svc_entity_validate takes 1 arg: entity_data
   svc_validate_params <- names(formals(svc_entity_validate))
   expect_equal(svc_validate_params, "entity_data")
@@ -572,6 +560,7 @@ test_that("svc_entity_rename_full rolls back when source deactivation affects no
   # -- the unstubbed real one would issue SQL against the literal string
   # "txn_conn" this test passes as a connection, abort the transaction before the
   # deactivation statement, and leave `deactivation_sql` NULL.
+  mockery::stub(fn, "svc_entity_rename_pending_drafts", function(entity_id, conn) character())
   mockery::stub(fn, "svc_entity_rename_load_source", function(old_entity_id, conn) {
     list(
       review = tibble::tibble(

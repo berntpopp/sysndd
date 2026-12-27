@@ -300,7 +300,9 @@ hpo_children_from_term_api <- function(term_input_id) {
 #'
 #' @export
 hpo_all_children_from_term_api <- function(term_input, all_children_list = list(),
-                                           timeout_seconds = 30) {
+                                           timeout_seconds = external_proxy_budget(
+                                             "hpo", default_timeout = 30
+                                           )$timeout_seconds) {
   # The current JAX ontology API exposes a /descendants endpoint that returns
   # the full transitive descendant set in a single request, so this no longer
   # recursively walks one HTTP call per term (against the retired hpo.jax.org

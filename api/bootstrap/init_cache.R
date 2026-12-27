@@ -75,6 +75,10 @@ bootstrap_init_cache_version <- function(cache_dir = "/app/cache") {
 #' named list so the composer can bind each name at top level
 #' (which is .GlobalEnv, so endpoints keep finding them by bare name).
 #'
+#' The public statistics wrappers use their own in-memory cache, see
+#' functions/public-statistics-cache.R. All others share one directory, which
+#' `memoise::forget()` would empty for every function and every process.
+#'
 #' `get_string_db()` is an unrelated singleton defined in
 #' analyses-functions.R and shared with mirai workers — it is not
 #' memoised here.
@@ -89,18 +93,15 @@ bootstrap_init_memoised <- function(cache_dir = "/app/cache") {
     max_size = 500 * 1024^2 # 500 MB persistent on disk
   )
 
-  list(
-    generate_stat_tibble_mem       = memoise::memoise(generate_stat_tibble, cache = cm),
-    generate_gene_news_tibble_mem  = memoise::memoise(generate_gene_news_tibble, cache = cm),
+  c(memoise_public_statistics(), list(
     nest_gene_tibble_mem           = memoise::memoise(nest_gene_tibble, cache = cm),
     generate_tibble_fspec_mem      = memoise::memoise(generate_tibble_fspec, cache = cm),
     gen_string_clust_obj_mem       = memoise::memoise(gen_string_clust_obj, cache = cm),
     gen_mca_clust_obj_mem          = memoise::memoise(gen_mca_clust_obj, cache = cm),
     gen_network_edges_mem          = memoise::memoise(gen_network_edges, cache = cm),
     generate_phenotype_correlations_mem = memoise::memoise(generate_phenotype_correlations, cache = cm),
-    read_log_files_mem             = memoise::memoise(read_log_files, cache = cm),
     nest_pubtator_gene_tibble_mem  = memoise::memoise(nest_pubtator_gene_tibble, cache = cm)
-  )
+  ))
 }
 
 #' Bind memoised wrappers into a runtime environment.

@@ -10,7 +10,7 @@
 // Plumber scalar-array `meta` shape is normalized before any pagination
 // field is applied.
 
-import { defineComponent, h } from 'vue';
+import { defineComponent, h, reactive } from 'vue';
 import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { createRouter, createMemoryHistory } from 'vue-router';
@@ -95,7 +95,7 @@ async function mountTable(props: Partial<PubtatorGenesTableProps> = {}) {
   let api!: ReturnType<typeof usePubtatorGenesTable>;
   const Host = defineComponent({
     setup() {
-      api = usePubtatorGenesTable({ ...defaultProps, ...props }, emit);
+      api = usePubtatorGenesTable(Object.assign(props, { ...defaultProps, ...props }), emit);
       return () => h('div');
     },
   });
@@ -151,6 +151,40 @@ describe('usePubtatorGenesTable', () => {
     expect((api.items.value as Array<{ gene_symbol: string }>).map((g) => g.gene_symbol)).toEqual([
       'FRESH',
     ]);
+  });
+
+  it('shows the prioritization of another link to the open page', async () => {
+    (listPubtatorGenes as unknown as Mock).mockResolvedValue(genesResponse([]));
+    const props = reactive<Partial<PubtatorGenesTableProps>>({});
+    const { api } = await mountTable(props);
+    api.minPublications.value = '10';
+    api.dateRange.value = '2';
+    api.applyPrioritizationFilters();
+    await flushPromises();
+    expect([api.minPublications.value, api.dateRange.value]).toEqual(['10', '2']);
+    const linked = api.filter_string.value;
+
+    props.filterInput = 'contains(gene_symbol,A)';
+    await flushPromises();
+    expect([api.minPublications.value, api.dateRange.value]).toEqual(['all', 'all']);
+
+    props.filterInput = linked;
+    await flushPromises();
+    expect([api.minPublications.value, api.dateRange.value]).toEqual(['10', '2']);
+  });
+
+  it('says when an export does not hold every gene', async () => {
+    (listPubtatorGenes as unknown as Mock).mockResolvedValue({
+      data: [{ gene_symbol: 'A' }],
+      meta: [{ ...genesResponse([]).meta[0], totalItems: 12_000 }],
+    });
+    const { api } = await mountTable();
+    await api.handleExcelExport();
+    expect(makeToastSpy).toHaveBeenCalledWith(
+      expect.stringContaining('10,000 of 12,000'),
+      'Export incomplete',
+      'warning'
+    );
   });
 
   it('cancels in-flight publication fetches on unmount', async () => {

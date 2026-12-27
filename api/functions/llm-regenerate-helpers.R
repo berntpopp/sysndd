@@ -61,32 +61,31 @@ llm_regenerate_default_snapshot_loader <- function(analysis_type, params = list(
   )
 }
 
-#' Regenerate LLM summaries for one cluster type from the published snapshot.
+#' Load the clusters of the published snapshot in the batch generator's shape.
 #'
-#' Reads the public-ready snapshot, reshapes its stored clusters into the batch
-#' generator's expected tibble, and triggers batch generation. Never recomputes
-#' clustering. When no public-ready snapshot exists it returns `ready = FALSE`
-#' (the caller should surface a 409, not recompute).
+#' Never recomputes clustering and changes nothing, so a caller can check every
+#' requested cluster type before it queues work for any of them.
 #'
 #' @param cluster_type "functional" or "phenotype".
-#' @param parent_job_id UUID string for job tracking.
-#' @param force Logical, forward a real `force` to the batch generator so a
-#'   forced regeneration bypasses the executor's cache-first short-circuit.
 #' @param get_snapshot Injected snapshot fetcher (default the MCP repo reader).
 #' @param shape_clusters Injected snapshot->clusters shaper.
-#' @param trigger Injected batch-generation trigger.
-#' @return list(ready, cluster_type, analysis_type, ...): when ready, includes
-#'   `cluster_count` and the `result` of the trigger; when not ready, a `reason`.
+#' @return list(ready, cluster_type, ...): when ready, includes `clusters`; when
+#'   not ready, a `reason` (the caller should surface a 409, not recompute).
 #' @export
-llm_regenerate_from_snapshot <- function(cluster_type,
-                                         parent_job_id,
-                                         force = FALSE,
+llm_regenerate_load_clusters <- function(cluster_type,
                                          get_snapshot = llm_regenerate_default_snapshot_loader,
-                                         shape_clusters = service_analysis_snapshot_shape_clusters,
-                                         trigger = trigger_llm_batch_generation) {
+                                         shape_clusters = service_analysis_snapshot_shape_clusters) {
   map <- llm_regenerate_cluster_type_map(cluster_type)
+  not_ready <- function(reason) {
+    list(
+      ready = FALSE,
+      reason = reason,
+      cluster_type = as.character(cluster_type),
+      analysis_type = map$analysis_type
+    )
+  }
   if (is.null(map)) {
-    return(list(ready = FALSE, reason = "unsupported_cluster_type", cluster_type = as.character(cluster_type)))
+    return(not_ready("unsupported_cluster_type"))
   }
 
   snap <- get_snapshot(map$analysis_type, map$params)
@@ -95,36 +94,18 @@ llm_regenerate_from_snapshot <- function(cluster_type,
   # SNAPSHOT_NOT_READY for every cluster type on a fully healthy snapshot, and
   # the unit fakes hid it by inventing that shape.
   if (is.null(snap) || !identical(snap$status_code %||% NA_character_, "available")) {
-    return(list(
-      ready = FALSE,
-      reason = "snapshot_not_ready",
-      cluster_type = cluster_type,
-      analysis_type = map$analysis_type
-    ))
+    return(not_ready("snapshot_not_ready"))
   }
 
   clusters <- shape_clusters(snap, cluster_kind = map$cluster_kind)
   if (is.null(clusters) || !is.data.frame(clusters) || nrow(clusters) == 0L) {
-    return(list(
-      ready = FALSE,
-      reason = "snapshot_empty",
-      cluster_type = cluster_type,
-      analysis_type = map$analysis_type
-    ))
+    return(not_ready("snapshot_empty"))
   }
-
-  result <- trigger(
-    clusters,
-    cluster_type = cluster_type,
-    parent_job_id = parent_job_id,
-    force = isTRUE(force)
-  )
 
   list(
     ready = TRUE,
     cluster_type = cluster_type,
     analysis_type = map$analysis_type,
-    cluster_count = nrow(clusters),
-    result = result
+    clusters = clusters
   )
 }

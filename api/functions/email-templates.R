@@ -248,11 +248,36 @@ email_registration_request <- function(user_info) {
 #' Sent when a curator approves a user registration.
 #'
 #' @param user_name The user\'s display name
-#' @param temp_password The temporary password generated
+#' @param temp_password The temporary password generated, or NULL when the user
+#'   already has a password
 #' @param login_url The login page URL
 #' @return Complete HTML email string
-email_account_approved <- function(user_name, temp_password, login_url = "https://sysndd.org/Login") {
+email_account_approved <- function(user_name, temp_password = NULL, login_url = "https://sysndd.org/Login") {
   user_name_e <- email_escape(user_name)
+  if (is.null(temp_password)) {
+    password_section <- glue::glue('
+<p style="color: {SYSNDD_TEXT}; font-size: 16px; line-height: 1.6; margin: 0 0 16px 0;">
+  Please sign in with the password you have already set. If you no longer know it, use the password reset link on the login page.
+</p>', .open = "{", .close = "}")
+    first_steps <- "<li>Sign in using your username and your password</li>"
+  } else {
+    password_section <- glue::glue('
+<div class="warning-box" style="background-color: #fff3cd; border-left: 4px solid {SYSNDD_WARNING}; padding: 16px; margin: 20px 0; border-radius: 0 6px 6px 0;">
+  <p style="margin: 0 0 8px 0; color: {SYSNDD_TEXT}; font-size: 14px;"><strong>Your Temporary Password:</strong></p>
+  <div class="code-box" style="background-color: {SYSNDD_WHITE}; border: 1px solid #dee2e6; padding: 12px 16px; border-radius: 6px; font-family: monospace; font-size: 16px; margin: 8px 0; font-weight: 600; color: {SYSNDD_TEXT};">
+    {temp_password}
+  </div>
+  <p style="margin: 8px 0 0 0; color: {SYSNDD_TEXT}; font-size: 13px;">
+    Please change this password immediately after your first login for security.
+  </p>
+</div>', .open = "{", .close = "}")
+    first_steps <- paste(
+      "<li>Sign in using your username and temporary password</li>",
+      "<li>Update your password in your account settings</li>",
+      sep = "\n  "
+    )
+  }
+
   content <- glue::glue('
 <h2 style="color: {SYSNDD_TEXT}; font-size: 20px; margin: 0 0 16px 0; font-weight: 600;">Your Account Has Been Approved!</h2>
 
@@ -264,15 +289,7 @@ email_account_approved <- function(user_name, temp_password, login_url = "https:
   Great news! Your registration for SysNDD has been approved by our curators. You can now sign in and start contributing to our database of neurodevelopmental disorder gene relationships.
 </p>
 
-<div class="warning-box" style="background-color: #fff3cd; border-left: 4px solid {SYSNDD_WARNING}; padding: 16px; margin: 20px 0; border-radius: 0 6px 6px 0;">
-  <p style="margin: 0 0 8px 0; color: {SYSNDD_TEXT}; font-size: 14px;"><strong>Your Temporary Password:</strong></p>
-  <div class="code-box" style="background-color: {SYSNDD_WHITE}; border: 1px solid #dee2e6; padding: 12px 16px; border-radius: 6px; font-family: monospace; font-size: 16px; margin: 8px 0; font-weight: 600; color: {SYSNDD_TEXT};">
-    {temp_password}
-  </div>
-  <p style="margin: 8px 0 0 0; color: {SYSNDD_TEXT}; font-size: 13px;">
-    Please change this password immediately after your first login for security.
-  </p>
-</div>
+{password_section}
 
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 24px auto;">
   <tr>
@@ -290,8 +307,7 @@ email_account_approved <- function(user_name, temp_password, login_url = "https:
   <strong>Getting Started:</strong>
 </p>
 <ul style="color: {SYSNDD_TEXT}; font-size: 15px; line-height: 1.8; margin: 0; padding-left: 20px;">
-  <li>Sign in using your username and temporary password</li>
-  <li>Update your password in your account settings</li>
+  {first_steps}
   <li>Explore our curation guidelines in the <a href="https://berntpopp.github.io/sysndd/" style="color: {SYSNDD_PRIMARY};">documentation</a></li>
   <li>Start reviewing and contributing to gene-disease relationships</li>
 </ul>

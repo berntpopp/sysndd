@@ -91,6 +91,9 @@ export function useReviewModals(): UseReviewModals {
 
   function openApprove(row: ModalTargetRow): void {
     approveModal.title = `sysndd:${row.entity_id}`;
+    // The switches are a decision about one entity, so they never carry over
+    // from a modal that was cancelled.
+    resetApproveModal();
     entity.value = [row];
   }
 

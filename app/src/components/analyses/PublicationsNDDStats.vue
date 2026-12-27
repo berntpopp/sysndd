@@ -61,7 +61,7 @@
       </BCol>
 
       <BCol class="my-1" sm="4">
-        <small class="text-muted">
+        <small v-if="!loadFailed" class="text-muted">
           Showing {{ filteredItemCount }} items ({{ filteredPublicationCount.toLocaleString() }}
           pubs)
         </small>
@@ -76,7 +76,13 @@
       aria-label="Publication statistics chart"
     >
       <BSpinner v-if="loadingCount" label="Loading..." class="spinner" />
-      <div v-show="!loadingCount" id="stats_dataviz" class="svg-container" />
+      <VisualizationState
+        v-if="loadFailed"
+        failed
+        message="The publication statistics could not be loaded."
+        @retry="fetchStats"
+      />
+      <div v-show="!loadingCount && !loadFailed" id="stats_dataviz" class="svg-container" />
     </div>
   </AnalysisPanel>
 </template>
@@ -87,18 +93,21 @@ import { addAxisTitle, countAxis, styleAxisText } from './chartAxes';
 import useToast from '@/composables/useToast';
 import InlineHelpBadge from '@/components/small/InlineHelpBadge.vue';
 import AnalysisPanel from '@/components/analyses/AnalysisPanel.vue';
+import VisualizationState from '@/components/gene/VisualizationState.vue';
 import { formatLongDate } from '@/utils/dateUtils';
 
 // Typed API clients (W5)
 import { getPublicationStats } from '@/api/statistics';
+import { escapeHtml } from '@/utils/escapeHtml';
+import { createTableRequestOwner } from '@/utils/tableRequestCoordinator';
 import { listPublications } from '@/api/publication';
 
 export default {
   name: 'PublicationsNDDStats',
-  components: { AnalysisPanel, InlineHelpBadge },
+  components: { AnalysisPanel, InlineHelpBadge, VisualizationState },
   setup() {
     const { makeToast } = useToast();
-    return { makeToast };
+    return { makeToast, requestOwner: createTableRequestOwner() };
   },
   data() {
     return {
@@ -121,6 +130,9 @@ export default {
 
       // chart loading state
       loadingCount: true,
+
+      // The newest request failed; the bars still in the DOM belong to an older filter
+      loadFailed: false,
     };
   },
   computed: {
@@ -223,13 +235,18 @@ export default {
     // fetch stats and newest publication date on mount
     await Promise.all([this.fetchStats(), this.fetchNewestPublicationDate()]);
   },
+  beforeUnmount() {
+    this.requestOwner.dispose();
+  },
   methods: {
     /**
      * fetchStats
      * Calls /api/statistics/publication_stats with the user’s selected min counts
      */
     async fetchStats() {
+      const intent = this.requestOwner.beginIntent();
       this.loadingCount = true;
+      this.loadFailed = false;
 
       try {
         // use minCount for ALL category filters (API-side filtering only)
@@ -239,14 +256,18 @@ export default {
           min_keyword_count: this.minCount,
           time_aggregate: 'year',
         });
+        if (!this.requestOwner.isCurrent(intent)) return;
         // store entire object in statsData
         this.statsData = data;
         // once loaded, generate bar chart
         this.generateBarPlot();
       } catch (error) {
-        this.makeToast(error, 'Error fetching publication stats', 'danger');
+        if (this.requestOwner.isCurrent(intent)) {
+          this.loadFailed = true;
+          this.makeToast(error, 'Error fetching publication stats', 'danger');
+        }
       } finally {
-        this.loadingCount = false;
+        if (this.requestOwner.isCurrent(intent)) this.loadingCount = false;
       }
     },
 
@@ -417,7 +438,7 @@ export default {
 
         tooltip
           .html(
-            `<strong>${d[xKey]}</strong><br/>` +
+            `<strong>${escapeHtml(d[xKey])}</strong><br/>` +
               `Count: <strong>${d.count.toLocaleString()}</strong>`
           )
           .style('left', `${left}px`)

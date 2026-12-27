@@ -6,47 +6,69 @@
 # the per-cluster phenotype stats it returns — leaks UNAPPROVED curation, the
 # same class the served-snapshot path already gates.
 #
-# Source scan — runs on host. #346 Wave 3 Task 5 moved the handler body (and
-# this guarded `dplyr::filter(is_primary == 1, review_approved == 1)` call)
-# out of endpoints/jobs_endpoints.R and into
-# api/services/job-phenotype-submission-service.R
-# (svc_job_submit_phenotype_clustering()); the endpoint shell now only
-# delegates. Scan the service file so this guard stays meaningful instead of
-# vacuously succeeding on a file with zero is_primary matches.
+# The endpoint, its service and the durable handler all read the input through
+# generate_phenotype_cluster_input(), so the gate is checked there: once as a
+# source scan of its callers, once by behaviour.
 
-test_that("phenotype_clustering submit gates the review set on review_approved", {
-  src <- readLines(
-    file.path(get_api_dir(), "services", "job-phenotype-submission-service.R"),
-    warn = FALSE
+library(testthat)
+
+read_api_source <- function(...) {
+  paste(readLines(file.path(get_api_dir(), ...), warn = FALSE), collapse = "\n")
+}
+
+test_that("the public submit path and its handler use the shared, gated input builder", {
+  expect_match(
+    read_api_source("endpoints", "jobs_endpoints.R"),
+    "svc_job_submit_phenotype_clustering", fixed = TRUE
   )
-  body <- paste(src, collapse = "\n")
+  service <- read_api_source("services", "job-phenotype-submission-service.R")
+  expect_match(service, "generate_phenotype_cluster_input(", fixed = TRUE)
+  expect_false(grepl("ndd_entity_review", service, fixed = TRUE))
 
-  # The extracted service must still be the code the public submit endpoint
-  # actually calls (guards against a future re-inline that would make this
-  # scan target stale again).
-  endpoint_src <- readLines(file.path(get_api_dir(), "endpoints", "jobs_endpoints.R"), warn = FALSE)
-  expect_true(
-    any(grepl("svc_job_submit_phenotype_clustering", endpoint_src)),
-    info = "jobs_endpoints.R must delegate /phenotype_clustering/submit to svc_job_submit_phenotype_clustering"
-  )
+  handlers <- read_api_source("functions", "async-job-handlers.R")
+  expect_match(handlers, "generate_phenotype_cluster_input(", fixed = TRUE)
+  expect_false(grepl('tbl("ndd_entity_review")', handlers, fixed = TRUE))
+})
 
-  # The scan itself must actually find at least one is_primary filter here —
-  # otherwise the loop below would vacuously succeed() again.
-  expect_true(
-    grepl("is_primary", body, fixed = TRUE),
-    info = "job-phenotype-submission-service.R must build the review set from is_primary"
-  )
+test_that("phenotype cluster input keeps only primary AND approved reviews", {
+  skip_if_not_installed("dplyr")
+  skip_if_not_installed("tidyr")
+  library(dplyr)
 
-  # Every ndd_entity_review filter on is_primary in this file must also carry
-  # review_approved (the submit path builds review_id sets for clustering input).
-  matches <- gregexpr("filter\\([^)]*is_primary[^)]*\\)", body)[[1]]
-  if (matches[1] != -1) {
-    lens <- attr(matches, "match.length")
-    for (i in seq_along(matches)) {
-      frag <- substr(body, matches[i], matches[i] + lens[i] - 1)
-      expect_true(grepl("review_approved", frag),
-                  info = paste("is_primary filter without review_approved:", frag))
-    }
+  env <- new.env(parent = globalenv())
+  for (file in c("syndromicity-registry.R", "syndromicity-classify.R", "analysis-phenotype-mca-prep.R", "analysis-phenotype-functions.R")) {
+    source_api_file(file.path("functions", file), local = FALSE, envir = env)
   }
-  succeed()
+  tables <- list(
+    ndd_entity_view = tibble::tibble(
+      entity_id = 1:5, hgnc_id = paste0("HGNC:", 1:5), symbol = paste0("GENE", 1:5),
+      hpo_mode_of_inheritance_term_name = "AD", ndd_phenotype = 1L, category = "Definitive"
+    ),
+    # Reviews 1-4 are primary and approved. Review 5 is primary but not approved,
+    # reviews 6 and 7 are approved but not primary.
+    ndd_entity_review = tibble::tibble(
+      review_id = 1:7, entity_id = c(1:4, 1L, 2L, 5L),
+      is_primary = c(1L, 1L, 1L, 1L, 1L, 0L, 0L), review_approved = c(1L, 1L, 1L, 1L, 0L, 1L, 1L)
+    ),
+    ndd_review_phenotype_connect = tibble::tibble(
+      review_id = 1:7, entity_id = c(1:4, 1L, 2L, 5L), modifier_id = 1L, is_active = 1L,
+      phenotype_id = c(
+        "HP:0001249", "HP:0001249", "HP:0001256", "HP:0001256", "HP:0002342", "HP:0010864", "HP:0001249"
+      )
+    ),
+    modifier_list = tibble::tibble(modifier_id = 1L, modifier_name = "present"),
+    phenotype_list = tibble::tibble(
+      phenotype_id = c("HP:0001249", "HP:0001256", "HP:0002342", "HP:0010864"),
+      HPO_term = c("Intellectual disability", "ID, mild", "Unapproved term", "Superseded term")
+    )
+  )
+  env$pool <- structure(list(), class = "approved_guard_pool")
+  registerS3method("tbl", "approved_guard_pool", function(src, from, ...) tables[[from]],
+                   envir = asNamespace("dplyr"))
+
+  input <- env$generate_phenotype_cluster_input()
+
+  expect_setequal(rownames(input$matrix), as.character(1:4))
+  expect_true(all(c("Intellectual disability", "ID, mild") %in% names(input$matrix)))
+  expect_false(any(c("Unapproved term", "Superseded term") %in% names(input$matrix)))
 })

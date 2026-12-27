@@ -1,19 +1,25 @@
-import type { EffectType } from '@/types/protein';
-import { normalizeEffectType } from '@/types/protein';
+import type { EffectType, PathogenicityClass } from '@/types/protein';
+import { normalizeEffectType, pathogenicitySeverityRank } from '@/types/protein';
 import { normalizeConditionList } from './proteinLollipopControls';
 
 export interface GeneStructureVariantLike {
   genomicPosition: number;
-  classification: string;
+  classification: PathogenicityClass;
   majorConsequence?: string | null;
   conditions?: string[];
 }
 
 export interface AggregatedGeneStructureVariant<T extends GeneStructureVariantLike> {
+  /** Mean position of the variants in the bin: where the marker is drawn */
   genomicPosition: number;
+  /** Lowest and highest position in the bin */
+  positionRange: [number, number];
   count: number;
-  dominantClassification: string;
-  classifications: Record<string, number>;
+  /** Most severe class in the bin, as in the protein plot */
+  dominantClassification: PathogenicityClass;
+  /** Most frequent effect type in the bin */
+  dominantEffect: EffectType;
+  classifications: Partial<Record<PathogenicityClass, number>>;
   variants: T[];
 }
 
@@ -46,27 +52,39 @@ export function aggregateVariantsByGenomicPosition<T extends GeneStructureVarian
   }
 
   return Array.from(binMap.values()).map((binVariants) => {
-    const classifications: Record<string, number> = {};
-    for (const variant of binVariants) {
-      classifications[variant.classification] = (classifications[variant.classification] || 0) + 1;
-    }
+    const classifications: Partial<Record<PathogenicityClass, number>> = {};
+    const effects = new Map<EffectType, number>();
+    let dominantClassification = binVariants[0].classification;
+    let positionSum = 0;
+    let first = Infinity;
+    let last = -Infinity;
 
-    let dominantClassification = 'Uncertain significance';
-    let maxCount = 0;
-    for (const [classification, count] of Object.entries(classifications)) {
-      if (count > maxCount) {
-        maxCount = count;
+    for (const variant of binVariants) {
+      const { classification, genomicPosition } = variant;
+      classifications[classification] = (classifications[classification] ?? 0) + 1;
+      if (
+        pathogenicitySeverityRank(classification) >
+        pathogenicitySeverityRank(dominantClassification)
+      ) {
         dominantClassification = classification;
       }
+
+      const effect = normalizeEffectType(variant.majorConsequence ?? '');
+      effects.set(effect, (effects.get(effect) ?? 0) + 1);
+
+      positionSum += genomicPosition;
+      first = Math.min(first, genomicPosition);
+      last = Math.max(last, genomicPosition);
     }
 
-    const averagePosition =
-      binVariants.reduce((sum, variant) => sum + variant.genomicPosition, 0) / binVariants.length;
+    const [dominantEffect] = [...effects].reduce((a, b) => (b[1] > a[1] ? b : a));
 
     return {
-      genomicPosition: Math.round(averagePosition),
+      genomicPosition: Math.round(positionSum / binVariants.length),
+      positionRange: [first, last],
       count: binVariants.length,
       dominantClassification,
+      dominantEffect,
       classifications,
       variants: binVariants,
     };

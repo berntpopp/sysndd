@@ -84,9 +84,8 @@ vi.mock('@unhead/vue', () => ({
   useHead: vi.fn(),
 }));
 
-vi.mock('@/composables/useToast', () => ({
-  default: () => ({ makeToast: vi.fn() }),
-}));
+const { makeToast } = vi.hoisted(() => ({ makeToast: vi.fn() }));
+vi.mock('@/composables/useToast', () => ({ default: () => ({ makeToast }) }));
 
 // Import AFTER the `@/router` mock so the axios plugin picks it up.
 import axios from '@/plugins/axios';
@@ -110,7 +109,7 @@ const originalViteApiUrl = envBag.VITE_API_URL;
  * We stub `$router` too so the post-change redirect doesn't navigate to
  * a route that isn't registered in the test environment.
  */
-const mountResetView = (routeJwt: string = ROUTE_JWT): VueWrapper => {
+const mountResetView = (routeJwt: string = ROUTE_JWT, push = vi.fn()): VueWrapper => {
   return mount(PasswordResetView, {
     global: {
       mocks: {
@@ -118,7 +117,7 @@ const mountResetView = (routeJwt: string = ROUTE_JWT): VueWrapper => {
         $route: {
           params: { request_jwt: routeJwt },
         },
-        $router: { push: vi.fn() },
+        $router: { push },
       },
       stubs: {
         BContainer: { template: '<div><slot /></div>' },
@@ -287,6 +286,71 @@ describe('PasswordResetView — closeout exception E2 (route-param Bearer)', () 
     expect(loginSpy).not.toHaveBeenCalled();
 
     loginSpy.mockRestore();
+  });
+
+  describe('outcome of a request', () => {
+    const toastTypes = () => makeToast.mock.calls.map((call) => call[2]);
+
+    beforeEach(() => {
+      makeToast.mockClear();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('keeps the entered password and stays on the page when the change fails', async () => {
+      server.use(
+        http.post('/api/user/password/reset/change', () =>
+          HttpResponse.json({ error: 'nope' }, { status: 500 })
+        )
+      );
+      const push = vi.fn();
+      const view = vm(mountResetView(ROUTE_JWT, push));
+      view.newPasswordEntry = 'Newpassword1!';
+      view.newPasswordRepeat = 'Newpassword1!';
+      await view.doPasswordChange();
+      vi.runAllTimers();
+
+      expect(view.newPasswordEntry).toBe('Newpassword1!');
+      expect(push).not.toHaveBeenCalled();
+      expect(toastTypes()).toEqual(['danger']);
+    });
+
+    it('confirms a changed password before leaving the page', async () => {
+      server.use(
+        http.post('/api/user/password/reset/change', () => HttpResponse.json({ status: 'ok' }))
+      );
+      const push = vi.fn();
+      const view = vm(mountResetView(ROUTE_JWT, push));
+      view.newPasswordEntry = 'Newpassword1!';
+      view.newPasswordRepeat = 'Newpassword1!';
+      await view.doPasswordChange();
+      vi.runAllTimers();
+
+      expect(toastTypes()).toEqual(['success']);
+      expect(push).toHaveBeenCalledWith('/');
+    });
+
+    it('keeps the address and stays on the page when the link request fails', async () => {
+      server.use(
+        http.post('/api/user/password/reset/request', () =>
+          HttpResponse.json({ error: 'nope' }, { status: 500 })
+        )
+      );
+      const push = vi.fn();
+      const view = vm(mountResetView(ROUTE_JWT, push)) as unknown as {
+        emailEntry: string;
+        requestPasswordReset: () => Promise<void>;
+      };
+      view.emailEntry = 'name@example.org';
+      await view.requestPasswordReset();
+      vi.runAllTimers();
+
+      expect(view.emailEntry).toBe('name@example.org');
+      expect(push).not.toHaveBeenCalled();
+      expect(toastTypes()).toEqual(['danger']);
+    });
   });
 
   it('rejects a new password the server would refuse for lacking complexity', async () => {

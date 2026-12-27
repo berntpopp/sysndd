@@ -7,14 +7,6 @@ bootstrap_load_modules()
 source("bootstrap/init_cache.R", local = FALSE)
 bootstrap_init_cache_version()
 bootstrap_bind_memoised(envir = .GlobalEnv)
-source("functions/async-job-progress.R", local = FALSE)
-source("functions/async-job-omim-apply.R", local = FALSE)
-source("functions/async-job-force-apply-payload.R", local = FALSE)
-source("functions/async-job-provider-handlers.R", local = FALSE)
-source("functions/async-job-maintenance-handlers.R", local = FALSE)
-source("functions/async-job-handlers.R", local = FALSE)
-source("functions/async-job-worker.R", local = FALSE)
-source("functions/async-job-worker-loop.R", local = FALSE)
 
 # Initialize the `version_json` global so snapshot generator provenance
 # (resolve_app_version(), #585) records a real application version in the worker,
@@ -42,13 +34,14 @@ if (!is.null(dw$workdir)) {
   setwd(dw$workdir)
 }
 
+log_formatter(log_formatter_fields)
+
 pool <- bootstrap_create_pool(dw)
 on.exit(pool::poolClose(pool), add = TRUE)
 
+# A drain file that exists now is a stop signal that arrived during startup, so it
+# must stay. The container command removes an old one before it starts R.
 worker_config <- async_job_worker_config_from_env()
-if (!is.null(worker_config$drain_file) && nzchar(worker_config$drain_file)) {
-  unlink(worker_config$drain_file, force = TRUE)
-}
 
 # Remove any mode-0600 MySQL option files a previously-crashed worker left
 # behind (#535 P1-1 L1). Best-effort.

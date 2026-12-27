@@ -125,34 +125,34 @@ function makeWorkflows() {
     confirmed_variation_tags,
     select_additional_references: ref([]),
     select_gene_reviews: ref([]),
-    hasReviewChanges: computed(() => true),
+    hasReviewChanges: computed(() => confirmed_variation_tags.value.length > 0),
     loadReview: vi.fn(),
     reset: vi.fn(),
+    resetReview: vi.fn(),
   };
   const statusForm = {
+    formData: { category_id: null, comment: '', problematic: false },
     hasChanges: computed(() => false),
     submitForm: vi.fn().mockResolvedValue(undefined),
     resetForm: vi.fn(),
     loadStatusByEntity: vi.fn(),
   };
-  // `close` matters: clearActiveWorkflow() calls it, and BOTH submit handlers
-  // wrap their work in `catch {}`. An incomplete stub therefore throws a
-  // TypeError that is silently swallowed AFTER the POST -- the wire assertions
-  // would still pass while the workflow never finished. The
-  // `expect(info.reset)` assertions below exist to make that impossible.
-  const modals = {
-    loadingRename: ref(false),
-    loadingDeactivate: ref(false),
-    loadingReview: ref(false),
-    loadingStatus: ref(false),
-    setLoading: vi.fn(),
-    close: vi.fn(),
-  };
+  // closeWorkflow() touches every ref below. An incomplete stub would throw after
+  // the POST; the `expect(info.reset)` assertions prove the handlers finished.
   const workflows = useModifyEntityWorkflows({
     info,
-    search: { clearAll: vi.fn(), onEntitySelected: vi.fn() },
+    search: {
+      ontology_input: ref(null),
+      ontology_display: ref(''),
+      ontology_search_results: ref([]),
+      replace_entity_input: ref(null),
+      replace_entity_display: ref(''),
+      replace_entity_search_results: ref([]),
+      replace_entity_search_loading: ref(false),
+      clearAll: vi.fn(),
+      onEntitySelected: vi.fn(),
+    },
     mutations: useEntityMutations(),
-    modals,
     statusForm,
     deactivate_check: ref(false),
     replace_check: ref(false),
@@ -165,6 +165,7 @@ function makeWorkflows() {
 describe('ModifyEntity workflows forward the confirmation to the wire', () => {
   it('inline review submit (reviewArgs)', async () => {
     const { workflows, info } = makeWorkflows();
+    await workflows.showReviewModify();
     workflows.variationZones.confirmTerm(CONFIRMED_TAG);
 
     await workflows.onSubmitReview();
@@ -179,6 +180,7 @@ describe('ModifyEntity workflows forward the confirmation to the wire', () => {
 
   it('combined status+review direct approval (getReviewArgs)', async () => {
     const { workflows, statusForm, info } = makeWorkflows();
+    await workflows.showCombinedModify();
     workflows.variationZones.confirmTerm(CONFIRMED_TAG);
     workflows.combinedDirectApproval.value = true;
 

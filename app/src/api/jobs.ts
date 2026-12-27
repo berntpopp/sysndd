@@ -57,7 +57,7 @@ export interface ClusteringSubmissionRequest {
 export interface JobHistoryEntry {
   job_id: string;
   operation: string;
-  status: 'pending' | 'running' | 'completed' | 'failed' | 'blocked' | string;
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'blocked' | string;
   submitted_at: string;
   completed_at: string | null;
   duration_seconds: number | null;
@@ -77,7 +77,7 @@ export interface JobHistoryResponse {
  */
 export interface JobStatusResponse {
   job_id: string;
-  status: 'pending' | 'running' | 'completed' | 'failed' | 'blocked' | string;
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'blocked' | string;
   operation?: string;
   submitted_at?: string;
   started_at?: string | null;
@@ -225,4 +225,27 @@ export async function getJobStatus(
 ): Promise<JobStatusResponse> {
   const path = `/api/jobs/${encodeURIComponent(job_id)}/status`;
   return apiClient.get<JobStatusResponse>(path, config);
+}
+
+/** Success body of `POST /api/jobs/<job_id>/cancel`. */
+export interface JobCancelResponse {
+  job_id: string;
+  /** `cancel_requested` while a running job is still winding down. */
+  status: 'cancelled' | 'cancel_requested';
+  status_url: string;
+}
+
+/**
+ * POST /api/jobs/<job_id>/cancel
+ *
+ * Administrator-only. Cancels a queued job at once (200) or asks a running one
+ * to stop (202). Throws AxiosError on 404 (unknown job) and 409 (finished, or a
+ * type that cannot be stopped while running).
+ */
+export async function cancelJob(
+  job_id: string,
+  config?: AxiosRequestConfig
+): Promise<JobCancelResponse> {
+  const path = `/api/jobs/${encodeURIComponent(job_id)}/cancel`;
+  return apiClient.post<JobCancelResponse>(path, undefined, config);
 }

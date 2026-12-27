@@ -6,6 +6,7 @@
 library(testthat)
 library(tibble)
 
+source_api_file("functions/import-guards.R", local = FALSE)
 source_api_file("functions/mondo-index-builder.R", local = FALSE)
 source_api_file("functions/disease-ontology-mapping-builder.R", local = FALSE)
 
@@ -14,6 +15,7 @@ source_api_file("functions/disease-ontology-mapping-builder.R", local = FALSE)
 # ---------------------------------------------------------------------------
 
 test_that("mondo_index_write inserts terms and xrefs in a test transaction", {
+  withr::local_envvar(IMPORT_MIN_ROWS_MONDO_TERMS = "1")
   with_test_db_transaction({
     conn <- getOption(".test_db_con")
 
@@ -70,6 +72,7 @@ test_that("mondo_index_write inserts terms and xrefs in a test transaction", {
 })
 
 test_that("mondo_index_write uses DELETE not TRUNCATE (rollback-safe)", {
+  withr::local_envvar(IMPORT_MIN_ROWS_MONDO_TERMS = "1")
   with_test_db_transaction({
     conn <- getOption(".test_db_con")
 

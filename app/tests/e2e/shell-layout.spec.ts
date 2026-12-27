@@ -61,7 +61,7 @@ test.describe('app shell', () => {
 test.describe('entity page', () => {
   test('the disease chip stays inside its card at 1366 px', async ({ page }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
-    await open(page, '/Entities/1848');
+    await open(page, '/Entities/123');
     const chip = page.locator('.entity-unit-disease .disease-badge');
     await expect(chip).toBeVisible();
     const cell = await page.locator('.entity-unit-disease').boundingBox();

@@ -48,164 +48,141 @@ interface SortResult {
 
 interface UrlParsingMethods {
   filterObjToStr: (filter_object: FilterObject) => string;
-  filterStrToObj: (
-    filter_string: string | null,
-    standard_object: FilterObject,
-    split_content?: string[],
-    join_char_allow?: string[]
-  ) => FilterObject;
+  filterStrToObj: (filter_string: string | null, standard_object: FilterObject) => FilterObject;
   sortStringToVariables: (sort_string: string) => SortResult;
 }
 
-export default function useUrlParsing(): UrlParsingMethods {
-  /**
-   * Converts a filter object into a filter string for URL parameters.
-   * This function takes a filter object, removes any null or empty values,
-   * and then concatenates each key-value pair into a string.
-   *
-   * @param filter_object - The filter object to convert.
-   * @returns A string representation of the filter object.
-   */
-  const filterObjToStr = (filter_object: FilterObject): string => {
-    // this function checks if a parameter is a valid object
-    const isObject = (obj: unknown): obj is Record<string, unknown> => obj === Object(obj);
+/** Operators that take a list of values. */
+const LIST_OPERATORS = ['any', 'all'];
 
-    // filter the filter object to only contain non null values
-    // based on https://stackabuse.com/how-to-filter-an-object-by-key-in-javascript/
-    // uses the self defined function "isObject"
-    const filter_string_not_empty = Object.keys(filter_object)
-      .filter((key) => isObject(filter_object[key]))
-      .filter((key) => filter_object[key].content !== null) // <-- remove null values
-      .filter((key) => filter_object[key].content !== 'null') // <-- remove null values
-      .filter((key) => filter_object[key].content !== '') // <-- remove empty values
-      .filter((key) => {
-        // <-- remove empty array values (defensive: check length property exists)
-        const { content } = filter_object[key];
-        if (content === undefined) return false;
-        if (typeof content === 'string' || Array.isArray(content)) {
-          return content.length !== 0;
-        }
-        return true; // Keep non-string/non-array values (e.g., numbers, booleans)
-      })
-      .reduce(
-        (obj, key) =>
-          Object.assign(obj, {
-            [key]: filter_object[key],
-          }),
-        {} as FilterObject
-      );
+/**
+ * `,'...'` as a whole argument; a quote inside the value is doubled. A single quote
+ * in the middle of a word is accepted, too.
+ */
+const QUOTED_VALUE = /,\s*'(?:[^']|''|'(?!'|\s*(?:[,)]|$)))*'(?=\s*(?:[,)]|$))/g;
 
-    // join all subobjects to filter string array
-    const filter_string_join = Object.keys(filter_string_not_empty).map(
-      (key) =>
-        `${filter_string_not_empty[key].operator}(${key},${[].concat(filter_string_not_empty[key].content as never).join(filter_string_not_empty[key].join_char || '')})`
-    );
+/** The end of one clause: a parenthesis and comma in front of the next operator. */
+const CLAUSE_END = /\)\s*,(?=\s*[A-Za-z]\w*\()/g;
 
-    // join filter string array into one string
-    const filter_string = filter_string_join.join(',');
+const quote = (value: string): string => `'${value.replace(/'/g, "''")}'`;
 
-    // return filter string
-    return filter_string;
-  };
+/**
+ * Values are written as they are, and quoted only where the API would otherwise
+ * read a part of the value as filter syntax.
+ */
+function serializeContent({ content, operator, join_char }: FilterField): string {
+  if (Array.isArray(content)) {
+    return content
+      .map(String)
+      .map((value) => (/,|^\s*'/.test(value) ? quote(value) : value))
+      .join(join_char || '');
+  }
+  const value = String(content);
+  if (LIST_OPERATORS.includes(operator)) return value;
+  return /\)\s*,|^\s*'/.test(value) ? quote(value) : value;
+}
 
-  /**
-   * Converts a filter string into a filter object.
-   * Parses a filter string, typically from URL parameters, and converts it
-   * into a filter object with keys representing the filter fields and values
-   * representing the filter criteria.
-   *
-   * @param filter_string - The filter string to parse.
-   * @param standard_object - The standard object structure for the filter.
-   * @param split_content - Array of delimiters for splitting the filter string.
-   * @param join_char_allow - Array of allowed characters for join operations.
-   * @returns An object representation of the filter string.
-   */
-  const filterStrToObj = (
-    filter_string: string | null,
-    standard_object: FilterObject,
-    _split_content: string[] = [',(?! )'],
-    join_char_allow: string[] = [',']
-  ): FilterObject => {
-    // check if input is empty/ null
-    if (filter_string !== null && filter_string !== 'null' && filter_string !== '') {
-      // split input by closing bracket and comma
-      const filter_array = filter_string.split('),');
+const hasContent = (field: unknown): field is FilterField => {
+  if (field !== Object(field)) return false;
+  const { content } = field as FilterField;
+  if (content === null || content === undefined || content === 'null') return false;
+  if (Array.isArray(content)) return content.some((value) => String(value).trim() !== '');
+  return typeof content === 'string' ? content.trim() !== '' : true;
+};
 
-      // define function to check array length
-      const arrayLengthOverOne = (
-        input_array: string[],
-        input_operator: string
-      ): string | string[] | null => {
-        const inputArr = input_array.filter(Boolean);
-        if (inputArr.length > 0 && (input_operator === 'any' || input_operator === 'all')) {
-          return inputArr;
-        }
-        if (inputArr.length === 0) {
-          return null;
-        }
-        return inputArr.join('');
-      };
+/**
+ * Converts a filter object into a filter string for URL parameters.
+ * Fields without a value are left out.
+ *
+ * @param filter_object - The filter object to convert.
+ * @returns `operator(column,value)` clauses joined by commas.
+ */
+function filterObjToStr(filter_object: FilterObject): string {
+  return Object.entries(filter_object)
+    .filter(([, field]) => hasContent(field))
+    .map(([column, field]) => `${field.operator}(${column},${serializeContent(field)})`)
+    .join(',');
+}
 
-      // define function to assign join_char
-      const assignJoinChar = (
-        input_string: string[],
-        input_operator: string,
-        _allowed_join_char: string[]
-      ): string | null => {
-        if (input_operator === 'any' || input_operator === 'all') {
-          return ',';
-        }
-        return null;
-      };
+/** Splits at `separator`, ignoring matches inside quoted values. */
+function splitOutsideQuotes(text: string, separator: RegExp): string[] {
+  const masked = text.replace(QUOTED_VALUE, (match) => `,${'_'.repeat(match.length - 1)}`);
+  const parts: string[] = [];
+  let from = 0;
+  for (const match of masked.matchAll(separator)) {
+    parts.push(text.slice(from, match.index));
+    from = match.index + match[0].length;
+  }
+  parts.push(text.slice(from));
+  return parts;
+}
 
-      const filter_object = filter_array.reduce((obj, str, _index) => {
-        const [firstPart, secondPart, ...restPart] = str.replace(')', '').split(/\(|,(?! )/g); // <-- replace any trailing brackets and split using regex into object components
-        const objCopy = obj;
-        if (firstPart && secondPart && restPart) {
-          // <-- Make sure the key & value are not undefined
-          objCopy[secondPart.replace(/\s+/g, '')] = {
-            content: arrayLengthOverOne(restPart, firstPart.trim()),
-            operator: firstPart.trim(),
-            join_char: assignJoinChar(restPart, firstPart.trim(), join_char_allow),
-          };
-        }
-        return objCopy;
-      }, {} as FilterObject);
+function unquote(value: string): string {
+  const quoted = /^\s*'([\s\S]*)'\s*$/.exec(value);
+  return quoted ? quoted[1].replace(/''/g, "'") : value;
+}
 
-      // return filter object
-      const return_object = { ...standard_object, ...filter_object };
-      return return_object;
+/**
+ * Converts a filter string, typically from URL parameters, into a filter object.
+ * The inverse of `filterObjToStr`: values keep their commas and parentheses.
+ *
+ * @param filter_string - The filter string to parse.
+ * @param standard_object - Fields to return for columns the string does not name.
+ */
+function filterStrToObj(filter_string: string | null, standard_object: FilterObject): FilterObject {
+  if (!filter_string || filter_string === 'null') return standard_object;
+
+  const filter_object: FilterObject = {};
+  const clauses = splitOutsideQuotes(filter_string.trim().replace(/\)$/, ''), CLAUSE_END);
+  for (const clause of clauses) {
+    // A form with one field per column cannot show groups of clauses.
+    if (/^\s*(and|or|not)\s*\(/.test(clause)) return standard_object;
+    const parsed = /^\s*(\w+)\s*\(\s*(\w+)\s*,([\s\S]*)$/.exec(clause);
+    if (!parsed) continue;
+    const [, operator, column, value] = parsed;
+    const isList = LIST_OPERATORS.includes(operator);
+    let content: string | string[] | null;
+    if (isList) {
+      // A comma followed by a space belongs to a label, not to the list.
+      const [, ...values] = splitOutsideQuotes(`,${value.trimStart()}`, /,(?! )/g);
+      const labels = values.map(unquote).filter(Boolean);
+      content = labels.length > 0 ? labels : null;
+    } else {
+      content = unquote(value) || null;
     }
-    return standard_object;
+    filter_object[column] = { content, operator, join_char: isList ? ',' : null };
+  }
+  return { ...standard_object, ...filter_object };
+}
+
+/**
+ * Converts a sorting string into an object with sorting variables.
+ * Parses a sorting string and extracts sorting direction and field.
+ *
+ * Returns Bootstrap-Vue-Next array format for sortBy (used by migrated components)
+ * plus legacy sortDesc boolean for backward compatibility.
+ *
+ * @param sort_string - The sorting string to parse (e.g., '+entity_id' or '-symbol').
+ * @returns An object containing:
+ *   - sortBy: [{ key, order }] - Bootstrap-Vue-Next array format (primary)
+ *   - sortDesc: boolean - legacy format for backward compatibility
+ *   - sortColumn: string - column key for legacy access
+ */
+function sortStringToVariables(sort_string: string): SortResult {
+  const sortStr = sort_string.trim();
+  const isDesc = sortStr.startsWith('-');
+  const columnKey = sortStr.replace('+', '').replace('-', '');
+
+  return {
+    // Bootstrap-Vue-Next array format (primary format for migrated components)
+    sortBy: [{ key: columnKey, order: isDesc ? 'desc' : 'asc' }],
+    // Legacy format for backward compatibility
+    sortDesc: isDesc,
+    sortColumn: columnKey,
   };
+}
 
-  /**
-   * Converts a sorting string into an object with sorting variables.
-   * Parses a sorting string and extracts sorting direction and field.
-   *
-   * Returns Bootstrap-Vue-Next array format for sortBy (used by migrated components)
-   * plus legacy sortDesc boolean for backward compatibility.
-   *
-   * @param sort_string - The sorting string to parse (e.g., '+entity_id' or '-symbol').
-   * @returns An object containing:
-   *   - sortBy: [{ key, order }] - Bootstrap-Vue-Next array format (primary)
-   *   - sortDesc: boolean - legacy format for backward compatibility
-   *   - sortColumn: string - column key for legacy access
-   */
-  const sortStringToVariables = (sort_string: string): SortResult => {
-    const sortStr = sort_string.trim();
-    const isDesc = sortStr.substr(0, 1) === '-';
-    const columnKey = sortStr.replace('+', '').replace('-', '');
-
-    return {
-      // Bootstrap-Vue-Next array format (primary format for migrated components)
-      sortBy: [{ key: columnKey, order: isDesc ? 'desc' : 'asc' }],
-      // Legacy format for backward compatibility
-      sortDesc: isDesc,
-      sortColumn: columnKey,
-    };
-  };
-
+export default function useUrlParsing(): UrlParsingMethods {
   return {
     filterObjToStr,
     filterStrToObj,

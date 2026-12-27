@@ -16,7 +16,7 @@ EXPORT_MAX_ROWS <- 10000L # Maximum rows for full export / page_size=all
 
 #' Validate Page Size
 #'
-#' Validates and sanitizes page_size parameter with configurable maximum limit.
+#' Checks the page_size parameter and caps it at a configurable maximum.
 #'
 #' @param page_size Character or numeric page size value
 #' @param max_size Integer maximum allowed page size (default: 500)
@@ -24,36 +24,20 @@ EXPORT_MAX_ROWS <- 10000L # Maximum rows for full export / page_size=all
 #' @return Character validated page size ("all" or numeric as string)
 #'
 #' @details
-#' Validation rules:
-#' - If page_size == "all", returns "all" unchanged
-#' - If page_size > max_size, caps at max_size and logs warning
-#' - If page_size < 1, returns "10" (default)
-#' - Returns validated integer as character for API consistency
+#' - "all" is returned unchanged
+#' - a page size above max_size is capped, with a warning in the log
+#' - anything that is not a positive whole number stops with a 400
 #'
 #' @examples
 #' validate_page_size("all")           # Returns "all"
 #' validate_page_size(100)             # Returns "100"
 #' validate_page_size(1000)            # Returns "500" + logs warning
-#' validate_page_size(0)               # Returns "10"
 validate_page_size <- function(page_size, max_size = PAGINATION_MAX_SIZE) {
-  # Handle "all" case - no validation needed
   if (is.character(page_size) && page_size == "all") {
     return("all")
   }
 
-  # Convert to integer
-  page_size_int <- as.integer(page_size)
-
-  # Check if conversion failed
-  if (is.na(page_size_int)) {
-    log_warn(paste0(
-      "Invalid page_size provided: '", page_size,
-      "'. Defaulting to 10."
-    ))
-    return("10")
-  }
-
-  # Apply maximum limit
+  page_size_int <- parse_page_size(page_size)
   if (page_size_int > max_size) {
     log_warn(paste0(
       "Page size ", page_size_int, " exceeds maximum allowed (", max_size,
@@ -62,17 +46,8 @@ validate_page_size <- function(page_size, max_size = PAGINATION_MAX_SIZE) {
     page_size_int <- max_size
   }
 
-  # Apply minimum limit
-  if (page_size_int < 1) {
-    log_warn(paste0(
-      "Page size ", page_size_int, " is below minimum (1). ",
-      "Defaulting to 10."
-    ))
-    return("10")
-  }
-
   # Return validated size as character for API consistency
-  return(as.character(page_size_int))
+  as.character(page_size_int)
 }
 
 #' Generate Cursor Pagination Information (Safe)

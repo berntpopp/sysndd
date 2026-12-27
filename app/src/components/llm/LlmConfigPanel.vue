@@ -15,6 +15,11 @@
       {{ invalidModelMessage }}
     </BAlert>
 
+    <BAlert v-if="ignoredSelectionMessage" variant="warning" :model-value="true">
+      <strong>The selected model is not used.</strong>
+      {{ ignoredSelectionMessage }}
+    </BAlert>
+
     <BAlert v-if="operatorAllowedMessage" variant="warning" :model-value="true">
       <strong>Operator-allowlisted Gemini model.</strong>
       {{ operatorAllowedMessage }}
@@ -43,6 +48,19 @@
             </span>
           </small>
         </BFormText>
+        <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+          <small class="text-muted">{{ sourceMessage }}</small>
+          <BButton
+            v-if="storedModel"
+            variant="outline-secondary"
+            size="sm"
+            data-testid="llm-reset-model"
+            :disabled="loading"
+            @click="emit('reset-model')"
+          >
+            Reset to server default
+          </BButton>
+        </div>
       </BFormGroup>
 
       <BFormGroup label="Rate Limiting" class="mt-4">
@@ -107,6 +125,7 @@ import { ref, computed, watch } from 'vue';
 import {
   BCard,
   BAlert,
+  BButton,
   BForm,
   BFormGroup,
   BFormSelect,
@@ -124,6 +143,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'update-model', model: string): void;
+  (e: 'reset-model'): void;
 }>();
 
 const selectedModel = ref(props.config?.current_model || '');
@@ -154,8 +174,35 @@ const invalidModelMessage = computed(() => {
   return props.config.warning || `${props.config.current_model} is not allowed.`;
 });
 
+// The API sends a missing value as {} or null.
+const storedModel = computed(() => {
+  const model: unknown = props.config?.selected_model;
+  return typeof model === 'string' ? model : '';
+});
+
+// The stored model was withdrawn; the API names it and the one it uses instead.
+const ignoredSelectionMessage = computed(() => {
+  if (!props.config?.valid || !storedModel.value) return '';
+  if (props.config.source === 'admin') return '';
+  return props.config.warning || `${storedModel.value} is no longer available.`;
+});
+
+const sourceMessage = computed(() => {
+  switch (props.config?.source) {
+    case 'admin':
+      return 'Selected on this page.';
+    case 'env':
+      return 'Set by the GEMINI_MODEL environment variable.';
+    case 'config':
+      return 'Set by the server configuration.';
+    default:
+      return 'Built-in default.';
+  }
+});
+
 const operatorAllowedMessage = computed(() => {
   if (!props.config?.operator_allowed || !props.config.valid) return '';
+  if (ignoredSelectionMessage.value) return '';
   return props.config.warning || `${props.config.current_model} is allowed by operator override.`;
 });
 

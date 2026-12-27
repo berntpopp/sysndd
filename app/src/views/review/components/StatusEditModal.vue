@@ -22,12 +22,13 @@
     no-close-on-backdrop
     header-class="border-bottom-0 pb-0"
     footer-class="border-top-0 pt-0"
-    :busy="loading"
+    :busy="loading || isSaving"
     @show="$emit('show')"
     @ok="
       $event.preventDefault();
       $emit('ok');
     "
+    @hide="onHide"
   >
     <template #title>
       <div class="d-flex align-items-center">
@@ -51,14 +52,18 @@
           </span>
         </div>
         <div class="d-flex gap-2">
-          <BButton variant="outline-secondary" @click="cancel()"> Cancel </BButton>
-          <BButton variant="primary" @click="ok()">
+          <BButton variant="outline-secondary" :disabled="isSaving" @click="cancel()">
+            Cancel
+          </BButton>
+          <BButton variant="primary" :disabled="loading || isSaving" @click="ok()">
             <i class="bi bi-check-lg me-1" />
             Save Status
           </BButton>
         </div>
       </div>
     </template>
+
+    <DraftRestoreNotice :draft="draft" label="status" :disabled="isSaving" />
 
     <!-- Entity context header -->
     <div class="bg-light rounded-3 p-3 mb-4">
@@ -94,7 +99,7 @@
       </div>
     </div>
 
-    <BOverlay :show="loading" rounded="sm">
+    <BOverlay :show="loading || isSaving" rounded="sm">
       <BForm @submit.stop.prevent="$emit('ok')">
         <h6 class="text-muted border-bottom pb-2 mb-3">
           <i class="bi bi-diagram-3 me-2" />
@@ -190,10 +195,13 @@ import EntityBadge from '@/components/ui/EntityBadge.vue';
 import GeneBadge from '@/components/ui/GeneBadge.vue';
 import DiseaseBadge from '@/components/ui/DiseaseBadge.vue';
 import InheritanceBadge from '@/components/ui/InheritanceBadge.vue';
+import DraftRestoreNotice from '@/views/curate/components/DraftRestoreNotice.vue';
+import { holdOpenWhile } from '@/utils/modalEvents';
 
 export default {
   name: 'StatusEditModal',
   components: {
+    DraftRestoreNotice,
     EntityBadge,
     GeneBadge,
     DiseaseBadge,
@@ -218,11 +226,13 @@ export default {
     },
     loading: { type: Boolean, default: false },
     // Escape closes an untouched form; with edits it is blocked so nothing is lost.
+    // Unsaved text of an earlier session (`useEditorDraft`).
+    draft: { type: Object, default: null },
     dirty: { type: Boolean, default: false },
     isSaving: { type: Boolean, default: false },
     userIcon: { type: Object, default: () => ({}) },
   },
-  emits: ['show', 'ok'],
+  emits: ['show', 'ok', 'closed'],
   computed: {
     normalizedStatusOptions() {
       if (!this.statusOptions || !Array.isArray(this.statusOptions)) return [];
@@ -265,6 +275,11 @@ export default {
     },
   },
   methods: {
+    /** `closed` tells the parent that the text in the form was given up. */
+    onHide(event) {
+      holdOpenWhile(this.isSaving, event);
+      if (!this.isSaving && event.trigger !== 'ok') this.$emit('closed');
+    },
     show() {
       this.$refs[this.modalDescriptor.id]?.show();
     },

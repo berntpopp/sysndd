@@ -74,7 +74,7 @@ dbClearResult(rs)
 ############################################
 ## 2) Create pubtator_search_cache
 ##
-## Holds data returned by pubtator_v3_pmids_from_request (columns:
+## Holds data returned by pubtator_fetch_search_page() (columns:
 ##   id, pmid, doi, title, journal, date, score, text_hl).
 ## We store them in MySQL with typical column types (adjust as needed).
 ## Also references pubtator_query_cache.query_id

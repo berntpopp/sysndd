@@ -8,7 +8,9 @@
   >
     <template #header>
       <div class="d-flex justify-content-between align-items-center">
-        <span class="fw-semibold small">ClinVar Variants ({{ totalCount }})</span>
+        <span class="fw-semibold small"
+          >ClinVar Variants<template v-if="!error"> ({{ totalCount }})</template></span
+        >
         <BButton
           variant="link"
           size="sm"
@@ -106,10 +108,7 @@ import { computed, ref } from 'vue';
 import { BCard, BButton, BSpinner, BPopover } from 'bootstrap-vue-next';
 import type { ClinVarVariant } from '@/types/external';
 import { normalizeClinVarSignificance } from '@/types/clinvarSignificance';
-import type {
-  ClinVarClassBreakdown,
-  ClinVarConsequenceCount,
-} from '@/composables/useGeneClinVarCounts';
+import type { ClinVarClassBreakdown, ClinVarConsequenceCount } from '@/api/external';
 
 export interface ClinVarCounts {
   pathogenic: number;

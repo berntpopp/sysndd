@@ -387,6 +387,50 @@ describe('useUserApprovalQueue', () => {
       expect(queue.showReviewModal.value).toBe(false);
     });
 
+    it('does not approve the user when the role could not be saved', async () => {
+      const axios = await getAxiosMock();
+      const onToast = vi.fn();
+      const failure = new Error('role refused');
+      axios.put.mockRejectedValueOnce(failure);
+
+      const queue = useUserApprovalQueue({ onToast });
+      queue.reviewUser({ ...PENDING_ALICE, user_role: 'Curator' });
+      await queue.handleApproveWithChanges();
+      await flushPromises();
+
+      expect(axios.put).toHaveBeenCalledTimes(1);
+      expect(axios.put.mock.calls[0][0]).toBe('/api/user/change_role');
+      expect(onToast.mock.calls).toEqual([[failure, 'Error', 'danger']]);
+      expect(queue.showReviewModal.value).toBe(true);
+    });
+
+    it('keeps the dialog open when the decision could not be saved', async () => {
+      const axios = await getAxiosMock();
+      axios.put.mockRejectedValue(new Error('boom'));
+      const queue = useUserApprovalQueue({ onToast: vi.fn() });
+
+      queue.approveUser(PENDING_ALICE);
+      await queue.confirmApprove();
+      expect(queue.showApproveModal.value).toBe(true);
+
+      queue.rejectUser(PENDING_ALICE);
+      await queue.confirmReject();
+      expect(queue.showRejectModal.value).toBe(true);
+      expect(queue.isDeciding.value).toBe(false);
+      axios.put.mockReset();
+    });
+
+    it('sends one request for a double click', async () => {
+      const axios = await getAxiosMock();
+      axios.put.mockResolvedValue({ data: { message: 'ok' } });
+      axios.get.mockResolvedValueOnce({ data: { data: [] } });
+      const queue = useUserApprovalQueue();
+      queue.approveUser(PENDING_ALICE);
+      await Promise.all([queue.confirmApprove(), queue.confirmApprove()]);
+      await flushPromises();
+      expect(axios.put).toHaveBeenCalledTimes(1);
+    });
+
     it('handleApproveWithChanges skips the role call when no role is selected', async () => {
       const axios = await getAxiosMock();
       axios.put.mockResolvedValue({ data: { message: 'ok' } });

@@ -12,13 +12,25 @@ require(logger)
 require(DBI)
 
 
+# Rows an administrator can act on: the current row of each cluster, and pending
+# rows that are newer than it. The latter come from a forced regeneration that the
+# judge did not accept; the published summary stays current until somebody
+# validates the new one (update_validation_status() applies the same rule).
+.LLM_REVIEWABLE_ROWS_SQL <- paste(
+  "(is_current = TRUE OR (validation_status = 'pending' AND EXISTS (",
+  "SELECT 1 FROM llm_cluster_summary_cache cur",
+  "WHERE cur.cluster_hash = llm_cluster_summary_cache.cluster_hash",
+  "AND cur.cluster_type = llm_cluster_summary_cache.cluster_type",
+  "AND cur.is_current = TRUE AND cur.cache_id < llm_cluster_summary_cache.cache_id)))"
+)
+
 #' Get cache statistics for admin dashboard
 #'
 #' Returns aggregate statistics about LLM cache entries and generation logs.
 #' Used by admin dashboard to display system health and usage metrics.
 #'
 #' @return List with:
-#'   - total_entries: Integer, total current cache entries
+#'   - total_entries: Integer, current entries and newer ones that await review
 #'   - by_status: List with counts for pending, validated, rejected
 #'   - by_type: List with counts for functional, phenotype
 #'   - last_generation: POSIXct, timestamp of most recent generation
@@ -42,8 +54,8 @@ require(DBI)
 get_cache_statistics <- function() {
   log_info("Fetching cache statistics")
 
-  # Get cache entry counts by status (current entries only)
-  cache_stats <- db_execute_query(
+  # The same rows as in the summary list below.
+  cache_stats <- db_execute_query(paste(
     "SELECT
        COUNT(*) as total_entries,
        SUM(CASE WHEN validation_status = 'pending' THEN 1 ELSE 0 END) as pending,
@@ -65,16 +77,16 @@ get_cache_statistics <- function() {
                 AND validation_status = 'rejected' THEN 1 ELSE 0 END) as phenotype_rejected,
        MAX(created_at) as last_generation
      FROM llm_cluster_summary_cache
-     WHERE is_current = TRUE"
-  )
+     WHERE", .LLM_REVIEWABLE_ROWS_SQL
+  ))
 
-  # Get token totals from generation logs (success only)
+  # Get token totals from generation logs. Calls whose answer was refused or
+  # could not be stored are paid for as well.
   token_stats <- db_execute_query(
     "SELECT
        COALESCE(SUM(tokens_input), 0) as total_tokens_input,
        COALESCE(SUM(tokens_output), 0) as total_tokens_output
-     FROM llm_generation_log
-     WHERE status = 'success'"
+     FROM llm_generation_log"
   )
 
   # Estimate cost via the active model's catalog pricing (not a hardcoded rate).
@@ -118,7 +130,8 @@ get_cache_statistics <- function() {
 #' Get cached summaries with pagination and filtering
 #'
 #' Returns paginated cache entries for admin browser. Supports filtering
-#' by cluster type and validation status.
+#' by cluster type and validation status. A row with `is_current = 0` is a
+#' proposed replacement for the published summary of the same cluster.
 #'
 #' @param cluster_type Character or NULL, filter by "functional" or "phenotype"
 #' @param validation_status Character or NULL, filter by "pending", "validated", "rejected"
@@ -154,7 +167,7 @@ get_cached_summaries_paginated <- function(
   per_page <- as.integer(per_page)
 
   # Build WHERE clause dynamically
-  where_clauses <- "is_current = TRUE"
+  where_clauses <- .LLM_REVIEWABLE_ROWS_SQL
   params <- list()
 
   if (!is.null(cluster_type) && cluster_type != "") {

@@ -13,7 +13,7 @@
 #
 # The database is already there and the migrations are the project's own
 # source of truth for the schema, so the fix is simply to run them. This is a
-# real schema, not a mock: the same 51 migrations the API applies at startup,
+# real schema, not a mock: the same migrations the API applies at startup,
 # on the same MySQL image, so an integration test exercises the constraints,
 # views and defaults it will actually meet in production.
 #

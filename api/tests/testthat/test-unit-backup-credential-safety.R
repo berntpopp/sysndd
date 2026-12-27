@@ -8,6 +8,7 @@ library(testthat)
 
 if (!exists("%||%")) `%||%` <- function(a, b) if (is.null(a)) b else a
 
+source_api_file("functions/backup-restore-filter.R", local = FALSE)
 source_api_file("functions/backup-functions.R", local = FALSE)
 
 # Password deliberately contains every option-file metacharacter: '#', space,
@@ -36,7 +37,11 @@ test_that("restore command carries --defaults-extra-file, never the password, an
     expect_false(grepl("-p\"", cmd, fixed = TRUE))
   }
   expect_true(grepl("gunzip -c", cmd_gz, fixed = TRUE))
-  expect_true(grepl(" < ", cmd_sql, fixed = TRUE))
+  expect_false(grepl("gunzip", cmd_sql, fixed = TRUE))
+  for (cmd in list(cmd_gz, cmd_sql)) {
+    expect_true(grepl("set -o pipefail", cmd, fixed = TRUE))
+    expect_true(grepl("backup-restore-filter.awk", cmd, fixed = TRUE))
+  }
 })
 
 test_that("option-file body escapes exactly per MySQL [client] quoting", {
@@ -105,7 +110,7 @@ test_that("real client AUTHENTICATES with a special-character password from the 
   auth <- suppressWarnings(system2(
     client,
     c(paste0("--defaults-extra-file=", path),
-      "-h", tcfg$host, "-P", as.character(tcfg$port), "-u", uname, "-e", "SELECT 1"),
+      "-h", tcfg$host, "-P", as.character(tcfg$port), "-u", uname, "-e", shQuote("SELECT 1")),
     stdout = TRUE, stderr = TRUE
   ))
   # Exact-password auth must succeed: the option file's decoded password is correct.
@@ -117,7 +122,7 @@ test_that("real client AUTHENTICATES with a special-character password from the 
   auth_bad <- suppressWarnings(system2(
     client,
     c(paste0("--defaults-extra-file=", bad),
-      "-h", tcfg$host, "-P", as.character(tcfg$port), "-u", uname, "-e", "SELECT 1"),
+      "-h", tcfg$host, "-P", as.character(tcfg$port), "-u", uname, "-e", shQuote("SELECT 1")),
     stdout = TRUE, stderr = TRUE
   ))
   expect_false(identical(attr(auth_bad, "status") %||% 0, 0L))

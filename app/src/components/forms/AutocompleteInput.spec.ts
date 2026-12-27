@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount } from '@vue/test-utils';
+import { defineComponent, nextTick, ref } from 'vue';
 import AutocompleteInput from './AutocompleteInput.vue';
 
 /**
@@ -34,6 +35,33 @@ function mountOpen(props: Record<string, unknown> = {}) {
     },
   });
 }
+
+describe('AutocompleteInput typing over a selection', () => {
+  it('keeps the first character and still follows outside changes', async () => {
+    const Parent = defineComponent({
+      components: { AutocompleteInput },
+      setup: () => ({ id: ref<string | null>('1'), display: ref('CHD8') }),
+      template: `<AutocompleteInput v-model="id" v-model:display-value="display"
+        label="Entity" input-id="entity" :results="[]" />`,
+    });
+    const wrapper = mount(Parent, { global: { stubs: { teleport: true } } });
+    const input = wrapper.find('input');
+
+    await input.setValue('A');
+    await nextTick();
+    expect(input.element.value).toBe('A');
+    expect(wrapper.vm.id).toBeNull();
+    await input.setValue('AR');
+    expect(input.element.value).toBe('AR');
+
+    wrapper.vm.display = 'ARID1B';
+    await nextTick();
+    expect(input.element.value).toBe('ARID1B');
+    wrapper.vm.display = '';
+    await nextTick();
+    expect(input.element.value).toBe('');
+  });
+});
 
 describe('AutocompleteInput noResultsMessage', () => {
   beforeEach(() => {

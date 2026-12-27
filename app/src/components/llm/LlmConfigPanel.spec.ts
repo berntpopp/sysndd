@@ -45,6 +45,7 @@ function mountPanel(overrides: Partial<LlmConfig> = {}) {
     },
     global: {
       stubs: {
+        BButton: { template: '<button><slot /></button>' },
         BCard: { template: '<section><slot name="header" /><slot /></section>' },
         BAlert: { template: '<div role="alert"><slot /></div>' },
         BForm: { template: '<form><slot /></form>' },
@@ -104,6 +105,42 @@ describe('LlmConfigPanel', () => {
 
     expect(wrapper.text()).toContain('Current Gemini model is invalid');
     expect(wrapper.text()).toContain('shut down');
+  });
+
+  it('offers a reset only while a model is stored', async () => {
+    expect(mountPanel().find('[data-testid="llm-reset-model"]').exists()).toBe(false);
+
+    const wrapper = mountPanel({ source: 'admin', selected_model: 'gemini-3.5-flash' });
+    expect(wrapper.text()).toContain('Selected on this page');
+    await wrapper.get('[data-testid="llm-reset-model"]').trigger('click');
+    expect(wrapper.emitted('reset-model')).toHaveLength(1);
+  });
+
+  // R sends a missing value as {} or null, depending on how it is written there.
+  it.each([{}, null, ''])('treats %j as no stored model', (selected) => {
+    const wrapper = mountPanel({
+      gemini_configured: true,
+      valid: true,
+      source: 'default',
+      warning: null,
+      selected_model: selected as unknown as string,
+    });
+    expect(wrapper.text()).not.toContain('The selected model is not used');
+    expect(wrapper.text()).not.toContain('[object Object]');
+    expect(wrapper.find('[data-testid="llm-reset-model"]').exists()).toBe(false);
+  });
+
+  it('says when the stored model is gone and another one is used', () => {
+    const wrapper = mountPanel({
+      gemini_configured: true,
+      selected_model: 'gemini-3-pro-preview',
+      source: 'default',
+      warning:
+        'The selected Gemini model gemini-3-pro-preview is no longer available. SysNDD uses gemini-3.5-flash (default) instead.',
+    });
+
+    expect(wrapper.text()).toContain('The selected model is not used');
+    expect(wrapper.text()).toContain('gemini-3-pro-preview is no longer available');
   });
 
   it('shows an operator allowlist warning', () => {

@@ -5,7 +5,7 @@
 library(jsonlite)
 
 mcp_serialize_result <- function(value, output_mode = Sys.getenv("MCP_OUTPUT_MODE", "json_text")) {
-  text <- jsonlite::toJSON(value, auto_unbox = TRUE, null = "null", na = "null")
+  text <- jsonlite::toJSON(value, auto_unbox = TRUE, digits = NA, null = "null", na = "null")
   structure(
     text,
     sysndd_mcp_payload = value,

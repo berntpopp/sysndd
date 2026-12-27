@@ -21,6 +21,13 @@ vi.mock('@/api/nddscore', () => ({
   fetchHpoTerms: vi.fn(),
 }));
 
+const { exportToExcel, makeToast } = vi.hoisted(() => ({
+  exportToExcel: vi.fn(),
+  makeToast: vi.fn(),
+}));
+vi.mock('@/composables/useExcelExport', () => ({ useExcelExport: () => ({ exportToExcel }) }));
+vi.mock('@/composables/useToast', () => ({ default: () => ({ makeToast }) }));
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -31,7 +38,10 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function genesPage(data: Array<Record<string, unknown>> = [], overrides: Record<string, unknown> = {}) {
+function genesPage(
+  data: Array<Record<string, unknown>> = [],
+  overrides: Record<string, unknown> = {}
+) {
   return { data, total: data.length, page: 1, page_size: 10, ...overrides };
 }
 
@@ -54,6 +64,8 @@ beforeEach(() => {
   (fetchHpoTerms as unknown as Mock).mockReset();
   (fetchGenePredictions as unknown as Mock).mockResolvedValue(genesPage());
   (fetchHpoTerms as unknown as Mock).mockResolvedValue([]);
+  exportToExcel.mockReset().mockResolvedValue(undefined);
+  makeToast.mockReset();
 });
 
 describe('useNddScoreGeneTable — URL hydration', () => {
@@ -276,5 +288,70 @@ describe('useNddScoreGeneTable — HPO-load graceful degradation', () => {
 
     api.hpoTermSearch.value = 'seizure';
     expect(api.filteredHpoTermOptions.value).toEqual([]);
+  });
+});
+
+describe('useNddScoreGeneTable: Excel export', () => {
+  const gene = (id: number) => ({ hgnc_id: `HGNC:${id}`, gene_symbol: `G${id}` });
+  const genes = Array.from({ length: 450 }, (_, index) => gene(index + 1));
+
+  /** The API: pages of at most 200 rows. */
+  const answerPages = (all = genes) =>
+    (fetchGenePredictions as unknown as Mock).mockImplementation(({ page = 1, pageSize = 25 }) => {
+      const size = Math.min(pageSize, 200);
+      return Promise.resolve(
+        genesPage(all.slice((page - 1) * size, page * size), {
+          total: all.length,
+          page,
+          page_size: size,
+        })
+      );
+    });
+
+  it('contains every matching gene, not only the page on screen', async () => {
+    answerPages();
+    const { api } = await mountTable();
+    api.columnFilters.risk_tier = 'High';
+    expect(api.rows.value).toHaveLength(10);
+
+    const done = api.requestExcel();
+    expect(api.isExporting.value).toBe(true);
+    api.columnFilters.risk_tier = 'Low';
+    await done;
+
+    expect(exportToExcel.mock.calls[0][0]).toEqual(genes);
+    const requests = (fetchGenePredictions as unknown as Mock).mock.calls.slice(1);
+    expect(requests.map(([query]) => query.page)).toEqual([1, 2, 3]);
+    expect(requests.every(([query]) => query.riskTier === 'High')).toBe(true);
+    expect(api.isExporting.value).toBe(false);
+  });
+
+  it('lists a gene once when rows move between two pages', async () => {
+    answerPages([...genes.slice(0, 200), ...genes.slice(199)]);
+    const { api } = await mountTable();
+    await api.requestExcel();
+    expect(exportToExcel.mock.calls[0][0]).toEqual(genes);
+  });
+
+  it('writes no partial file when a page fails', async () => {
+    answerPages();
+    const { api } = await mountTable();
+    (fetchGenePredictions as unknown as Mock)
+      .mockResolvedValueOnce(genesPage(genes.slice(0, 200), { total: 450, page_size: 200 }))
+      .mockRejectedValueOnce(new Error('timeout'));
+    await api.requestExcel();
+    expect(exportToExcel).not.toHaveBeenCalled();
+    expect(makeToast).toHaveBeenCalledWith(expect.any(Error), 'Error downloading Excel', 'danger');
+    expect(api.isExporting.value).toBe(false);
+  });
+
+  it('stops reading pages when the user leaves', async () => {
+    answerPages();
+    const { api, wrapper } = await mountTable();
+    const done = api.requestExcel();
+    wrapper.unmount();
+    await done;
+    expect(fetchGenePredictions).toHaveBeenCalledTimes(2);
+    expect(exportToExcel).not.toHaveBeenCalled();
   });
 });

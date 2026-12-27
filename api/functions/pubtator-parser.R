@@ -26,40 +26,49 @@ generate_query_hash <- function(query_string) {
 #' jsonlite::fromJSON() simplifies the PubTator3 array into a data frame where
 #' each row is one document. The passages column becomes a list of data frames.
 #'
+#' Failures raise, so the caller's retry loop sees them. Only a definite "no such
+#' documents" answer (an empty array, or HTTP 400/404, which PubTator sends when
+#' it knows none of the requested PMIDs) yields NULL.
+#'
 #' @param url The BioCJSON API URL to fetch
-#' @return A data frame with one row per document, or NULL on failure.
-#'         Columns include: id, passages (list column), pmid, etc.
+#' @return A data frame with one row per document (columns include id, passages
+#'   (list column), pmid), or NULL when PubTator has no documents.
 #' @export
 pubtator_parse_biocjson <- function(url) {
-  tryCatch(
-    {
-      json_text <- paste(suppressWarnings(readLines(url)), collapse = "")
-      if (is.null(json_text) || nchar(json_text) == 0) {
-        log_warn("pubtator_parse_biocjson: empty response from {url}")
+  json_text <- tryCatch(
+    pubtator_get_text(url),
+    pubtator_http_error = function(e) {
+      if (e$status %in% c(400L, 404L)) {
+        log_info("pubtator_parse_biocjson: no documents (HTTP {e$status})")
         return(NULL)
       }
-      parsed <- fromJSON(json_text, simplifyVector = TRUE, simplifyDataFrame = TRUE)
-      if (!"PubTator3" %in% names(parsed)) {
-        log_warn("pubtator_parse_biocjson: no 'PubTator3' key in response")
-        return(NULL)
-      }
-      docs_df <- parsed[["PubTator3"]]
-      if (!is.data.frame(docs_df) || nrow(docs_df) == 0) {
-        log_warn("pubtator_parse_biocjson: PubTator3 is empty or not a data frame")
-        return(NULL)
-      }
-      # Ensure 'id' column exists (copy from '_id' if needed)
-      if (!"id" %in% names(docs_df) && "_id" %in% names(docs_df)) {
-        docs_df$id <- docs_df$`_id`
-      }
-      log_info("pubtator_parse_biocjson: parsed {nrow(docs_df)} documents")
-      return(docs_df)
-    },
-    error = function(e) {
-      log_warn(skip_formatter(paste("pubtator_parse_biocjson error:", e$message)))
-      return(NULL)
+      stop(e)
     }
   )
+  if (is.null(json_text)) {
+    return(NULL)
+  }
+
+  parsed <- fromJSON(json_text, simplifyVector = TRUE, simplifyDataFrame = TRUE)
+  if (!"PubTator3" %in% names(parsed)) {
+    stop("PubTator response has no 'PubTator3' key", call. = FALSE)
+  }
+  docs_df <- parsed[["PubTator3"]]
+  if (length(docs_df) == 0) {
+    return(NULL)
+  }
+  if (!is.data.frame(docs_df)) {
+    stop("PubTator3 documents have an unexpected shape", call. = FALSE)
+  }
+  if (nrow(docs_df) == 0) {
+    return(NULL)
+  }
+  # Ensure 'id' column exists (copy from '_id' if needed)
+  if (!"id" %in% names(docs_df) && "_id" %in% names(docs_df)) {
+    docs_df$id <- docs_df$`_id`
+  }
+  log_info("pubtator_parse_biocjson: parsed {nrow(docs_df)} documents")
+  docs_df
 }
 
 #------------------------------------------------------------------------------
@@ -242,31 +251,37 @@ safe_as_json <- function(x) {
 compute_pubtator_gene_symbols <- function(query_id, conn) {
   log_info("Computing human gene symbols for query_id={query_id}...")
 
-  # Source 1: Annotation cache (direct entrez_id + name fallback)
+  # Source 1: Annotation cache (direct entrez_id + name fallback).
+  # The two tables use different character sets. Reducing the annotations first
+  # and converting their side keeps MySQL from cross-joining every annotation
+  # with every gene.
   gene_symbols_df <- db_execute_query(
-    "SELECT search_id,
+    "WITH genes AS (
+       SELECT DISTINCT a.search_id, a.normalized_id, a.name
+       FROM pubtator_search_cache s
+       JOIN pubtator_annotation_cache a ON a.search_id = s.search_id AND a.type = 'Gene'
+       WHERE s.query_id = ?
+     )
+     SELECT search_id,
             GROUP_CONCAT(DISTINCT symbol ORDER BY symbol SEPARATOR ',') AS gene_symbols
      FROM (
-       SELECT s.search_id, nal.symbol
-       FROM pubtator_search_cache s
-       JOIN pubtator_annotation_cache a ON s.search_id = a.search_id
-       JOIN non_alt_loci_set nal ON nal.entrez_id = a.normalized_id
-       WHERE s.query_id = ?
-         AND a.type = 'Gene'
-         AND a.normalized_id IS NOT NULL
-         AND a.normalized_id != ''
+       SELECT g.search_id, m.symbol
+       FROM genes g
+       JOIN (
+         SELECT ids.normalized_id, nal.symbol
+         FROM (SELECT DISTINCT normalized_id FROM genes WHERE normalized_id != '') ids
+         JOIN non_alt_loci_set nal
+           ON nal.entrez_id = CONVERT(ids.normalized_id USING utf8mb3) COLLATE utf8mb3_general_ci
+       ) m ON m.normalized_id = g.normalized_id
        UNION
-       SELECT s.search_id, nal.symbol
-       FROM pubtator_search_cache s
-       JOIN pubtator_annotation_cache a ON s.search_id = a.search_id
-       JOIN non_alt_loci_set nal ON UPPER(nal.symbol) = UPPER(a.name)
-       WHERE s.query_id = ?
-         AND a.type = 'Gene'
-         AND a.name IS NOT NULL
-         AND a.name != ''
+       SELECT g.search_id, nal.symbol
+       FROM genes g
+       JOIN non_alt_loci_set nal
+         ON nal.symbol = CONVERT(g.name USING utf8mb3) COLLATE utf8mb3_general_ci
+       WHERE g.name != ''
      ) gene_matches
      GROUP BY search_id",
-    list(query_id, query_id),
+    list(query_id),
     conn = conn
   )
 
@@ -365,12 +380,17 @@ compute_pubtator_gene_symbols <- function(query_id, conn) {
 
   if (nrow(gene_symbols_df) > 0) {
     log_info("Updating gene_symbols for {nrow(gene_symbols_df)} publications")
-    for (r in seq_len(nrow(gene_symbols_df))) {
+    chunk_size <- 500L
+    for (start in seq(1L, nrow(gene_symbols_df), by = chunk_size)) {
+      chunk <- gene_symbols_df[start:min(start + chunk_size - 1L, nrow(gene_symbols_df)), ]
       db_execute_statement(
-        "UPDATE pubtator_search_cache
-         SET gene_symbols = ?
-         WHERE search_id = ?",
-        list(gene_symbols_df$gene_symbols[r], gene_symbols_df$search_id[r]),
+        paste0(
+          "UPDATE pubtator_search_cache s
+           JOIN (VALUES ", paste(rep("ROW(?, ?)", nrow(chunk)), collapse = ", "),
+          ") AS v (search_id, gene_symbols) ON v.search_id = s.search_id
+           SET s.gene_symbols = v.gene_symbols"
+        ),
+        as.list(c(rbind(as.character(chunk$search_id), chunk$gene_symbols))),
         conn = conn
       )
     }

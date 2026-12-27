@@ -7,8 +7,11 @@
 #### into response-fields-helpers.R in WP8 (#401, part of #346).
 ####
 #### Dependencies (loaded by start_sysndd_api.R):
-####   dplyr, tidyr, tibble, stringr, rlang, jsonlite
-####   pool global (used by generate_filter_expressions for hash lookups)
+####   dplyr, tibble, stringr, stringi, rlang, jsonlite
+####   filter-parser.R (parse_filter_string())
+####   filter-apply.R (defines the predicates the filter expressions call, and
+####   apply_filter_expressions() / collect_with_filter_pushdown() to run them)
+####   hash-repository.R (hash_find_by_value(), for equals(hash,...) clauses)
 
 
 #' Assert a column identifier is a bare identifier and (optionally) allowlisted.
@@ -49,12 +52,23 @@ validate_query_column <- function(column, allowed_columns = NULL) {
 #' literal into executable R / injected SQL (RCE). Backslash is escaped first so
 #' an escaped quote is not itself re-doubled. (#security filter-value injection)
 #'
+#' Characters outside ASCII become `\u` escapes, because `parse_exprs()` would
+#' garble them when the process does not run in a UTF-8 locale.
+#'
 #' @param x A value (coerced to character) to embed inside single quotes.
-#' @return The value with backslashes and single quotes escaped.
+#' @return The value with backslashes, single quotes and non-ASCII characters
+#'   escaped.
 escape_r_string_literal <- function(x) {
-  x <- as.character(x)
+  x <- enc2utf8(as.character(x))
   x <- gsub("\\", "\\\\", x, fixed = TRUE)
-  gsub("'", "\\'", x, fixed = TRUE)
+  x <- gsub("'", "\\'", x, fixed = TRUE)
+  accented <- which(!stringi::stri_enc_isascii(x))
+  x[accented] <- vapply(lapply(x[accented], utf8ToInt), function(points) {
+    text <- intToUtf8(points, multiple = TRUE)
+    text[points > 127L] <- sprintf("\\U{%x}", points[points > 127L])
+    paste(text, collapse = "")
+  }, character(1))
+  x
 }
 
 
@@ -68,7 +82,8 @@ escape_r_string_literal <- function(x) {
 #' directly to `generate_filter_expressions(allowed_columns = ...)` or
 #' `generate_sort_expressions(allowed_columns = ...)` without additional
 #' checking — NULL disables the allowlist check (legacy behavior) while the
-#' bare-identifier guard still applies.
+#' bare-identifier guard still applies. Only a successful lookup is remembered,
+#' so one failed query does not switch the allowlist off until the next restart.
 #'
 #' @param view_name A character string naming the database view or table.
 #'
@@ -77,16 +92,41 @@ escape_r_string_literal <- function(x) {
 #'   still applies).
 #'
 #' @export
-allowed_columns_for_view <- memoise::memoise(function(view_name) {
-  cols <- tryCatch(
-    colnames(pool %>% dplyr::tbl(view_name) %>% utils::head(0) %>% dplyr::collect()),
-    error = function(e) NULL
-  )
-  if (is.null(cols) || length(cols) == 0L) {
-    return(NULL)
+allowed_columns_for_view <- function(view_name) {
+  tryCatch(.view_columns_mem(view_name), error = function(e) NULL)
+}
+
+# memoise() does not store a call that stops.
+.view_columns_mem <- memoise::memoise(function(view_name) {
+  cols <- colnames(pool %>% dplyr::tbl(view_name) %>% utils::head(0) %>% dplyr::collect())
+  if (length(cols) == 0L) {
+    stop("no columns found for ", view_name)
   }
   unique(c(cols, "any", "all"))
 })
+
+
+# Longest accepted sort in bytes, enough to name every column of a table.
+SORT_MAX_LENGTH <- 2048L
+
+# One text parameter as sent by the client. A parameter given twice arrives as a
+# vector or list.
+.single_text_parameter <- function(value, name, max_length) {
+  if (length(value) > 1L) {
+    stop_for_bad_request(sprintf("The %s parameter may be given only once", name))
+  }
+  value <- if (length(value) == 0L) "" else as.character(value[[1]])
+  if (is.na(value) || !validUTF8(value)) {
+    stop_for_bad_request(sprintf("Malformed %s expression: not valid UTF-8 text", name))
+  }
+  # Before anything reads the text: the later steps may not see endless input.
+  if (nchar(value, "bytes") > max_length) {
+    stop_for_bad_request(sprintf(
+      "The %s parameter is too long (at most %d characters)", name, max_length
+    ))
+  }
+  value
+}
 
 
 #' Generate sort expressions to parse
@@ -120,6 +160,7 @@ allowed_columns_for_view <- memoise::memoise(function(view_name) {
 #' \url{https://dplyr.tidyverse.org/reference/desc.html} for details on how
 #' the "desc()" function is used to sort in descending order.
 generate_sort_expressions <- function(sort_string, unique_id = "entity_id", allowed_columns = NULL) {
+  sort_string <- .single_text_parameter(sort_string, "sort", SORT_MAX_LENGTH)
   # split the sort input by comma and compute
   # directions based on presence of + or - in front of the string
   sort_tibble <- as_tibble(str_split(
@@ -140,6 +181,9 @@ generate_sort_expressions <- function(sort_string, unique_id = "entity_id", allo
   # Validate every parsed column BEFORE building paste0 expressions that reach
   # parse_exprs(). This rejects injected tokens regardless of allowlist state.
   for (col in sort_tibble$column) {
+    if (col %in% c("any", "all")) {
+      stop_for_bad_request(sprintf("Cannot sort by '%s'; name a column", col))
+    }
     validate_query_column(col, allowed_columns)
   }
 
@@ -165,407 +209,171 @@ generate_sort_expressions <- function(sort_string, unique_id = "entity_id", allo
 }
 
 
-#' Generate filter expressions to parse
+# Refuse a filter that would keep the single-threaded API process busy.
+.check_filter_cost <- function(tree, lookup_columns) {
+  cost <- function(node) {
+    if (node$op %in% FILTER_LOGIC_OPERATORS) {
+      return(sum(vapply(node$args, cost, numeric(1))))
+    }
+    if (node$column %in% lookup_columns) {
+      return(FILTER_LOOKUP_COST)
+    }
+    if (node$column %in% c("any", "all")) {
+      return(FILTER_ANY_COLUMN_CLAUSE_COST + FILTER_ANY_COLUMN_COST * length(node$values))
+    }
+    length(node$values)
+  }
+  if (cost(tree) > FILTER_MAX_COST) .stop_for_large_filter()
+}
+
+
+# `column %in% c(...)` for the rows a stored identifier list names. Reading the
+# list through the repository also marks it as used, which keeps it from being
+# pruned.
+.filter_hash_expression <- function(clause, allowed_columns) {
+  if (clause$op != "equals") {
+    stop_for_bad_request("The hash column only supports equals(hash,value)")
+  }
+  stored <- hash_find_by_value(clause$values)
+  if (nrow(stored) != 1L) {
+    stop_for_not_found("Hash not found.")
+  }
+  identifiers <- jsonlite::fromJSON(stored$json_text[[1]])
+
+  # SECURITY (#CRITICAL): the stored column name AND values are
+  # attacker-controlled (POST /api/hash/create body) and are interpolated into
+  # R source that reaches parse_exprs(). Validate the column as a bare
+  # identifier and escape the values, so neither can become code.
+  hash_col <- colnames(identifiers)[1]
+  validate_query_column(hash_col, allowed_columns)
+  hash_values <- vapply(as.list(identifiers)[[1]], escape_r_string_literal, character(1))
+  paste0(hash_col, " %in% c('", paste(hash_values, collapse = "','"), "')")
+}
+
+
+# Build the R source for one clause. Columns are validated and values escaped
+# here, before anything reaches parse_exprs(). NULL for a clause with a blank
+# value, which does not filter.
+.filter_clause_expression <- function(clause, operations_allowed, allowed_columns,
+                                      column_resolvers) {
+  if (!clause$op %in% operations_allowed) {
+    stop_for_bad_request(sprintf("Filter operator '%s' is not allowed here", clause$op))
+  }
+  if (length(clause$values) == 0L && clause$column %in% c(names(column_resolvers), "hash")) {
+    return(NULL)
+  }
+  if (clause$column %in% names(column_resolvers)) {
+    return(column_resolvers[[clause$column]](clause))
+  }
+  if (clause$column == "hash") {
+    return(.filter_hash_expression(clause, allowed_columns))
+  }
+  validate_query_column(clause$column, allowed_columns)
+  if (length(clause$values) == 0L) {
+    return(NULL)
+  }
+
+  literals <- paste0("'", escape_r_string_literal(clause$values), "'")
+  value <- if (length(literals) == 1L) literals else paste0("c(", paste(literals, collapse = ", "), ")")
+
+  if (clause$op %in% names(FILTER_RANGE_OPERATORS)) {
+    if (clause$column %in% c("any", "all")) {
+      stop_for_bad_request(sprintf("Filter operator '%s' needs a single column", clause$op))
+    }
+    return(sprintf(
+      "filter_range(%s, '%s', %s)", clause$column, FILTER_RANGE_OPERATORS[[clause$op]], value
+    ))
+  }
+
+  predicate <- switch(clause$op,
+    equals = "filter_text_equals",
+    contains = "filter_text_any",
+    any = "filter_text_any",
+    all = "filter_text_all"
+  )
+  switch(clause$column,
+    any = sprintf("if_any(everything(), ~ %s(.x, %s))", predicate, value),
+    all = sprintf("if_all(everything(), ~ %s(.x, %s))", predicate, value),
+    sprintf("%s(%s, %s)", predicate, clause$column, value)
+  )
+}
+
+
+#' Generate a filter expression to parse
 #'
 #' @description
-#' This function generates filter expressions based on a provided filter string.
-#' The filter string should follow the semantics defined by
-#' https://www.jsonapi.net/usage/reading/filtering.html. Currently, only the
-#' "Equality" and "Contains text" operations are implemented.
+#' Translates the public filter syntax (see [parse_filter_string()]) into R
+#' source for `rlang::parse_exprs()`. Run the result with
+#' `apply_filter_expressions()` on a collected table or
+#' `collect_with_filter_pushdown()` on a lazy one, never with a bare
+#' `dplyr::filter()`: those two give every endpoint the same matching rules and
+#' turn an unusable column or value into a 400.
+#'
+#' Matching ignores case and accents and treats values as literal text:
+#'   - `equals(column,value)`: the whole value matches
+#'   - `contains(column,text)`: the column contains the text
+#'   - `any(column,a,b)`: it contains at least one of the texts
+#'   - `all(column,a,b)`: it contains every one of them
+#'   - `lessThan`, `lessOrEqual`, `greaterThan`, `greaterOrEqual` (and the
+#'     `...ThanOrEqual` spellings) compare numbers, dates or text by column type
+#' The column `any` / `all` means "in at least one / in every column". The
+#' column `hash` looks up a stored identifier list.
+#' `not(a,b)` keeps rows that match neither clause.
 #'
 #' @param filter_string A character string containing the filter conditions.
-#' @param operations_allowed A character string containing the allowed
-#'   operations, separated by commas (default:
-#'   "equals,contains,any,all,lessThan,greaterThan,lessOrEqual,greaterOrEqual").
+#' @param operations_allowed Comma-separated operators this caller accepts.
+#' @param allowed_columns Permitted column names, or NULL to skip that check
+#'   (`apply_filter_expressions()` still rejects columns the table lacks).
+#' @param column_resolvers Named list of functions for virtual columns that live
+#'   outside the filtered table. Each gets the clause node and returns R source.
 #'
 #' @return
-#' A character string containing the filter expression based on the input
-#' filter string and the allowed operations.
+#' A character string with one R expression, or "" when there is no filter.
 #'
 #' @examples
-#' generate_filter_expressions("and(name, contains, 'John')")
-#' generate_filter_expressions("or(age, equals, '30')")
+#' generate_filter_expressions("contains(symbol,GRIN),any(category,Definitive,Moderate)")
+#' generate_filter_expressions("or(equals(symbol,'MECP2'),equals(symbol,'CDKL5'))")
 #'
 #' @export
 #' @seealso
-#' For more information on the filtering semantics, see the following resource:
-#' \url{https://www.jsonapi.net/usage/reading/filtering.html}
-#'
-#' @note
-#' Error handling and validation implemented for malformed expressions and missing columns.
-#' Column type handling uses string comparison for all operations (sufficient for current use cases).
+#' The syntax follows \url{https://www.jsonapi.net/usage/reading/filtering.html}.
 generate_filter_expressions <- function(
   filter_string,
   operations_allowed =
     "equals,contains,any,all,lessThan,greaterThan,lessOrEqual,greaterOrEqual,lessThanOrEqual,greaterThanOrEqual",
-  allowed_columns = NULL
+  allowed_columns = NULL,
+  column_resolvers = list()
 ) {
-  # define supported operations
-  operations_supported <- paste0(
-    "equals,contains,any,all,",
-    "lessThan,greaterThan,lessOrEqual,greaterOrEqual,",
-    "lessThanOrEqual,greaterThanOrEqual,and,or,not"
-  ) %>%
-    str_split(pattern = ",", simplify = TRUE) %>%
-    str_replace_all(" ", "") %>%
-    unique()
+  operations_allowed <- stringr::str_trim(strsplit(operations_allowed, ",", fixed = TRUE)[[1]])
+  if (!all(operations_allowed %in% c(FILTER_TEXT_OPERATORS, names(FILTER_RANGE_OPERATORS)))) {
+    stop("Some requested operations are not supported.")
+  }
 
-  # define supported logic
-  logic_supported <- "and,or,not" %>%
-    str_split(pattern = ",", simplify = TRUE) %>%
-    str_replace_all(" ", "") %>%
-    unique()
-
-  # transform submitted operations to list
-  operations_allowed <- URLdecode(operations_allowed) %>%
-    str_split(pattern = ",", simplify = TRUE) %>%
-    str_replace_all(" ", "") %>%
-    unique()
-
-  filter_string <- URLdecode(filter_string) %>%
-    str_trim()
-
-  # If the filter_string is empty or "null" (as a string), return an empty
-  # string immediately, indicating no filtering should be applied. This
-  # handles cases where users input "null" as a literal string, which is
-  # not valid for generating filter expressions.
-  if (filter_string == "" || filter_string == "null") {
+  tree <- parse_filter_string(filter_string)
+  if (is.null(tree)) {
     return("")
   }
 
-  # Validate filter expression structure (basic parentheses check)
-  open_parens <- str_count(filter_string, "\\(")
-  close_parens <- str_count(filter_string, "\\)")
-  if (open_parens != close_parens) {
-    stop_for_bad_request("Malformed filter expression: mismatched parentheses")
-  }
+  .check_filter_cost(tree, c(names(column_resolvers), "hash"))
 
-  logical_operator <- stringr::str_extract(
-    string = filter_string,
-    pattern = ".+?\\("
-  ) %>%
-    stringr::str_remove_all("\\(")
-
-  if (logical_operator %in% logic_supported) {
-    filter_string <- filter_string %>%
-      stringr::str_extract(pattern = "(?<=\\().*(?=\\))")
-  } else {
-    logical_operator <- "and"
-  }
-
-  # check if requested operations are supported, if not through error
-  if (all(operations_allowed %in% operations_supported)) {
-    if (filter_string != "") {
-      # generate tibble from expressions with error handling
-      filter_string_tibble <- tryCatch(
-        {
-          as_tibble(str_split(str_squish(filter_string), "\\),")[[1]]) %>%
-            tidyr::separate(value, c("logic", "column_value"), sep = "\\(") %>%
-            tidyr::separate(column_value, c("column", "filter_value"),
-              sep = "\\,",
-              extra = "merge"
-            ) %>%
-            # SECURITY: strip quote / close-paren / backslash so a direct-path
-            # filter value cannot break out of the single-quoted string literal
-            # (or escape its closing quote) once pasted into parse_exprs().
-            mutate(filter_value = str_remove_all(filter_value, "'|\\)|\\\\"))
-        },
-        error = function(e) {
-          stop_for_bad_request(paste("Failed to parse filter expression:", e$message))
-        }
-      )
-
-      # Validate every non-hash column BEFORE building paste0 expressions that
-      # reach parse_exprs(). Hash columns use a separate DB-lookup path and
-      # their expression columns come from colnames(fromJSON(...)), not from
-      # the user-supplied column token, so they are excluded from this check.
-      non_hash_columns <- filter_string_tibble %>%
-        dplyr::filter(!stringr::str_detect(column, "hash")) %>%
-        dplyr::pull(column)
-      for (col in non_hash_columns) {
-        validate_query_column(col, allowed_columns)
-      }
-
-      # check if hash is in filter expression
-      filter_string_hash <- filter_string_tibble %>%
-        dplyr::filter(str_detect(column, "hash"))
-
-      filter_string_has_hash <- (nrow(filter_string_hash) >= 1)
-
-      if (filter_string_has_hash) {
-        # check if hash is present in database
-        table_hash_filter <- pool %>%
-          tbl("table_hash") %>%
-          collect() %>%
-          dplyr::filter(hash_256 == filter_string_hash$filter_value[1])
-
-        hash_found <- (nrow(table_hash_filter) == 1)
-      }
-
-      # compute filter expressions if hash keyword IS found
-      if (filter_string_has_hash && hash_found) {
-        table_hash_filter_value <- fromJSON(table_hash_filter$json_text)
-
-        # SECURITY (#CRITICAL): the stored hash column names AND values are
-        # attacker-controlled (POST /api/hash/create body) and are interpolated
-        # into R source that reaches parse_exprs() at the caller. Validate the
-        # column tokens as bare identifiers (a bare word cannot be a call) and
-        # escape the values for the single-quoted literal, so a stored value
-        # cannot break out into executable R / injected SQL (RCE).
-        hash_cols <- colnames(table_hash_filter_value)
-        for (hash_col in hash_cols) {
-          validate_query_column(hash_col, allowed_columns)
-        }
-        hash_values <- vapply(
-          as.list(table_hash_filter_value)[[1]],
-          escape_r_string_literal,
-          character(1)
-        )
-
-        filter_list <- paste0(
-          hash_cols,
-          " %in% c('",
-          str_c(hash_values, collapse = "','"),
-          "')"
-        )
-      } else if (filter_string_has_hash && !hash_found) {
-        stop_for_not_found("Hash not found.")
-      } else {
-        # compute filter expressions if hash keyword NOT found
-        filter_tibble <- filter_string_tibble %>%
-          dplyr::filter(!str_detect(column, "hash")) %>%
-          mutate(exprs = case_when(
-            ## logic for contains based on regex
-            column == "any" & logic == "contains" ~
-              paste0(
-                "if_any(everything(), ~str_detect(.x, '",
-                filter_value, "'))"
-              ),
-            column == "all" & logic == "contains" ~
-              paste0(
-                "if_all(everything(), ~str_detect(.x, '",
-                filter_value, "'))"
-              ),
-            !(column %in% c("all", "any")) & logic == "contains" ~
-              paste0("str_detect(", column, ", '", filter_value, "')"),
-            ## logic for equals
-            ##   - any/all variants stay as anchored regex (must compare across many columns)
-            ##   - single-column variant emits direct equality so dbplyr translates it to
-            ##     SQL `WHERE column = 'value'` (indexable, ~20x faster than REGEXP on
-            ##     the entity view; semantics unchanged since the existing pattern is
-            ##     a fully-anchored literal regex). MySQL collation defaults to
-            ##     case-insensitive for both REGEXP and `=` on our schema.
-            column == "any" & logic == "equals" ~
-              paste0(
-                "if_any(everything(), ~str_detect(.x, '^",
-                filter_value, "$'))"
-              ),
-            column == "all" & logic == "equals" ~
-              paste0(
-                "if_all(everything(), ~str_detect(.x, '^",
-                filter_value, "$'))"
-              ),
-            !(column %in% c("all", "any")) & logic == "equals" ~
-              paste0(column, " == '", filter_value, "'"),
-            ## logic for any based on regex
-            column == "any" & logic == "any" ~
-              paste0(
-                "if_any(everything(), ~str_detect(.x, ",
-                str_replace_all(paste0("'", filter_value, "')"),
-                  pattern = "\\,",
-                  replacement = "|"
-                ), ")"
-              ),
-            column == "all" & logic == "any" ~
-              paste0(
-                "if_all(everything(), ~str_detect(.x, ",
-                str_replace_all(paste0("'", filter_value, "')"),
-                  pattern = "\\,",
-                  replacement = "|"
-                ), ")"
-              ),
-            !(column %in% c("all", "any")) & logic == "any" ~
-              paste0(
-                "str_detect(", column, ", ",
-                str_replace_all(
-                  paste0(
-                    "'",
-                    filter_value, "')"
-                  ),
-                  pattern = "\\,",
-                  replacement = "|"
-                )
-              ),
-            ## logic for all based on regex
-            column == "any" & logic == "all" ~
-              paste0(
-                "if_any(everything(), ~str_detect(.x, ",
-                str_replace_all(paste0("'(?=.*", filter_value, ")')"),
-                  pattern = "\\,",
-                  replacement = ")(?=.*"
-                ), ")"
-              ),
-            column == "all" & logic == "all" ~
-              paste0(
-                "if_all(everything(), ~str_detect(.x, ",
-                str_replace_all(paste0("'(?=.*", filter_value, ")')"),
-                  pattern = "\\,",
-                  replacement = ")(?=.*"
-                ), ")"
-              ),
-            !(column %in% c("all", "any")) & logic == "all" ~
-              paste0(
-                "str_detect(", column, ", ",
-                str_replace_all(
-                  paste0(
-                    "'(?=.*",
-                    filter_value, ")')"
-                  ),
-                  pattern = "\\,",
-                  replacement = ")(?=.*"
-                )
-              ),
-            ## logic for Less than (numeric-aware)
-            column == "any" & logic == "lessThan" ~
-              paste0(
-                "if_any(everything(), .x < ",
-                ifelse(grepl("^-?[0-9.]+$", filter_value), filter_value,
-                       paste0("'", filter_value, "'")), ")"
-              ),
-            column == "all" & logic == "lessThan" ~
-              paste0(
-                "if_any(everything(), .x < ",
-                ifelse(grepl("^-?[0-9.]+$", filter_value), filter_value,
-                       paste0("'", filter_value, "'")), ")"
-              ),
-            !(column %in% c("all", "any")) & logic == "lessThan" ~
-              paste0(
-                column, " < ",
-                ifelse(grepl("^-?[0-9.]+$", filter_value), filter_value,
-                       paste0("'", filter_value, "'"))
-              ),
-            ## logic for Greater than (numeric-aware)
-            column == "any" & logic == "greaterThan" ~
-              paste0(
-                "if_any(everything(), .x > ",
-                ifelse(grepl("^-?[0-9.]+$", filter_value), filter_value,
-                       paste0("'", filter_value, "'")), ")"
-              ),
-            column == "all" & logic == "greaterThan" ~
-              paste0(
-                "if_any(everything(), .x > ",
-                ifelse(grepl("^-?[0-9.]+$", filter_value), filter_value,
-                       paste0("'", filter_value, "'")), ")"
-              ),
-            !(column %in% c("all", "any")) & logic == "greaterThan" ~
-              paste0(
-                column, " > ",
-                ifelse(grepl("^-?[0-9.]+$", filter_value), filter_value,
-                       paste0("'", filter_value, "'"))
-              ),
-            ## logic for Less than or equal to (numeric-aware)
-            column == "any" & logic == "lessOrEqual" ~
-              paste0(
-                "if_any(everything(), .x <= ",
-                ifelse(grepl("^-?[0-9.]+$", filter_value), filter_value,
-                       paste0("'", filter_value, "'")), ")"
-              ),
-            column == "all" & logic == "lessOrEqual" ~
-              paste0(
-                "if_any(everything(), .x <= ",
-                ifelse(grepl("^-?[0-9.]+$", filter_value), filter_value,
-                       paste0("'", filter_value, "'")), ")"
-              ),
-            !(column %in% c("all", "any")) & logic == "lessOrEqual" ~
-              paste0(
-                column, " <= ",
-                ifelse(grepl("^-?[0-9.]+$", filter_value), filter_value,
-                       paste0("'", filter_value, "'"))
-              ),
-            ## alias: lessThanOrEqual -> lessOrEqual (numeric-aware)
-            column == "any" & logic == "lessThanOrEqual" ~
-              paste0(
-                "if_any(everything(), .x <= ",
-                ifelse(grepl("^-?[0-9.]+$", filter_value), filter_value,
-                       paste0("'", filter_value, "'")), ")"
-              ),
-            column == "all" & logic == "lessThanOrEqual" ~
-              paste0(
-                "if_any(everything(), .x <= ",
-                ifelse(grepl("^-?[0-9.]+$", filter_value), filter_value,
-                       paste0("'", filter_value, "'")), ")"
-              ),
-            !(column %in% c("all", "any")) & logic == "lessThanOrEqual" ~
-              paste0(
-                column, " <= ",
-                ifelse(grepl("^-?[0-9.]+$", filter_value), filter_value,
-                       paste0("'", filter_value, "'"))
-              ),
-            ## logic for Greater than or equal to (numeric-aware)
-            column == "any" & logic == "greaterOrEqual" ~
-              paste0(
-                "if_any(everything(), .x >= ",
-                ifelse(grepl("^-?[0-9.]+$", filter_value), filter_value,
-                       paste0("'", filter_value, "'")), ")"
-              ),
-            column == "all" & logic == "greaterOrEqual" ~
-              paste0(
-                "if_any(everything(), .x >= ",
-                ifelse(grepl("^-?[0-9.]+$", filter_value), filter_value,
-                       paste0("'", filter_value, "'")), ")"
-              ),
-            !(column %in% c("all", "any")) & logic == "greaterOrEqual" ~
-              paste0(
-                column, " >= ",
-                ifelse(grepl("^-?[0-9.]+$", filter_value), filter_value,
-                       paste0("'", filter_value, "'"))
-              ),
-            ## alias: greaterThanOrEqual -> greaterOrEqual (numeric-aware)
-            column == "any" & logic == "greaterThanOrEqual" ~
-              paste0(
-                "if_any(everything(), .x >= ",
-                ifelse(grepl("^-?[0-9.]+$", filter_value), filter_value,
-                       paste0("'", filter_value, "'")), ")"
-              ),
-            column == "all" & logic == "greaterThanOrEqual" ~
-              paste0(
-                "if_any(everything(), .x >= ",
-                ifelse(grepl("^-?[0-9.]+$", filter_value), filter_value,
-                       paste0("'", filter_value, "'")), ")"
-              ),
-            !(column %in% c("all", "any")) & logic == "greaterThanOrEqual" ~
-              paste0(
-                column, " >= ",
-                ifelse(grepl("^-?[0-9.]+$", filter_value), filter_value,
-                       paste0("'", filter_value, "'"))
-              ),
-          )) %>%
-          ## remove non fitting values
-          dplyr::filter(logic %in% operations_allowed) %>%
-          dplyr::filter(!is.na(exprs))
-
-        ## generate a list of filters
-        filter_list <- filter_tibble$exprs
-      }
-
-      # compute filter string based on input logic
-      if (logical_operator == "and") {
-        filter_expression <- stringr::str_c(filter_list, collapse = " & ")
-      } else if (logical_operator == "or") {
-        filter_expression <- stringr::str_c(filter_list, collapse = " | ")
-      } else if (logical_operator == "not") {
-        filter_expression <- paste0(
-          "!( ",
-          stringr::str_c(filter_list, collapse = " | "),
-          " )"
-        )
-      }
-
-      return(filter_expression)
-    } else {
-      return(filter_string)
+  build <- function(node) {
+    if (!node$op %in% FILTER_LOGIC_OPERATORS) {
+      return(.filter_clause_expression(node, operations_allowed, allowed_columns, column_resolvers))
     }
-  } else {
-    stop("Some requested operations are not supported.")
+    parts <- lapply(node$args, function(arg) {
+      part <- build(arg)
+      is_open_group <- arg$op %in% c("and", "or") && length(arg$args) > 1L
+      if (is_open_group && !is.null(part)) paste0("(", part, ")") else part
+    })
+    parts <- unlist(parts)
+    if (is.null(parts)) {
+      return(NULL)
+    }
+    switch(node$op,
+      and = paste(parts, collapse = " & "),
+      or = paste(parts, collapse = " | "),
+      not = paste0("!(", paste(parts, collapse = " | "), ")")
+    )
   }
+  build(tree) %||% ""
 }

@@ -1,5 +1,22 @@
 <template>
-  <div v-if="needRefresh" class="reload-prompt" role="status" aria-live="polite">
+  <div v-if="chunkLoadFailure" class="reload-prompt" role="alert">
+    <div class="reload-prompt__icon" aria-hidden="true">
+      <i class="bi bi-exclamation-triangle"></i>
+    </div>
+    <div class="reload-prompt__copy">
+      <span class="reload-prompt__title">Part of SysNDD could not be loaded</span>
+      <span class="reload-prompt__text">
+        A new version may be available. Save your work, then reload.
+      </span>
+    </div>
+    <div class="reload-prompt__actions">
+      <button class="btn btn-sm btn-primary" @click="reload">Reload</button>
+      <button class="btn btn-sm btn-link reload-prompt__dismiss" @click="dismissChunkFailure">
+        Later
+      </button>
+    </div>
+  </div>
+  <div v-else-if="needRefresh" class="reload-prompt" role="status" aria-live="polite">
     <div class="reload-prompt__icon" aria-hidden="true">
       <i class="bi bi-arrow-clockwise"></i>
     </div>
@@ -19,11 +36,27 @@ import { onUnmounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useRegisterSW } from 'virtual:pwa-register/vue';
 import { usePwaUpdateChecks } from '@/composables/usePwaUpdateChecks';
+import {
+  chunkLoadFailure,
+  dismissChunkFailure,
+  reloadAfterChunkFailure,
+} from '@/pwa/chunkRecovery';
 
 const route = useRoute();
 const updateChecks = usePwaUpdateChecks();
 
+// Stays true when the user put the update offer off with "Later".
+let updateWaiting = false;
+
 const { needRefresh, updateServiceWorker } = useRegisterSW({
+  onNeedRefresh() {
+    updateWaiting = true;
+  },
+  // The new service worker is in control.
+  onNeedReload() {
+    if (chunkLoadFailure.value) reloadAfterChunkFailure();
+    else window.location.reload();
+  },
   onRegisteredSW(swUrl: string, registration: ServiceWorkerRegistration | undefined) {
     updateChecks.registerServiceWorker(swUrl, registration);
   },
@@ -42,6 +75,13 @@ watch(
 onUnmounted(() => {
   updateChecks.stop();
 });
+
+// As long as the previous service worker is in control, every plain visit gets its
+// old shell, which asks for the removed code again. So the update comes first.
+function reload() {
+  if (updateWaiting) void updateServiceWorker(true);
+  else reloadAfterChunkFailure();
+}
 
 function close() {
   needRefresh.value = false;

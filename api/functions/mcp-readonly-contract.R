@@ -126,15 +126,15 @@ mcp_readonly_projection_dependencies <- function() {
     mcp_public_comparison_metadata = "comparisons_metadata",
     mcp_public_review = c("ndd_entity_review", "mcp_public_entity"),
     mcp_public_review_phenotype = c(
-      "ndd_review_phenotype_connect", "mcp_public_review", "mcp_public_entity",
+      "ndd_review_phenotype_connect", "mcp_public_review",
       "phenotype_list", "modifier_list"
     ),
     mcp_public_review_variation = c(
-      "ndd_review_variation_ontology_connect", "mcp_public_review", "mcp_public_entity",
+      "ndd_review_variation_ontology_connect", "mcp_public_review",
       "variation_ontology_list", "modifier_list"
     ),
     mcp_public_review_publication = c(
-      "ndd_review_publication_join", "mcp_public_review", "mcp_public_entity", "publication"
+      "ndd_review_publication_join", "mcp_public_review", "publication"
     ),
     mcp_public_analysis_source_version = c(
       "ndd_entity_view", "ndd_entity_review", "ndd_review_phenotype_connect",
@@ -199,13 +199,42 @@ mcp_readonly_normalize_view_sql <- function(sql, schema = NULL) {
   gsub("count\\*", "count0", sql, perl = TRUE)
 }
 
-mcp_readonly_trusted_view_definitions <- function(migration_path) {
+# Migrations that define mcp_public_* views, oldest first. A later file replaces
+# the views it names, so the last definition of a view is the one in force. Add
+# every new migration that touches one of these views here, in the same change
+# that re-pins its canonical hash below.
+mcp_readonly_projection_migration_files <- function() {
+  c(
+    "044_mcp_public_read_projections.sql",
+    "054_mcp_llm_summary_drop_syndromicity.sql",
+    "060_analysis_source_version_row_identity.sql",
+    "063_mcp_public_entity_direct_review_join.sql",
+    "066_mcp_public_analysis_manifest_schema_1_3.sql",
+    "067_mcp_public_entity_retired_diseases.sql"
+  )
+}
+
+#' Locate every projection migration next to the configured one.
+#'
+#' `MCP_MIGRATION_PATH` names migration 044. The later ones live in the same
+#' read-only directory.
+mcp_readonly_projection_migration_paths <- function(migration_path) {
   if (!is.character(migration_path) || length(migration_path) != 1L ||
-    is.na(migration_path) || !file.exists(migration_path)) {
+    is.na(migration_path) || !nzchar(migration_path)) {
+    stop("Trusted MCP projection migration is unavailable", call. = FALSE)
+  }
+  file.path(dirname(migration_path), mcp_readonly_projection_migration_files())
+}
+
+mcp_readonly_trusted_view_definitions <- function(migration_path) {
+  if (!is.character(migration_path) || length(migration_path) < 1L ||
+    anyNA(migration_path) || !all(file.exists(migration_path))) {
     stop("Trusted MCP projection migration is unavailable", call. = FALSE)
   }
 
-  sql <- paste(readLines(migration_path, warn = FALSE), collapse = "\n")
+  # Comment lines go first: a semicolon in prose is not a statement end.
+  sql <- unlist(lapply(migration_path, readLines, warn = FALSE), use.names = FALSE)
+  sql <- paste(sql[!grepl("^\\s*--", sql, perl = TRUE)], collapse = "\n")
   statements <- trimws(unlist(strsplit(sql, ";", fixed = TRUE), use.names = FALSE))
   statements <- statements[grepl("CREATE\\s+OR\\s+REPLACE", statements,
     perl = TRUE, ignore.case = TRUE
@@ -228,6 +257,7 @@ mcp_readonly_trusted_view_definitions <- function(migration_path) {
     vapply(parsed, `[[`, character(1), "definition"),
     vapply(parsed, `[[`, character(1), "name")
   )
+  definitions <- definitions[!duplicated(names(definitions), fromLast = TRUE)]
 
   expected <- mcp_readonly_projection_names()
   if (!setequal(names(definitions), expected)) {
@@ -259,14 +289,14 @@ mcp_readonly_canonical_view_hashes <- function() {
     mcp_public_analysis_cluster = "853a6521dbaf99a7569374644cc7503841d598b92bbee803b0c9a3ff0ca4f56a",
     mcp_public_analysis_cluster_member = "b664babbc5d55d4b12ed0e05d0c1a672ca13eb8d2c9658030998d349c7d9c562",
     mcp_public_analysis_correlation = "6e81875730ffc3062c81f6f45379f998ffb5f32146e9cdb9e049d677523e187e",
-    mcp_public_analysis_manifest = "daf5d311338e979c5970cd547f4cf9615ae45635d6f29e6b99afee2162322e1d",
+    mcp_public_analysis_manifest = "66cbb97ec02e102dde89e617458e7be4eafbd84901279769399c1178c9c4389c",
     mcp_public_analysis_network_edge = "45b2c219da158450bcdff204591cb57b3da712c08a2502c1207c5c8af0d4f640",
     mcp_public_analysis_network_node = "38294db942b51382336302c8aa1d43b5ff5a9434d0f069e348e5bb3fad096c25",
-    mcp_public_analysis_source_version = "376a60bcd3a61422cd8609fe8943f498869d83684d518e969713269f74ccfb92",
-    mcp_public_comparison = "9d6096f779f12c7e486cc405d6152483f0a84aa6d583314fc9b67ab2a31b96e8",
+    mcp_public_analysis_source_version = "548987356202dd95d59bce3d061a3b3d1d794703fd0d8175278869446885c087",
+    mcp_public_comparison = "5004a0373ad665d0de255858431da5c9e743f43c2fb5da4cfc37031e9786c531",
     mcp_public_comparison_metadata = "9d0398d0ac250b386970e26400ba6948b5acfcd8ab582fe4e812ea1a8fb91070",
     mcp_public_disease = "5122a87d4e5dd70433ca063ea6e553464245addbd1cd704a7de0af0eec4b21e1",
-    mcp_public_entity = "3bb1727c4b96e22bfca80515e27cbf05ab740e2f932315d123ceb182022dcfdd",
+    mcp_public_entity = "b2e4ceccaf7a59c70b7958d6e7440e3c5658780b0c625f59906bf802998f46ce",
     mcp_public_gene = "815c29add03b5df33aee541f5e307c6b5651ed635cc952267a8680e0d7eda2bb",
     mcp_public_hgnc_symbol = "53e707bf34951a9aa55cd027597735f36081853142f3c59f0f51cb5f533a3d35",
     mcp_public_llm_cluster_summary = "bfdfdbd0c9fa6a2cd09c31c01e3c3787256317cce143ec9544c70d0b0f9138fd",
@@ -275,9 +305,9 @@ mcp_readonly_canonical_view_hashes <- function() {
     mcp_public_nddscore_release = "c676fd86a3e2b08c670f504f66b2ca85b85a00fb29e17436304a1f0423cbb6d3",
     mcp_public_phenotype = "8ebcec9600ad762d5e8a9bd67e355108c6ad25b8c23d47f61e5c63ce3da22055",
     mcp_public_review = "945fc423eb3c74587f900945173fc08d9951a33f25331bf7a6643346210bbcec",
-    mcp_public_review_phenotype = "beacd69fae52ab8d5ca707366de21bc58fa366cc7a9cc0e07bd26e2a2b3a761b",
-    mcp_public_review_publication = "a62902387e780323d65466eef1913d0739551a0c3e7dfb17a163e4dcb3a044be",
-    mcp_public_review_variation = "a37114e422c2ec3ab1be4f544fbda443647339eb50e8ad4d0cf9271d62dd712b",
+    mcp_public_review_phenotype = "ff5b3ae4cd57d4880190d876a19b1da130f63f7f85c299b7aaad0453274d50f9",
+    mcp_public_review_publication = "7a187033c07654159d44c8fdfdf9a869c2e9c12c199e8d35350dbfe96607166c",
+    mcp_public_review_variation = "93483a435203eb2cff4a465951f2b4fcbbdabd37a35e370ef63b7d1cfe19ed18",
     mcp_public_variation = "4d9b49ea8940e4d5293a8623184571363bdbea2bf1656589db324591381d3365"
   )
   hashes[mcp_readonly_projection_names()]

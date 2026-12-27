@@ -16,9 +16,18 @@ external_fetcher_files <- function() {
     file.path(fdir, "genereviews-lookup.R"),
     file.path(fdir, "disease-ontology-mapping-refresh.R"),
     file.path(fdir, "mondo-functions.R"),
-    file.path(fdir, "publication-functions.R")
+    file.path(fdir, "publication-functions.R"),
+    file.path(fdir, "comparisons-functions.R"),
+    file.path(fdir, "hgnc-functions.R"),
+    file.path(fdir, "hgnc-enrichment-gnomad.R"),
+    file.path(fdir, "hpo-functions.R"),
+    file.path(fdir, "import-guards.R"),
+    file.path(fdir, "nddscore-release-source.R"),
+    file.path(fdir, "omim-download-functions.R"),
+    file.path(fdir, "pubtator-client.R")
   )
-  files <- files[file.exists(files)]
+  missing <- files[!file.exists(files)]
+  if (length(missing)) stop("Update this list, file moved: ", paste(basename(missing), collapse = ", "))
   # external-proxy-functions.R legitimately DEFINES the numeric budget defaults.
   files[!grepl("external-proxy-functions\\.R$", files)]
 }
@@ -27,7 +36,7 @@ test_that("no external fetcher hardcodes req_timeout(<number>)", {
   offenders <- character()
   for (f in external_fetcher_files()) {
     src <- readLines(f, warn = FALSE)
-    hits <- grep("req_timeout\\(\\s*[0-9]", src, value = TRUE)
+    hits <- grep("(req_timeout\\(|timeout_seconds\\s*=)\\s*[0-9]", src, value = TRUE)
     if (length(hits)) offenders <- c(offenders, paste0(basename(f), ": ", trimws(hits)))
   }
   expect_identical(
@@ -53,4 +62,11 @@ test_that("no external fetcher hardcodes max_seconds=<number>", {
       paste(offenders, collapse = " | ")
     )
   )
+})
+
+test_that("download.file() is only used where its timeout comes from the budget", {
+  files <- list.files(file.path(get_api_dir(), "functions"), pattern = "\\.R$", full.names = TRUE)
+  uses <- vapply(files, function(f) any(grepl("^[^#]*download\\.file\\(", readLines(f, warn = FALSE))), logical(1))
+  # download_source_data() sets options(timeout) from external_proxy_budget().
+  expect_identical(basename(files[uses]), "comparisons-functions.R")
 })

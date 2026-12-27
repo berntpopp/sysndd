@@ -1,6 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { computed, ref } from 'vue';
+// First: entering the auth/router import cycle elsewhere leaves the routes undefined.
+import router from '@/router';
 import NetworkVisualization from './NetworkVisualization.vue';
 
 type ElementLike = { data: Record<string, unknown>; position?: { x: number; y: number } };
@@ -26,7 +28,8 @@ const mocks = vi.hoisted(() => ({
   searchMatches: (_symbol: string): boolean => false,
 }));
 
-vi.mock('vue-router', () => ({
+vi.mock('vue-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-router')>()),
   useRouter: () => ({ push: mocks.push }),
 }));
 
@@ -250,8 +253,8 @@ describe('NetworkVisualization', () => {
     expect(wrapper.emitted('clusters-changed')).toEqual([[[1], false]]);
   });
 
-  it('keeps gene node clicks routed to the gene page', () => {
-    mount(NetworkVisualization, {
+  it('opens the gene page when a gene node is clicked', () => {
+    const wrapper = mount(NetworkVisualization, {
       global: { stubs: globalStubs },
     });
 
@@ -261,10 +264,9 @@ describe('NetworkVisualization', () => {
     expect(onNodeClick).toBeTypeOf('function');
     onNodeClick?.('HGNC:1234');
 
-    expect(mocks.push).toHaveBeenCalledWith({
-      name: 'Gene',
-      params: { id: 'HGNC:1234' },
-    });
+    // Resolved against the real route table: a wrong param name throws there.
+    expect(router.resolve(mocks.push.mock.calls[0][0]).path).toBe('/Genes/HGNC:1234');
+    expect(wrapper.emitted('cluster-selected')).toEqual([['HGNC:1234']]);
   });
 
   it('returns to all clusters when the Cytoscape background is clicked', async () => {

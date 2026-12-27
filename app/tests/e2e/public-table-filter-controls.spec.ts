@@ -8,7 +8,7 @@ const routes = [
 ];
 
 test.describe('public table filter controls', () => {
-  test('gives NDDScore the same wide table surface as Entities', async ({ page }) => {
+  test('gives NDDScore a full-width table surface like Entities', async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1000 });
 
     const measure = async (route: string) => {
@@ -41,7 +41,14 @@ test.describe('public table filter controls', () => {
     const entities = await measure('/Entities?sort=%2Bentity_id&page_size=10');
     const nddscore = await measure('/NDDScore?sort=%2Brank&page_size=10');
 
-    expect(nddscore, JSON.stringify({ entities, nddscore }, null, 2)).toEqual(entities);
+    // NDDScore sits in the frame of the analysis pages, which costs 24 px a side.
+    const detail = JSON.stringify({ entities, nddscore }, null, 2);
+    for (const part of ['shell', 'table'] as const) {
+      expect(entities[part].width - nddscore[part].width, detail).toBeLessThanOrEqual(48);
+      expect(nddscore[part].left - entities[part].left, detail).toBe(
+        entities[part].right - nddscore[part].right
+      );
+    }
   });
 
   for (const route of routes) {

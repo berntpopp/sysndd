@@ -70,6 +70,14 @@ Retained. Bootstrap-Vue-Next, NGL, and our d3 / cytoscape rendering paths emit i
 
 We accept inline-style risk and document the trade-off here.
 
+### `connect-src` and `worker-src` (added 2026-12-22)
+
+`connect-src` allows `https://alphafold.ebi.ac.uk` besides `'self'`. The API returns only the metadata of a predicted structure. The browser then loads the structure file from AlphaFold, and `connect-src 'self'` blocked that request in production.
+
+`worker-src 'self' blob:` allows the web worker that NGL builds from a `blob:` URL. Without the directive, browsers apply `script-src`, which does not list `blob:`.
+
+`blob:` is not added to `script-src` or `img-src`. Code that needs an image from generated data uses a `data:` URL, which `img-src` already allows.
+
 ### CSP hashing maintenance
 
 `app/scripts/audit-csp-violations.mjs` is the source of truth for the script-src hashes. Hashes change when:

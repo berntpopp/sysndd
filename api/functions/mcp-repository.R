@@ -29,10 +29,10 @@ mcp_repo_resolve_gene <- function(normalized_gene) {
 }
 
 mcp_repo_search <- function(query, types = c("gene", "entity", "disease"), limit = 10L) {
-  like <- paste0("%", query, "%")
-  prefix <- paste0(query, "%")
+  like <- mcp_search_contains_pattern(query)
+  prefix <- paste0(mcp_search_escape_like(query), "%")
   tokens <- mcp_search_tokens(query)
-  token_like <- paste0("%", tokens, "%")
+  token_like <- if (length(tokens) > 0L) mcp_search_contains_pattern(tokens) else character()
   candidate_limit <- min(max(as.integer(limit) * 5L, as.integer(limit)), 125L)
   results <- list()
 
@@ -43,6 +43,10 @@ mcp_repo_search <- function(query, types = c("gene", "entity", "disease"), limit
     } else {
       ""
     }
+    order <- mcp_search_candidate_order(
+      c("nal.symbol", "nal.name"),
+      token_like
+    )
     results$gene <- db_execute_query(
       paste0(
         "
@@ -77,11 +81,12 @@ mcp_repo_search <- function(query, types = c("gene", "entity", "disease"), limit
         token_sql,
         "
          GROUP BY nal.hgnc_id, nal.symbol, nal.name, matched_field, match_tier
+         ", order$sql, "
          LIMIT ?"
       ),
       c(
         list(like, query, query, query, query, query, like, prefix, prefix, like, query, like, like),
-        token_filter$params,
+        token_filter$params, order$params,
         list(candidate_limit)
       )
     )
@@ -93,6 +98,10 @@ mcp_repo_search <- function(query, types = c("gene", "entity", "disease"), limit
       token_like
     )
     token_sql <- if (nzchar(token_filter$sql)) paste0(" OR ", token_filter$sql) else ""
+    order <- mcp_search_candidate_order(
+      c("entity_id", "symbol", "disease_ontology_name", "category", "hpo_mode_of_inheritance_term_name"),
+      token_like
+    )
     results$entity <- db_execute_query(
       paste0(
         "
@@ -111,9 +120,10 @@ mcp_repo_search <- function(query, types = c("gene", "entity", "disease"), limit
            OR UPPER(symbol) LIKE UPPER(?)
            OR UPPER(disease_ontology_name) LIKE UPPER(?)
            ", token_sql, "
+        ", order$sql, "
         LIMIT ?"
       ),
-      c(list(query, query, prefix, query, like, like), token_filter$params, list(candidate_limit))
+      c(list(query, query, prefix, query, like, like), token_filter$params, order$params, list(candidate_limit))
     )
   }
 
@@ -123,6 +133,10 @@ mcp_repo_search <- function(query, types = c("gene", "entity", "disease"), limit
       token_like
     )
     token_sql <- if (nzchar(token_filter$sql)) paste0(" OR ", token_filter$sql) else ""
+    order <- mcp_search_candidate_order(
+      c("disease_ontology_id_version", "disease_ontology_name"),
+      token_like
+    )
     results$disease <- db_execute_query(
       paste0(
         "
@@ -140,9 +154,10 @@ mcp_repo_search <- function(query, types = c("gene", "entity", "disease"), limit
         WHERE (UPPER(disease_ontology_id_version) LIKE UPPER(?)
            OR UPPER(disease_ontology_name) LIKE UPPER(?))
            ", token_sql, "
+        ", order$sql, "
         LIMIT ?"
       ),
-      c(list(query, query, prefix, like, like), token_filter$params, list(candidate_limit))
+      c(list(query, query, prefix, like, like), token_filter$params, order$params, list(candidate_limit))
     )
   }
 
@@ -154,6 +169,10 @@ mcp_repo_search <- function(query, types = c("gene", "entity", "disease"), limit
     token_sql <- if (nzchar(token_filter$sql)) paste0(" OR ", token_filter$sql) else ""
     synonym_case_params <- list(like)
     synonym_where_params <- list(like)
+    order <- mcp_search_candidate_order(
+      c("phenotype_id", "HPO_term", "HPO_term_definition"),
+      token_like
+    )
     results$phenotype <- db_execute_query(
       paste0(
         "
@@ -179,6 +198,7 @@ mcp_repo_search <- function(query, types = c("gene", "entity", "disease"), limit
            OR UPPER(HPO_term) LIKE UPPER(?)
            ", synonym_where, "
            ", token_sql, "
+        ", order$sql, "
         LIMIT ?"
       ),
       c(
@@ -188,7 +208,7 @@ mcp_repo_search <- function(query, types = c("gene", "entity", "disease"), limit
         synonym_case_params,
         list(like, like),
         synonym_where_params,
-        token_filter$params,
+        token_filter$params, order$params,
         list(candidate_limit)
       )
     )
@@ -197,6 +217,10 @@ mcp_repo_search <- function(query, types = c("gene", "entity", "disease"), limit
   if ("variant" %in% types) {
     token_filter <- mcp_search_token_filter(c("vario_id", "vario_name", "definition"), token_like)
     token_sql <- if (nzchar(token_filter$sql)) paste0(" OR ", token_filter$sql) else ""
+    order <- mcp_search_candidate_order(
+      c("vario_id", "vario_name", "definition"),
+      token_like
+    )
     results$variant <- db_execute_query(
       paste0(
         "
@@ -213,14 +237,18 @@ mcp_repo_search <- function(query, types = c("gene", "entity", "disease"), limit
         FROM mcp_public_variation
         WHERE (UPPER(vario_id) LIKE UPPER(?) OR UPPER(vario_name) LIKE UPPER(?)
                ", token_sql, ")
+        ", order$sql, "
         LIMIT ?"
       ),
-      c(list(query, query, prefix, like, like), token_filter$params, list(candidate_limit))
+      c(list(query, query, prefix, like, like), token_filter$params, order$params, list(candidate_limit))
     )
   }
 
   rows <- dplyr::bind_rows(results)
   ranked <- mcp_rank_search_candidates(rows, query_tokens = tokens, query = query)
+  # A gene can match through its symbol and through several aliases. Keep its
+  # best match only, so that repeats do not use up the limit.
+  if (nrow(ranked) > 0L) ranked <- ranked[!duplicated(ranked[c("type", "id")]), , drop = FALSE]
   utils::head(ranked, limit)
 }
 
@@ -360,7 +388,7 @@ mcp_repo_find_entities_by_phenotype <- function(phenotype,
                                                 category = "Definitive",
                                                 limit = 25L,
                                                 offset = 0L) {
-  like <- paste0("%", phenotype, "%")
+  like <- mcp_search_contains_pattern(phenotype)
   db_execute_query(
     "
       SELECT ev.entity_id, ev.symbol, ev.hgnc_id, ev.disease_ontology_id_version,
@@ -381,7 +409,7 @@ mcp_repo_find_entities_by_phenotype <- function(phenotype,
 mcp_repo_count_entities_by_phenotype <- function(phenotype,
                                                  modifier = "present",
                                                  category = "Definitive") {
-  like <- paste0("%", phenotype, "%")
+  like <- mcp_search_contains_pattern(phenotype)
   result <- db_execute_query(
     "
       SELECT COUNT(*) AS total
@@ -399,7 +427,7 @@ mcp_repo_count_entities_by_phenotype <- function(phenotype,
 }
 
 mcp_repo_find_entities_by_disease <- function(disease, limit = 25L, offset = 0L) {
-  like <- paste0("%", disease, "%")
+  like <- mcp_search_contains_pattern(disease)
   db_execute_query(
     "
       SELECT ev.entity_id, ev.symbol, ev.hgnc_id, ev.disease_ontology_id_version,
@@ -415,7 +443,7 @@ mcp_repo_find_entities_by_disease <- function(disease, limit = 25L, offset = 0L)
 }
 
 mcp_repo_count_entities_by_disease <- function(disease) {
-  like <- paste0("%", disease, "%")
+  like <- mcp_search_contains_pattern(disease)
   result <- db_execute_query(
     "
       SELECT COUNT(*) AS total

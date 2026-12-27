@@ -13,17 +13,6 @@ import { apiClient } from './client';
 // Types
 // ---------------------------------------------------------------------------
 
-/** Single-gene availability payload from GET /api/genereviews/availability/<symbol>. */
-export interface GeneReviewAvailability {
-  source: string;
-  gene_symbol: string;
-  has_genereview: boolean;
-  nbk_id: string | null;
-  url: string | null;
-  title: string | null;
-  chapter_count: number;
-}
-
 /** One row of the coverage table (GET /api/genereviews/coverage). */
 export interface GeneReviewCoverageRow {
   entity_id: number;
@@ -83,18 +72,6 @@ export interface AttachGeneReviewResponse {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/**
- * GET /api/genereviews/availability/<symbol>
- * Curator+ only. Returns whether a GeneReviews chapter exists for a gene.
- */
-export async function getGeneReviewAvailability(
-  symbol: string,
-  config?: AxiosRequestConfig
-): Promise<GeneReviewAvailability> {
-  const path = `/api/genereviews/availability/${encodeURIComponent(symbol)}`;
-  return apiClient.get<GeneReviewAvailability>(path, config);
-}
 
 /**
  * GET /api/genereviews/coverage

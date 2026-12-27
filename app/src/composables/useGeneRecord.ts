@@ -41,6 +41,8 @@ export function useGeneRecord(
       const t = inputType.value;
       if (!v || !t) return null;
       const rows = await getGene(v, t, { signal });
+      // Only an empty list means "no such gene"; anything else would redirect to the 404 page.
+      if (!Array.isArray(rows)) throw new Error('Unexpected gene record answer');
       return rows[0] ?? null;
     },
     { ttlMs: 60_000 }

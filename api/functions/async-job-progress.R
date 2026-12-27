@@ -1,37 +1,29 @@
-.async_job_null_coalesce <- function(value, default) {
-  if (is.null(value) || length(value) == 0) {
-    return(default)
-  }
+# functions/async-job-progress.R
+#
+# Claim context and progress reporting for the job this worker process is
+# running. The scalar and lease helpers here are shared with
+# async-job-worker.R and async-job-heartbeat.R.
 
-  value
-}
-
-.async_job_progress_lease_seconds <- function(worker_config) {
-  run_lease <- suppressWarnings(as.integer(worker_config$job_run_lease_seconds))
-  default_lease <- suppressWarnings(as.integer(worker_config$lease_seconds))
-
-  if (length(default_lease) != 1L || is.na(default_lease) || default_lease < 1L) {
-    default_lease <- 60L
-  }
-
-  if (length(run_lease) != 1L || is.na(run_lease) || run_lease < 1L) {
-    return(default_lease)
-  }
-
-  max(default_lease, run_lease)
-}
-
+# Read one field of a claimed job row; NULL when it is absent.
 .async_job_claim_field <- function(claimed_job, field) {
   value <- claimed_job[[field]]
   if (is.null(value) || length(value) == 0) {
     return(NULL)
   }
 
-  if (is.list(value)) {
-    return(value[[1]])
+  value[[1]]
+}
+
+# Lease used while a handler runs: the run lease, but never shorter than the
+# claim lease. Falls back to 60 seconds when neither is a positive integer.
+.async_job_run_lease_seconds <- function(worker_config) {
+  positive_int <- function(value, default) {
+    value <- suppressWarnings(as.integer(value))
+    if (length(value) != 1L || is.na(value) || value < 1L) default else value
   }
 
-  value[[1]]
+  claim_lease <- positive_int(worker_config$lease_seconds, 60L)
+  max(claim_lease, positive_int(worker_config$job_run_lease_seconds, claim_lease))
 }
 
 async_job_worker_set_claim_context <- function(claimed_job, worker_config = NULL) {
@@ -63,6 +55,11 @@ async_job_worker_clear_claim_context <- function() {
 
 #' Create a durable progress reporter for a claimed async job
 #'
+#' Progress is information for a person watching the job. A failed write is
+#' logged and otherwise ignored: a short database hiccup must not discard hours
+#' of work, and the claim itself is guarded by the heartbeat process and by the
+#' fenced completion write.
+#'
 #' @param job_id Character async job identifier.
 #' @param throttle_seconds Numeric minimum interval between within-step writes.
 #'
@@ -73,13 +70,10 @@ create_async_job_progress_reporter <- function(job_id, throttle_seconds = 2) {
   last_step <- ""
 
   function(step, message, current = NULL, total = NULL) {
-    context <- async_job_worker_get_claim_context()
-    claim_token <- .async_job_null_coalesce(context$claim_token, NULL)
-    worker_config <- .async_job_null_coalesce(context$worker_config, list())
-
-    if (is.null(claim_token) || !nzchar(as.character(claim_token))) {
+    if (!async_job_worker_has_claim_context()) {
       return(invisible(NULL))
     }
+    context <- async_job_worker_get_claim_context()
 
     now <- as.numeric(Sys.time())
     is_step_change <- !identical(step, last_step)
@@ -97,21 +91,28 @@ create_async_job_progress_reporter <- function(job_id, throttle_seconds = 2) {
       progress_pct <- round((as.numeric(current) / as.numeric(total)) * 100, 2)
     }
 
-    async_job_repository_update_progress(
-      job_id = job_id,
-      progress_pct = progress_pct,
-      progress_message = message,
-      claim_token = claim_token
+    tryCatch(
+      {
+        async_job_repository_update_progress(
+          job_id = job_id,
+          progress_pct = progress_pct,
+          progress_message = message,
+          claim_token = context$claim_token
+        )
+        async_job_repository_heartbeat(
+          job_id = job_id,
+          lease_seconds = .async_job_run_lease_seconds(as.list(context$worker_config)),
+          claim_token = context$claim_token
+        )
+      },
+      error = function(e) {
+        # base::message: the argument of this closure masks the function name.
+        base::message(sprintf(
+          "[async-job] progress write failed job_id=%s step=%s error=%s",
+          job_id, step, conditionMessage(e)
+        ))
+      }
     )
-
-    lease_seconds <- .async_job_progress_lease_seconds(worker_config)
-    if (length(lease_seconds) == 1L && !is.na(lease_seconds) && lease_seconds > 0L) {
-      async_job_repository_heartbeat(
-        job_id = job_id,
-        lease_seconds = lease_seconds,
-        claim_token = claim_token
-      )
-    }
 
     invisible(NULL)
   }

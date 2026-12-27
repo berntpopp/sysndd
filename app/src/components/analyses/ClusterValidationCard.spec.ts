@@ -90,6 +90,32 @@ describe('ClusterValidationCard', () => {
     expect(text).toContain('12 / 4');
   });
 
+  it('does not present the phenotype label-shuffle p-value as evidence of structure', () => {
+    const wrapper = mount(ClusterValidationCard, {
+      props: {
+        analysisType: 'phenotype_clusters',
+        snapshotMeta: {
+          db_release: { version: ['1.0.0'] },
+          validation: {
+            algorithm: ['mca_hcpc'],
+            mean_silhouette: [0.1944],
+            k: [3],
+            n_resamples_effective: [100],
+            separation_z: [54.3],
+            silhouette_p_empirical: [0.0009],
+            null_model: ['label_permutation'],
+          },
+        },
+        clusters: [],
+      },
+    });
+    const text = wrapper.text();
+    expect(text).toContain('Label-shuffle z');
+    expect(text).toContain('not a test for structure');
+    expect(text).not.toContain('Separation z');
+    expect(text).not.toContain('0.001');
+  });
+
   it('renders nothing when validation is absent (old snapshot)', () => {
     const wrapper = mount(ClusterValidationCard, {
       props: {

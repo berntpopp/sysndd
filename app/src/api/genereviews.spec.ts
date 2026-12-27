@@ -6,41 +6,13 @@ import { describe, it, expect } from 'vitest';
 import { http, HttpResponse } from 'msw';
 
 import {
-  getGeneReviewAvailability,
   getGeneReviewsCoverage,
   exportGeneReviewsCoverageCsv,
   attachGeneReview,
-  type GeneReviewAvailability,
   type GeneReviewCoverageResponse,
 } from './genereviews';
 import { isApiError } from './client';
 import { server } from '@/test-utils/mocks/server';
-
-describe('api/genereviews — getGeneReviewAvailability', () => {
-  it('URL-encodes the symbol and returns the availability payload', async () => {
-    let observedPath: string | null = null;
-    const ok: GeneReviewAvailability = {
-      source: 'genereviews',
-      gene_symbol: 'GRIN2B',
-      has_genereview: true,
-      nbk_id: 'NBK1116',
-      url: 'https://www.ncbi.nlm.nih.gov/books/NBK1116/',
-      title: 'GRIN2B chapter',
-      chapter_count: 1,
-    };
-    server.use(
-      http.get('/api/genereviews/availability/:symbol', ({ request }) => {
-        observedPath = new URL(request.url).pathname;
-        return HttpResponse.json(ok);
-      })
-    );
-
-    const result = await getGeneReviewAvailability('GRIN2B');
-    expect(observedPath).toBe('/api/genereviews/availability/GRIN2B');
-    expect(result.has_genereview).toBe(true);
-    expect(result.nbk_id).toBe('NBK1116');
-  });
-});
 
 describe('api/genereviews — getGeneReviewsCoverage', () => {
   it('forwards include_live and returns the coverage envelope', async () => {

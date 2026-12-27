@@ -130,6 +130,33 @@ string_expdb_edges_file <- function() {
   Sys.getenv("STRING_EXPDB_EDGES_FILE", "data/9606.protein.links.expdb.v11.5.min400.txt.gz")
 }
 
+# The parsed edge file, for the process that last read it. One entry: a rebuilt or
+# replaced file has another size or mtime and takes its place.
+.string_expdb_edges_cache <- new.env(parent = emptyenv())
+
+#' Read the compact exp+db edge file, once per file version and process.
+#'
+#' One refresh needs the edges for the clustering, every subclustering, the validator
+#' and the reproducibility bundle; unpacking the gzip each time took most of the
+#' graph-building time. Callers must not modify the returned table by reference.
+#' @return data.table(protein1, protein2, exp_db_score).
+#' @noRd
+.string_expdb_read_edges <- function(file) {
+  info <- file.info(file)
+  key <- paste(normalizePath(file), info$size, as.numeric(info$mtime), sep = "|")
+  if (!identical(.string_expdb_edges_cache$key, key)) {
+    # Drop the old table first so two versions are never held at once.
+    .string_expdb_edges_cache$key <- NULL
+    .string_expdb_edges_cache$edges <- NULL
+    .string_expdb_edges_cache$edges <- data.table::fread(
+      cmd = paste("zcat", shQuote(file)),
+      col.names = c("protein1", "protein2", "exp_db_score")
+    )
+    .string_expdb_edges_cache$key <- key
+  }
+  .string_expdb_edges_cache$edges
+}
+
 #' Build the induced text-mining-free (exp+db) STRING subgraph for a set of ids.
 #'
 #' Reads the compact exp+db edge file, keeps edges whose BOTH endpoints are in
@@ -150,10 +177,7 @@ string_expdb_subgraph <- function(string_ids, score_threshold = 400,
   if (!file.exists(file)) {
     return(NULL)
   }
-  edges <- data.table::fread(
-    cmd = paste("zcat", shQuote(file)),
-    col.names = c("protein1", "protein2", "exp_db_score")
-  )
+  edges <- .string_expdb_read_edges(file)
   ids <- unique(as.character(string_ids))
   e <- edges[edges$protein1 %in% ids & edges$protein2 %in% ids &
                edges$exp_db_score >= score_threshold, ]

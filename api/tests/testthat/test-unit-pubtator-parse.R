@@ -8,7 +8,7 @@ library(testthat)
 library(jsonlite)
 
 # Source the file under test
-source_api_file("functions/pubtator-functions.R", local = FALSE)
+source_pubtator_modules()
 
 # Helper: create a temporary file with BioCJSON content
 write_biocjson_file <- function(docs, dir = tempdir()) {
@@ -70,18 +70,30 @@ test_that("pubtator_parse_biocjson returns NULL for empty PubTator3 array", {
   expect_null(result)
 })
 
-test_that("pubtator_parse_biocjson returns NULL for missing PubTator3 key", {
+test_that("pubtator_parse_biocjson raises when the PubTator3 key is missing", {
   path <- tempfile(fileext = ".json")
   writeLines('{"other_key": []}', path)
   on.exit(unlink(path))
 
-  result <- pubtator_parse_biocjson(paste0("file://", path))
-  expect_null(result)
+  expect_error(pubtator_parse_biocjson(paste0("file://", path)), "PubTator3")
 })
 
-test_that("pubtator_parse_biocjson returns NULL on invalid URL", {
-  result <- pubtator_parse_biocjson("file:///nonexistent/path.json")
-  expect_null(result)
+test_that("pubtator_parse_biocjson raises when the request fails", {
+  # NULL would mean "these publications have no annotations".
+  expect_error(pubtator_parse_biocjson("file:///nonexistent/path.json"))
+})
+
+test_that("pubtator_parse_biocjson reads HTTP 400 as 'no documents' and 500 as a failure", {
+  status <- 400L
+  local_global_bindings(pubtator_get_text = function(url) {
+    stop(structure(
+      class = c("pubtator_http_error", "error", "condition"),
+      list(message = paste("HTTP", status), call = NULL, status = status)
+    ))
+  })
+  expect_null(pubtator_parse_biocjson("https://example.org"))
+  status <- 500L
+  expect_error(pubtator_parse_biocjson("https://example.org"), "500")
 })
 
 test_that("pubtator_parse_biocjson copies _id to id when id is missing", {
@@ -109,51 +121,32 @@ test_that("PUBTATOR_MAX_PMIDS_PER_REQUEST batch size is 100", {
   expect_equal(PUBTATOR_MAX_PMIDS_PER_REQUEST, 100)
 })
 
-# --- pubtator_rate_limited_call behavior tests ---
+# --- pubtator_call_with_retry behavior tests ---
 
-test_that("pubtator_rate_limited_call returns result on success", {
-  sleep_calls <- c()
-  local_mocked_bindings(
-    Sys.sleep = function(time) { sleep_calls <<- c(sleep_calls, time) },
-    .package = "base"
-  )
-  result <- pubtator_rate_limited_call(function() "ok")
-  expect_equal(result, "ok")
-  # Should have slept once for rate limit delay
-  expect_true(any(abs(sleep_calls - PUBTATOR_RATE_LIMIT_DELAY) < 0.001))
-})
-
-test_that("pubtator_rate_limited_call retries on failure", {
-  sleep_calls <- c()
-  call_count <- 0
-  local_mocked_bindings(
-    Sys.sleep = function(time) { sleep_calls <<- c(sleep_calls, time) },
-    .package = "base"
-  )
-
-  # Function that fails once then succeeds
-  flaky_fn <- function() {
-    call_count <<- call_count + 1
-    if (call_count < 2) stop("transient error")
+test_that("pubtator_call_with_retry retries and returns the recovered value", {
+  local_global_bindings(PUBTATOR_BACKOFF_BASE = 0)
+  local_mocked_bindings(Sys.sleep = function(time) NULL, .package = "base")
+  calls <- 0
+  result <- pubtator_call_with_retry(function() {
+    calls <<- calls + 1
+    if (calls < 2) stop("transient error")
     "recovered"
-  }
-
-  result <- pubtator_rate_limited_call(flaky_fn)
+  })
   expect_equal(result, "recovered")
-  expect_equal(call_count, 2)
+  expect_equal(calls, 2)
 })
 
-test_that("pubtator_rate_limited_call returns NULL after max retries", {
-  local_mocked_bindings(
-    Sys.sleep = function(time) {},
-    .package = "base"
+test_that("pubtator_call_with_retry raises the last error when retries are used up", {
+  local_mocked_bindings(Sys.sleep = function(time) NULL, .package = "base")
+  calls <- 0
+  expect_error(
+    pubtator_call_with_retry(function() {
+      calls <<- calls + 1
+      stop("permanent error")
+    }, max_retries = 1),
+    "permanent error"
   )
-
-  result <- pubtator_rate_limited_call(
-    function() stop("permanent error"),
-    max_retries = 1
-  )
-  expect_null(result)
+  expect_equal(calls, 2)
 })
 
 # --- generate_query_hash tests ---

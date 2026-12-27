@@ -43,8 +43,8 @@ export interface LogListResponse {
 }
 
 export interface DeleteLogsParams {
-  /** Optional. 0 / omitted ⇒ delete all logs. */
-  older_than_days?: number;
+  /** Age in days from which entries are deleted; 0 deletes all logs. */
+  older_than_days: number;
 }
 
 export interface DeleteLogsResponse {
@@ -98,13 +98,14 @@ export async function listLogsXlsx(
  * DELETE /api/logs/
  * Mirrors api/endpoints/logging_endpoints.R:198 (handler `@delete /`).
  *
- * Administrator-only. Purges logs. Pass `older_than_days` to retain recent
- * entries; omit (or 0) to wipe everything.
+ * Administrator-only. Purges logs older than `older_than_days`; 0 wipes
+ * everything. The API refuses a request without it.
  *
- * Throws AxiosError on non-2xx (403 not Administrator, 500 DB failure).
+ * Throws AxiosError on non-2xx (400 missing or invalid `older_than_days`,
+ * 403 not Administrator, 500 DB failure).
  */
 export async function deleteLogs(
-  params: DeleteLogsParams = {},
+  params: DeleteLogsParams,
   config?: AxiosRequestConfig
 ): Promise<DeleteLogsResponse> {
   return apiClient.delete<DeleteLogsResponse>('/api/logs/', {

@@ -4,6 +4,8 @@
  * Tooltip show/hide/lock functions for the D3 lollipop plot.
  * Each function takes the shared LollipopContext and mutates `ctx.<prop>`
  * directly to preserve the original closure semantics.
+ *
+ * Tooltips are built as HTML strings: escape every value that comes from a provider.
  */
 
 import type {
@@ -15,7 +17,28 @@ import type {
   AggregatedVariant,
 } from '@/types/protein';
 import { PATHOGENICITY_COLORS, EFFECT_TYPE_COLORS } from '@/types/protein';
+import { escapeHtml } from '@/utils/escapeHtml';
 import type { LollipopContext } from './lollipop-context';
+
+/** Put the tooltip next to the pointer, on the side where it fits in the container. */
+function placeTooltip(ctx: LollipopContext, event: MouseEvent, containerEl: HTMLElement): void {
+  const tooltipNode = ctx.tooltipDiv?.node();
+  if (!tooltipNode) return;
+
+  const tooltipRect = tooltipNode.getBoundingClientRect();
+  const containerRect = containerEl.getBoundingClientRect();
+
+  let left = event.clientX - containerRect.left + 15;
+  let top = event.clientY - containerRect.top - 10;
+  if (left + tooltipRect.width > containerRect.width) {
+    left = event.clientX - containerRect.left - tooltipRect.width - 15;
+  }
+  if (top + tooltipRect.height > containerRect.height) {
+    top = event.clientY - containerRect.top - tooltipRect.height - 10;
+  }
+
+  ctx.tooltipDiv!.style('left', `${Math.max(0, left)}px`).style('top', `${Math.max(0, top)}px`);
+}
 
 /**
  * Show tooltip near the hovered element with edge detection
@@ -41,7 +64,7 @@ export function showTooltip(
   const clinvarLink =
     locked && variant.clinvarId
       ? `<div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #444;">
-         <a href="https://www.ncbi.nlm.nih.gov/clinvar/variation/${variant.clinvarId}/"
+         <a href="https://www.ncbi.nlm.nih.gov/clinvar/variation/${encodeURIComponent(variant.clinvarId)}/"
             target="_blank"
             rel="noopener noreferrer"
             style="color: #6ea8fe; text-decoration: none;">
@@ -56,20 +79,20 @@ export function showTooltip(
     : '<div style="margin-top: 6px; font-size: 10px; color: #888;">Click to pin</div>';
 
   const html = `
-    <div style="font-weight: bold; margin-bottom: 4px;">${variant.proteinHGVS}</div>
-    <div style="color: #ccc;">${variant.codingHGVS}</div>
-    <div style="${colorStyle} margin-top: 4px;">${variant.classification}</div>
+    <div style="font-weight: bold; margin-bottom: 4px;">${escapeHtml(variant.proteinHGVS)}</div>
+    <div style="color: #ccc;">${escapeHtml(variant.codingHGVS)}</div>
+    <div style="${colorStyle} margin-top: 4px;">${escapeHtml(variant.classification)}</div>
     <div style="margin-top: 4px;">Review: ${starsDisplay}</div>
-    <div style="color: #aaa; font-size: 11px;">${variant.reviewStatus}</div>
+    <div style="color: #aaa; font-size: 11px;">${escapeHtml(variant.reviewStatus)}</div>
     ${
       variant.conditions && variant.conditions.length > 0
         ? `<div style="margin-top: 4px; color: #90caf9; font-size: 11px; max-width: 280px; word-break: break-word;">
-             <span style="color: #aaa;">Condition:</span> ${variant.conditions.slice(0, 2).join(', ')}${variant.conditions.length > 2 ? ` (+${variant.conditions.length - 2})` : ''}
+             <span style="color: #aaa;">Condition:</span> ${escapeHtml(variant.conditions.slice(0, 2).join(', '))}${variant.conditions.length > 2 ? ` (+${variant.conditions.length - 2})` : ''}
            </div>`
         : ''
     }
     <div style="margin-top: 4px; color: #aaa; font-size: 11px;">
-      ${variant.majorConsequence.replace(/_/g, ' ')}
+      ${escapeHtml(variant.majorConsequence).replace(/_/g, ' ')}
       ${variant.inGnomad ? '| in gnomAD' : ''}
     </div>
     ${spliceNote}
@@ -82,32 +105,7 @@ export function showTooltip(
     .style('opacity', 1)
     .style('pointer-events', locked ? 'auto' : 'none');
 
-  // Get dimensions for edge detection
-  const tooltipNode = ctx.tooltipDiv.node();
-  if (!tooltipNode) return;
-
-  const tooltipRect = tooltipNode.getBoundingClientRect();
-  const containerRect = containerEl.getBoundingClientRect();
-
-  // Calculate position relative to container
-  let left = event.clientX - containerRect.left + 15;
-  let top = event.clientY - containerRect.top - 10;
-
-  // Edge detection - check right overflow
-  if (left + tooltipRect.width > containerRect.width) {
-    left = event.clientX - containerRect.left - tooltipRect.width - 15;
-  }
-
-  // Edge detection - check bottom overflow
-  if (top + tooltipRect.height > containerRect.height) {
-    top = event.clientY - containerRect.top - tooltipRect.height - 10;
-  }
-
-  // Ensure not negative
-  left = Math.max(0, left);
-  top = Math.max(0, top);
-
-  ctx.tooltipDiv.style('left', `${left}px`).style('top', `${top}px`);
+  placeTooltip(ctx, event, containerEl);
 }
 
 /**
@@ -138,11 +136,11 @@ export function showDomainTooltip(
   domain: ProteinPlotData['domains'][0],
   containerEl: HTMLElement
 ): void {
-  if (!ctx.tooltipDiv) return;
+  if (!ctx.tooltipDiv || ctx.isTooltipLocked) return;
 
   const html = `
-    <div style="font-weight: bold; margin-bottom: 4px;">${domain.type}</div>
-    <div style="color: #ccc;">${domain.description}</div>
+    <div style="font-weight: bold; margin-bottom: 4px;">${escapeHtml(domain.type)}</div>
+    <div style="color: #ccc;">${escapeHtml(domain.description)}</div>
     <div style="margin-top: 4px; color: #aaa; font-size: 11px;">
       Position: ${domain.begin} - ${domain.end}
     </div>
@@ -150,32 +148,7 @@ export function showDomainTooltip(
 
   ctx.tooltipDiv.html(html).style('opacity', 1);
 
-  // Get dimensions for edge detection
-  const tooltipNode = ctx.tooltipDiv.node();
-  if (!tooltipNode) return;
-
-  const tooltipRect = tooltipNode.getBoundingClientRect();
-  const containerRect = containerEl.getBoundingClientRect();
-
-  // Calculate position relative to container
-  let left = event.clientX - containerRect.left + 15;
-  let top = event.clientY - containerRect.top - 10;
-
-  // Edge detection - check right overflow
-  if (left + tooltipRect.width > containerRect.width) {
-    left = event.clientX - containerRect.left - tooltipRect.width - 15;
-  }
-
-  // Edge detection - check bottom overflow
-  if (top + tooltipRect.height > containerRect.height) {
-    top = event.clientY - containerRect.top - tooltipRect.height - 10;
-  }
-
-  // Ensure not negative
-  left = Math.max(0, left);
-  top = Math.max(0, top);
-
-  ctx.tooltipDiv.style('left', `${left}px`).style('top', `${top}px`);
+  placeTooltip(ctx, event, containerEl);
 }
 
 /**
@@ -223,25 +196,5 @@ export function showAggregatedTooltip(
 
   ctx.tooltipDiv.html(html).style('opacity', 1);
 
-  // Position tooltip
-  const tooltipNode = ctx.tooltipDiv.node();
-  if (!tooltipNode) return;
-
-  const tooltipRect = tooltipNode.getBoundingClientRect();
-  const containerRect = containerEl.getBoundingClientRect();
-
-  let left = event.clientX - containerRect.left + 15;
-  let top = event.clientY - containerRect.top - 10;
-
-  if (left + tooltipRect.width > containerRect.width) {
-    left = event.clientX - containerRect.left - tooltipRect.width - 15;
-  }
-  if (top + tooltipRect.height > containerRect.height) {
-    top = event.clientY - containerRect.top - tooltipRect.height - 10;
-  }
-
-  left = Math.max(0, left);
-  top = Math.max(0, top);
-
-  ctx.tooltipDiv.style('left', `${left}px`).style('top', `${top}px`);
+  placeTooltip(ctx, event, containerEl);
 }

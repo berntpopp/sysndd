@@ -92,23 +92,6 @@ export function getCytoscapeStyle(): CytoscapeStylesheet {
       },
     },
     {
-      selector: 'node.highlighted',
-      style: {
-        'border-color': '#f39c12',
-        'border-width': 3,
-        'font-size': '10px',
-        'z-index': 998,
-      },
-    },
-    {
-      selector: 'edge.highlighted',
-      style: {
-        'line-color': '#f39c12',
-        width: 2,
-        opacity: 1,
-      },
-    },
-    {
       selector: 'node.dimmed',
       style: {
         opacity: 0.15,

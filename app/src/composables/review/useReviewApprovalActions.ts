@@ -95,10 +95,13 @@ export async function fetchReviewDetail(
 ): Promise<LoadedReview> {
   const ax = axiosClient as AxiosInstance;
   const base = `${apiBase()}/api/review/${reviewId}`;
-  const r1 = await ax.get(base);
-  const r2 = await ax.get(`${base}/phenotypes`);
-  const r3 = await ax.get(`${base}/variation`);
-  const r4 = await ax.get(`${base}/publications`);
+  const [r1, r2, r3, r4] = await Promise.all([
+    ax.get(base),
+    ax.get(`${base}/phenotypes`),
+    ax.get(`${base}/variation`),
+    ax.get(`${base}/publications`),
+  ]);
+  if (!r1.data?.[0]) throw new Error(`Review ${reviewId} not found`);
 
   const selectPhenotype = r2.data.map(
     (it: { phenotype_id: string; modifier_id: number }) => `${it.modifier_id}-${it.phenotype_id}`
@@ -158,7 +161,8 @@ export async function fetchStatusDetail(
 ): Promise<LoadedStatus> {
   const ax = axiosClient as AxiosInstance;
   const r = await ax.get(`${apiBase()}/api/status/${statusId}`);
-  const row = r.data[0];
+  const row = r.data?.[0];
+  if (!row) throw new Error(`Status ${statusId} not found`);
   const composed = new Status(row.category_id, row.comment, row.problematic) as StatusInfoPartial;
   composed.status_id = row.status_id;
   composed.entity_id = row.entity_id;
@@ -220,8 +224,7 @@ export interface ReviewSubmitPayload {
 
 /**
  * Submit a review update (after the user edits the form in EditReviewModal).
- * Mutates the passed `reviewInfo` with the recomputed literature/phenotype/
- * variation so the caller can resync its snapshot after the await resolves.
+ * `reviewInfo` is copied, not changed: a failed save must leave the form as it was.
  */
 export function submitReviewUpdate(axiosClient: AxiosLike, payload: ReviewSubmitPayload) {
   const ax = axiosClient as AxiosInstance;
@@ -242,10 +245,14 @@ export function submitReviewUpdate(axiosClient: AxiosLike, payload: ReviewSubmit
     // byte-identically to its pre-#608 self.
     return new Variation(ontologyId, modifierId, payload.provenanceActionFor?.(it));
   });
-  payload.reviewInfo.literature = literature;
-  payload.reviewInfo.phenotypes = phenotype;
-  payload.reviewInfo.variation_ontology = variation;
-  return ax.put(`${apiBase()}/api/review/update`, { review_json: payload.reviewInfo });
+  return ax.put(`${apiBase()}/api/review/update`, {
+    review_json: {
+      ...payload.reviewInfo,
+      literature,
+      phenotypes: phenotype,
+      variation_ontology: variation,
+    },
+  });
 }
 
 /** Submit a status update (non-approved path). */

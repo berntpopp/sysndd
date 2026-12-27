@@ -4,18 +4,24 @@
 //
 // `getUniprotDomains` already has cross-coverage in `genes.spec.ts` (it lives
 // in this module but was migrated alongside the gene-lookup helpers in Phase
-// E.E3). This spec focuses on the v11.1 W7 finish-hardening addition:
-//
-//   - getEnsemblStructure(symbol)
+// E.E3). This spec covers the other per-source gene helpers.
 //
 // The helper throws the underlying AxiosError on non-2xx — consumers
-// (`GeneStructureCard.vue`, `GenomicVisualizationTabs.vue`) catch the error
-// and map status codes to UI states.
+// (the `useGene*` composables) catch the error and map status codes to UI
+// states.
 
 import { describe, it, expect } from 'vitest';
 import { http, HttpResponse } from 'msw';
 
-import { getEnsemblStructure, type EnsemblGeneStructure } from './external';
+import {
+  getAlphafoldStructure,
+  getEnsemblStructure,
+  getGnomadClinvarSummary,
+  getGnomadClinvarVariants,
+  getMgiPhenotypes,
+  getRgdPhenotypes,
+  type EnsemblGeneStructure,
+} from './external';
 import { isApiError } from './client';
 import { server } from '@/test-utils/mocks/server';
 
@@ -103,5 +109,37 @@ describe('api/external — getEnsemblStructure', () => {
       )
     );
     await expect(getEnsemblStructure('BRCA1')).rejects.toThrow();
+  });
+});
+
+describe('per-source gene endpoints', () => {
+  it.each([
+    ['getGnomadClinvarVariants', getGnomadClinvarVariants, '/api/external/gnomad/variants/A%2FB'],
+    ['getAlphafoldStructure', getAlphafoldStructure, '/api/external/alphafold/structure/A%2FB'],
+    ['getMgiPhenotypes', getMgiPhenotypes, '/api/external/mgi/phenotypes/A%2FB'],
+    ['getRgdPhenotypes', getRgdPhenotypes, '/api/external/rgd/phenotypes/A%2FB'],
+  ])('%s requests its path with the symbol encoded', async (_name, call, path) => {
+    let url: URL | undefined;
+    server.use(
+      http.get('/api/external/:source/:kind/:symbol', ({ request }) => {
+        url = new URL(request.url);
+        return HttpResponse.json({ gene_symbol: 'A/B' });
+      })
+    );
+    await expect(call('A/B')).resolves.toEqual({ gene_symbol: 'A/B' });
+    expect(url?.pathname).toBe(path);
+    expect(url?.search).toBe('');
+  });
+
+  it('getGnomadClinvarSummary asks for the summary and keeps the caller config', async () => {
+    let params: Record<string, string> = {};
+    server.use(
+      http.get('/api/external/gnomad/variants/MECP2', ({ request }) => {
+        params = Object.fromEntries(new URL(request.url).searchParams);
+        return HttpResponse.json({ summary: true });
+      })
+    );
+    await getGnomadClinvarSummary('MECP2', { params: { trace: '1' } });
+    expect(params).toEqual({ trace: '1', summary: 'true' });
   });
 });

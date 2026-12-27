@@ -35,7 +35,6 @@ fast_ci_excluded_test_files <- function() {
   c(
     "test-e2e-user-lifecycle.R",
     "test-external-ensembl.R",
-    "test-external-hgnc.R",
     "test-external-pubmed.R",
     "test-external-pubtator.R",
     "test-integration-async.R",

@@ -6,7 +6,9 @@ import { visualizer } from 'rollup-plugin-visualizer';
 import type { PluginOption } from 'vite';
 import type { UserConfig } from 'vite';
 import { visualizationChunkForModule } from './build/heavy-visualization-packages.mjs';
+import { signedInViewChunks } from './build/signed-in-view-chunks';
 import { routeBundleModulesPlugin } from './build/route-bundle-modules-plugin';
+import { NAVIGATION_DENYLIST } from './src/pwa/navigation';
 
 function manualChunkForModule(id: string): string | undefined {
   // Rollup otherwise places CommonJS interop helpers in the first manual chunk
@@ -35,7 +37,7 @@ function sanitizeVendorTransitionsPlugin(): PluginOption {
             .replace(/transition:\s*width\s*0\.35s\s*ease;/g, 'transition: opacity 0.35s ease;')
             .replace(
               /--bs-progress-bar-transition:\s*width\s*0\.6s\s*ease;/g,
-              '--bs-progress-bar-transition: none;',
+              '--bs-progress-bar-transition: none;'
             ),
           map: null,
         };
@@ -89,7 +91,9 @@ export function createViteConfig(mode: string): UserConfig {
             '**/geneNetworkLayout.worker-*.js', // ~0.6 MB — gene-network layout worker (gene networks only)
             '**/viz-*.js', // d3 + UpSet.js visualizations (analysis detail only)
             '**/FileSaver*.js', // export download helper (not needed until export)
+            ...signedInViewChunks(), // admin, curation and review pages (signed-in users only)
           ],
+          navigateFallbackDenylist: NAVIGATION_DENYLIST,
           cleanupOutdatedCaches: true,
           runtimeCaching: [
             {

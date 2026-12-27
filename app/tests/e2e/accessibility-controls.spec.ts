@@ -37,10 +37,9 @@ for (const viewport of viewports) {
 
       await expect(page.getByRole('searchbox', { name: 'Search reviews' })).toBeVisible();
       await expect(page.getByRole('combobox', { name: 'Filter by category' })).toBeVisible();
-      // The deterministic fixture has one review, so Bootstrap hides the
-      // page navigation. The per-page control remains the stable pagination
-      // affordance at either fixture size.
-      await expect(page.getByRole('combobox', { name: 'Reviews per page' })).toBeVisible();
+      // Bootstrap hides the page navigation of a queue this short, so the
+      // per-page control stands for the paging controls.
+      await expect(page.getByRole('combobox', { name: 'Rows per page' })).toBeVisible();
     });
 
     test('Manage Re-review controls are discoverable by name', async ({ loggedInAs }) => {
@@ -48,12 +47,8 @@ for (const viewport of viewports) {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       await page.goto('/ManageReReview');
 
-      await expect(
-        page.getByRole('searchbox', { name: 'Search batches or users' })
-      ).toBeVisible();
-      await expect(
-        page.getByRole('combobox', { name: 'Filter by assigned user' })
-      ).toBeVisible();
+      await expect(page.getByRole('searchbox', { name: 'Search batches or users' })).toBeVisible();
+      await expect(page.getByRole('combobox', { name: 'Filter by assigned user' })).toBeVisible();
       await expect(
         page.getByRole('combobox', { name: 'Filter by assignment status' })
       ).toBeVisible();

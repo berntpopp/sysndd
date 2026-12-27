@@ -282,6 +282,18 @@ test_that("#608: evidence rows carry forward attached to the NEW assertion_id, w
       evidence_summary = "carry-forward evidence summary", evidence_strength = 2L,
       evidence_json = '{"tool":"pubtator","hits":3}'
     )
+    # Which review the evidence came from, and when, are part of the evidence.
+    DBI::dbExecute(
+      conn, "INSERT INTO ndd_entity_review (entity_id, review_user_id) VALUES (?, ?)",
+      params = list(fixture$old_entity_id, fixture$user_id)
+    )
+    origin_review_id <- as.integer(DBI::dbGetQuery(conn, "SELECT LAST_INSERT_ID() AS id")$id)
+    DBI::dbExecute(
+      conn,
+      "UPDATE variation_ontology_evidence
+          SET origin_review_id = ?, created_at = '2024-02-03 04:05:06' WHERE assertion_id = ?",
+      params = list(origin_review_id, old_assertion_id)
+    )
 
     variation_provenance_carry_forward_entity(
       fixture$old_entity_id, fixture$new_entity_id, conn = conn
@@ -291,7 +303,8 @@ test_that("#608: evidence rows carry forward attached to the NEW assertion_id, w
     new_evidence <- DBI::dbGetQuery(
       conn,
       "SELECT source_type, source_key, batch_id, source_version,
-              evidence_summary, evidence_strength, evidence_json
+              evidence_summary, evidence_strength, evidence_json,
+              origin_review_id, CAST(created_at AS CHAR) AS created_at
          FROM variation_ontology_evidence
         WHERE assertion_id = ?",
       params = list(as.integer(new_row$assertion_id))
@@ -305,6 +318,8 @@ test_that("#608: evidence rows carry forward attached to the NEW assertion_id, w
     expect_equal(new_evidence$evidence_summary, "carry-forward evidence summary")
     expect_equal(as.integer(new_evidence$evidence_strength), 2L)
     expect_match(as.character(new_evidence$evidence_json), "pubtator")
+    expect_equal(new_evidence$origin_review_id, origin_review_id)
+    expect_equal(new_evidence$created_at, "2024-02-03 04:05:06")
 
     # The OLD evidence row is untouched, still attached to the OLD assertion.
     expect_equal(

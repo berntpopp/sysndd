@@ -31,10 +31,12 @@ import DownloadImageButtons from '@/components/small/DownloadImageButtons.vue';
 import InlineHelpBadge from '@/components/small/InlineHelpBadge.vue';
 import AnalysisPanel from '@/components/analyses/AnalysisPanel.vue';
 import * as d3 from 'd3';
+import { variantCountLink } from './countChartLinks';
 import { addAxisTitle, countAxis, styleAxisText } from './chartAxes';
 
 // Typed API client (W5)
 import { getVariantCounts } from '@/api/variant';
+import { escapeHtml } from '@/utils/escapeHtml';
 
 export default {
   name: 'AnalysesVariantCounts',
@@ -177,7 +179,7 @@ export default {
         const scrollTop = window.scrollY || document.documentElement.scrollTop;
 
         tooltip
-          .html(`Count: ${d.count}<br>(${d.variant_name})`)
+          .html(`Count: ${d.count}<br>(${escapeHtml(d.variant_name)})`)
           .style('left', `${event.pageX - containerRect.left - scrollLeft + 15}px`)
           .style('top', `${event.pageY - containerRect.top - scrollTop + 15}px`);
       };
@@ -198,11 +200,7 @@ export default {
         .data(data)
         .enter()
         .append('a')
-        .attr(
-          'xlink:href',
-          (d) =>
-            `/Entities/?sort=entity_id&filter=any(category,Definitive),any(vario_id,${d.vario_id})&page_after=0&page_size=10`
-        ) // Link to entities filtered by vario_id
+        .attr('xlink:href', (d) => variantCountLink(d.vario_id)) // Link to entities filtered by vario_id
         .attr('aria-label', (d) => `Link to entities table for variant ${d.vario_id}`)
         .append('rect')
         .attr('x', (d) => x(d.variant_name))

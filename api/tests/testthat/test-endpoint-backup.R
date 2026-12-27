@@ -16,7 +16,7 @@
 #   backup_endpoints.R hard-codes "/backup" as the backup directory.
 #   We do NOT touch that path. Instead, each test stubs the downstream
 #   helpers the handler calls — `list_backup_files`, `get_backup_metadata`,
-#   `check_duplicate_job`, `create_job`, and base-R `file.exists` /
+#   `check_active_job_by_type`, `create_job`, and base-R `file.exists` /
 #   `file.info` / `file.remove` / `file` / `readBin` — with closures that
 #   read from a per-test `withr::local_tempdir()` or return canned data.
 #   This keeps the tests hermetic and cross-platform without requiring a
@@ -164,8 +164,8 @@ test_that("POST /create happy path returns 202 with job id", {
 
 test_that("POST /create returns 409 when backup already running", {
   env <- make_backup_sandbox()
-  env$check_duplicate_job <- function(operation, params) {
-    list(duplicate = TRUE, existing_job_id = "existing-job-xyz")
+  env$check_active_job_by_type <- function(operation, params = NULL) {
+    list(duplicate = operation == "backup_create", existing_job_id = "existing-job-xyz")
   }
   handler <- extract_post_create(env)
 
@@ -176,26 +176,6 @@ test_that("POST /create returns 409 when backup already running", {
   expect_equal(res$status, 409L)
   expect_equal(result$error, "BACKUP_IN_PROGRESS")
   expect_equal(result$existing_job_id, "existing-job-xyz")
-})
-
-test_that("POST /create returns 503 when job capacity exceeded", {
-  env <- make_backup_sandbox()
-  env$create_job <- function(operation, params) {
-    list(
-      error = "CAPACITY_EXCEEDED",
-      retry_after = 30L,
-      message = "All workers busy"
-    )
-  }
-  handler <- extract_post_create(env)
-
-  req <- admin_req()
-  res <- make_mock_res()
-  result <- handler(req = req, res = res)
-
-  expect_equal(res$status, 503L)
-  expect_equal(result$error, "CAPACITY_EXCEEDED")
-  expect_equal(res$headers[["Retry-After"]], "30")
 })
 
 test_that("POST /create rejects non-admin with 403", {
@@ -267,8 +247,8 @@ test_that("POST /restore returns 404 when backup file does not exist", {
 test_that("POST /restore returns 409 when restore already running", {
   env <- make_backup_sandbox()
   env$file.exists <- function(path) TRUE
-  env$check_duplicate_job <- function(operation, params) {
-    list(duplicate = TRUE, existing_job_id = "active-restore")
+  env$check_active_job_by_type <- function(operation, params = NULL) {
+    list(duplicate = operation == "backup_restore", existing_job_id = "active-restore")
   }
   handler <- extract_post_restore(env)
 

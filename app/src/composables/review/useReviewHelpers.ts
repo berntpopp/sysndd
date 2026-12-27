@@ -2,18 +2,11 @@
 /**
  * Small, pure helpers for the Phase E.E5 `ApproveReview.vue` rewrite.
  * Extracted so the view stays under its 700 LoC cap and so E.E6's generic
- * `ApprovalTableView` can import the same helpers (PMID validation, the
- * phenotype/variation tree-shape transform).
+ * `ApprovalTableView` can import the same helpers (PMID validation, table and
+ * legend defaults).
  */
 
 import { categoryLegendItems } from '@/composables/approval/useStatusHelpers';
-
-export interface TreeNode {
-  id: string;
-  label: string;
-  children?: TreeNode[];
-  [key: string]: unknown;
-}
 
 /**
  * Sanitize a PMID input ("PMID: 123456" -> "PMID:123456").
@@ -36,30 +29,6 @@ export const tagValidatorPMID = (tag: string): boolean => {
     body.length > 4 &&
     body.length < 9
   );
-};
-
-/**
- * Transform the phenotype/variation tree the API returns (which puts
- * "present: X" as the parent) into a shape where each modifier is a
- * selectable child: "X" → ["present: X", "uncertain: X", ...].
- */
-export const transformModifierTree = (nodes: TreeNode[]): TreeNode[] => {
-  if (!Array.isArray(nodes)) return [];
-  return nodes.map((node) => {
-    const phenotypeName = node.label.replace(/^present:\s*/, '');
-    const ontologyCode = node.id.replace(/^\d+-/, '');
-    return {
-      id: `parent-${ontologyCode}`,
-      label: phenotypeName,
-      children: [
-        { id: node.id, label: `present: ${phenotypeName}` },
-        ...(node.children || []).map((child) => {
-          const modifier = child.label.replace(/:\s*.*$/, '');
-          return { id: child.id, label: `${modifier}: ${phenotypeName}` };
-        }),
-      ],
-    };
-  });
 };
 
 /** Shallow array equality for change-detection snapshots. */

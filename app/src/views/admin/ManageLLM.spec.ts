@@ -26,9 +26,10 @@ import useAuth from '@/composables/useAuth';
 
 // Stub `useToast`: the real implementation wraps `useBootstrapToast` from
 // bootstrap-vue-next, which requires a BApp provider that we don't mount
-// here. We don't assert on toast behavior in this spec.
+// here.
+const makeToast = vi.fn();
 vi.mock('@/composables/useToast', () => ({
-  default: () => ({ makeToast: vi.fn() }),
+  default: () => ({ makeToast }),
 }));
 
 import ManageLLM from './ManageLLM.vue';
@@ -54,7 +55,7 @@ describe('ManageLLM — F2a Bearer-via-interceptor', () => {
     },
   };
 
-  const mountManageLLM = () =>
+  const mountManageLLM = (stubs: Record<string, unknown> = {}) =>
     mount(ManageLLM, {
       global: {
         stubs: {
@@ -76,10 +77,11 @@ describe('ManageLLM — F2a Bearer-via-interceptor', () => {
           BNav: { template: '<nav><slot /></nav>' },
           BNavItem: { template: '<span><slot /></span>' },
           LlmConfigPanel: { template: '<div />' },
-          LlmPromptEditor: { template: '<div />' },
+          LlmPromptViewer: { template: '<div />' },
           LlmCacheManager: { template: '<div />' },
           LlmLogViewer: { template: '<div />' },
           RouterLink: routerLinkStub,
+          ...stubs,
         },
       },
     });
@@ -237,6 +239,90 @@ describe('ManageLLM — F2a Bearer-via-interceptor', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('regenerates all summaries without deleting the published ones first', async () => {
+    primeAuth();
+    let cleared = false;
+    let regenerate: URLSearchParams | null = null;
+    server.use(
+      http.get('*/api/llm/config', () => HttpResponse.json({ gemini_configured: [true] })),
+      http.get('*/api/llm/prompts', () => HttpResponse.json({})),
+      http.get('*/api/llm/cache/stats', () => HttpResponse.json({ total_entries: 12 })),
+      http.delete('*/api/llm/cache', () => {
+        cleared = true;
+        return HttpResponse.json({ success: true, cleared_count: 12 });
+      }),
+      http.post('*/api/llm/regenerate', ({ request }) => {
+        regenerate = new URL(request.url).searchParams;
+        return HttpResponse.json({
+          status: 'skipped',
+          results: { functional: { skipped: true, reason: 'No public snapshot' } },
+        });
+      })
+    );
+
+    const wrapper = mountManageLLM({
+      BModal: { template: '<div><slot /><slot name="footer" /></div>' },
+    });
+    await flushRequests();
+    await wrapper.get('[data-testid="llm-regenerate-all"]').trigger('click');
+    await wrapper.get('[data-testid="llm-regenerate-confirm"]').trigger('click');
+    await flushRequests();
+
+    expect(regenerate!.get('force')).toBe('true');
+    expect(regenerate!.get('cluster_type')).toBe('all');
+    expect(cleared).toBe(false);
+    expect(wrapper.text()).toContain('No public snapshot');
+  });
+
+  it('does not report a stored model as failed when only the reload fails', async () => {
+    primeAuth();
+    let stored = false;
+    server.use(
+      http.get('*/api/llm/config', () =>
+        stored
+          ? HttpResponse.json({}, { status: 503 })
+          : HttpResponse.json({ gemini_configured: [true] })
+      ),
+      http.put('*/api/llm/config', () => {
+        stored = true;
+        return HttpResponse.json({ success: true });
+      }),
+      http.get('*/api/llm/prompts', () => HttpResponse.json({})),
+      http.get('*/api/llm/cache/stats', () => HttpResponse.json({ total_entries: 0 }))
+    );
+    const panel = { name: 'LlmConfigPanel', emits: ['update-model'], template: '<div />' };
+    const wrapper = mountManageLLM({ LlmConfigPanel: panel });
+    await flushRequests();
+    makeToast.mockClear();
+    wrapper.findComponent(panel).vm.$emit('update-model', 'gemini-x');
+    await flushRequests();
+
+    expect(makeToast.mock.calls.map(([, title]) => title)).toEqual(['Success', 'Warning']);
+  });
+
+  it('shows why the server refused a regeneration', async () => {
+    primeAuth();
+    server.use(
+      http.get('*/api/llm/config', () => HttpResponse.json({ gemini_configured: [true] })),
+      http.get('*/api/llm/prompts', () => HttpResponse.json({})),
+      http.get('*/api/llm/cache/stats', () => HttpResponse.json({ total_entries: 12 })),
+      http.post('*/api/llm/regenerate', () =>
+        HttpResponse.json(
+          { error: 'SNAPSHOT_MISSING', message: 'No public-ready analysis snapshot' },
+          { status: 409 }
+        )
+      )
+    );
+    const wrapper = mountManageLLM({
+      BModal: { template: '<div><slot /><slot name="footer" /></div>' },
+    });
+    await flushRequests();
+    await wrapper.get('[data-testid="llm-regenerate-all"]').trigger('click');
+    await wrapper.get('[data-testid="llm-regenerate-confirm"]').trigger('click');
+    await flushRequests();
+    expect(wrapper.text()).toContain('No public-ready analysis snapshot');
   });
 
   it('resumes a visible regeneration job after returning to the view', async () => {

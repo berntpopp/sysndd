@@ -62,7 +62,6 @@ export type NddScoreGenePrediction = Record<string, unknown>;
 export type NddScoreGeneDetail = Record<string, unknown>;
 export type NddScoreHpoPrediction = Record<string, unknown>;
 export type NddScoreHpoTerm = Record<string, unknown>;
-export type NddScoreDownloadInfo = Record<string, unknown>;
 
 export function unwrapRecord<T extends Record<string, unknown>>(row: T): T {
   return Object.fromEntries(
@@ -200,11 +199,4 @@ export async function fetchHpoTerms(): Promise<NddScoreHpoTerm[]> {
   return unwrapRecords(
     (envelope.data ?? []) as Array<Record<string, unknown>>
   ) as NddScoreHpoTerm[];
-}
-
-export async function fetchDownloadInfo(): Promise<NddScoreDownloadInfo> {
-  const envelope = await apiClient.get<NddScoreEnvelope<NddScoreDownloadInfo>>(
-    '/api/nddscore/download/info'
-  );
-  return envelope.data ? unwrapRecord(envelope.data) : {};
 }

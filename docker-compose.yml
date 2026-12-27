@@ -1,3 +1,16 @@
+# Operator overrides for the import guards (see "Upstream imports" in
+# documentation/09-deployment.qmd). Empty means the built-in limits apply.
+x-import-guard-environment: &import-guard-environment
+  IMPORT_MIN_ROWS_HGNC: ${IMPORT_MIN_ROWS_HGNC:-}
+  IMPORT_MIN_ROWS_GENEMAP2: ${IMPORT_MIN_ROWS_GENEMAP2:-}
+  IMPORT_MIN_ROWS_MIM2GENE: ${IMPORT_MIN_ROWS_MIM2GENE:-}
+  IMPORT_MIN_ROWS_PHENOTYPE_TO_GENES: ${IMPORT_MIN_ROWS_PHENOTYPE_TO_GENES:-}
+  IMPORT_MIN_ROWS_MONDO_TERMS: ${IMPORT_MIN_ROWS_MONDO_TERMS:-}
+  IMPORT_MIN_ROWS_MONDO_SSSOM: ${IMPORT_MIN_ROWS_MONDO_SSSOM:-}
+  IMPORT_MIN_ROWS_MONDO_SSSOM_FULL: ${IMPORT_MIN_ROWS_MONDO_SSSOM_FULL:-}
+  IMPORT_MIN_ROWS_DISEASE_ONTOLOGY_SET: ${IMPORT_MIN_ROWS_DISEASE_ONTOLOGY_SET:-}
+  PUBTATOR_ENRICHMENT_MIN_COVERAGE: ${PUBTATOR_ENRICHMENT_MIN_COVERAGE:-}
+
 services:
   traefik:
     image: traefik:v3.7.18
@@ -25,6 +38,12 @@ services:
       - "--providers.docker.network=sysndd_proxy"
       # HTTP entrypoint
       - "--entryPoints.web.address=:80"
+      # Peers whose X-Forwarded-* headers Traefik keeps. From any other peer it
+      # replaces them with the address it sees itself. The default trusts nobody
+      # (loopback inside this container). Behind a TLS-terminating reverse proxy,
+      # set the source CIDR(s) of that proxy, or all clients look like one address
+      # to the API throttles. See documentation/09-deployment.qmd.
+      - "--entryPoints.web.forwardedHeaders.trustedIPs=${TRAEFIK_TRUSTED_PROXY_CIDRS:-127.0.0.1/32}"
       # Bound slow/incomplete bodies. Enable privacy-bounded access logs globally,
       # opt the shared web entrypoint out, then opt only MCP routers back in.
       - "--entryPoints.web.transport.respondingTimeouts.readTimeout=60s"
@@ -114,7 +133,9 @@ services:
           memory: 512M
 
   mysql-cron-backup:
-    image: fradelg/mysql-cron-backup
+    # Holds the MySQL root password and writes the only backups, so the exact
+    # image is pinned. Update tag and digest together.
+    image: fradelg/mysql-cron-backup:1.15.1@sha256:88acfb6bd74c107569f8f5538fbe73ab589c4d004b56a1115612413db2e2a789
     container_name: sysndd_mysql_backup
     restart: unless-stopped
     security_opt:
@@ -133,6 +154,9 @@ services:
       MYSQL_HOST: mysql
       MYSQL_USER: root
       MYSQL_PASS: ${MYSQL_ROOT_PASSWORD}
+      # The client in this image refuses the certificate that MySQL signs itself,
+      # and then no backup is written. The connection stays encrypted.
+      MYSQL_SSL_OPTS: --skip-ssl-verify-server-cert
       MAX_BACKUPS: 60
       INIT_BACKUP: 1
       # Every day at 03:00
@@ -197,6 +221,8 @@ services:
       DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
       MIRAI_WORKERS: ${MIRAI_WORKERS:-0}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      GEMINI_ALLOWED_MODELS_EXTRA: ${GEMINI_ALLOWED_MODELS_EXTRA:-}
       # NCBI E-utilities identity/rate-limit (#494/#499): raises the per-IP EUtils
       # cap from the anonymous 3 req/s to 10 req/s so publication ingestion and the
       # publication_date_backfill do not 429. Inert when unset (anonymous is valid).
@@ -213,16 +239,16 @@ services:
       CLUSTERING_SUBMIT_PER_CALLER_MAX: ${CLUSTERING_SUBMIT_PER_CALLER_MAX:-5}
       CLUSTERING_SUBMIT_WINDOW_SECONDS: ${CLUSTERING_SUBMIT_WINDOW_SECONDS:-60}
       CLUSTERING_SUBMIT_MAX_TRACKED: ${CLUSTERING_SUBMIT_MAX_TRACKED:-20000}
-      # Trusted reverse-proxy source CIDRs (comma-separated). Empty for the shipped
-      # single-Traefik direct-edge topology; set to the front-proxy CIDR(s) ONLY when an
-      # additional trusted proxy sits in front of Traefik (see 09-deployment.qmd).
-      CLUSTERING_SUBMIT_TRUSTED_PROXY_CIDRS: ${CLUSTERING_SUBMIT_TRUSTED_PROXY_CIDRS:-}
+      # Trusted reverse-proxy source CIDRs (comma-separated). They default to the
+      # list Traefik trusts, because both must name the proxy in front of Traefik.
+      # Empty means that clients connect to Traefik directly (see 09-deployment.qmd).
+      CLUSTERING_SUBMIT_TRUSTED_PROXY_CIDRS: ${CLUSTERING_SUBMIT_TRUSTED_PROXY_CIDRS:-${TRAEFIK_TRUSTED_PROXY_CIDRS:-}}
       # #550: same bounded, fail-closed per-caller admission control for public
       # signup/signin/password-reset requests. See 09-deployment.qmd for proxy trust.
       AUTH_ENDPOINT_PER_CALLER_MAX: ${AUTH_ENDPOINT_PER_CALLER_MAX:-5}
       AUTH_ENDPOINT_WINDOW_SECONDS: ${AUTH_ENDPOINT_WINDOW_SECONDS:-60}
       AUTH_ENDPOINT_MAX_TRACKED: ${AUTH_ENDPOINT_MAX_TRACKED:-20000}
-      AUTH_ENDPOINT_TRUSTED_PROXY_CIDRS: ${AUTH_ENDPOINT_TRUSTED_PROXY_CIDRS:-}
+      AUTH_ENDPOINT_TRUSTED_PROXY_CIDRS: ${AUTH_ENDPOINT_TRUSTED_PROXY_CIDRS:-${TRAEFIK_TRUSTED_PROXY_CIDRS:-}}
       # OMIM download key for genemap2.txt (required for ontology/comparisons)
       OMIM_DOWNLOAD_KEY: ${OMIM_DOWNLOAD_KEY}
       # NDDScore release source; defaults match api/config.yml.
@@ -344,6 +370,8 @@ services:
       DB_POOL_SIZE: ${API_ENRICHMENT_DB_POOL_SIZE:-3}
       MIRAI_WORKERS: ${API_ENRICHMENT_MIRAI_WORKERS:-0}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      GEMINI_ALLOWED_MODELS_EXTRA: ${GEMINI_ALLOWED_MODELS_EXTRA:-}
       NCBI_API_KEY: ${NCBI_API_KEY:-}
       NCBI_EUTILS_EMAIL: ${NCBI_EUTILS_EMAIL:-}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
@@ -394,10 +422,19 @@ services:
           trap 'touch "$$drain_file"' TERM INT;
           Rscript /app/start_async_worker.R &
           child=$$!;
-          wait "$$child"
+          while true; do
+            wait "$$child"; code=$$?;
+            kill -0 "$$child" 2>/dev/null || break;
+          done;
+          exit "$$code"
     restart: unless-stopped
     init: true
-    stop_grace_period: 60s
+    # `wait` returns as soon as the trap has run, so the loop above goes on
+    # waiting until the R worker has finished its job. A job that takes longer
+    # than this period is killed. When its lease expires, analysis snapshot and
+    # ontology mapping refreshes (3 attempts) and the publication date backfill
+    # (2) run again; every other job fails and must be submitted again.
+    stop_grace_period: ${ASYNC_JOB_STOP_GRACE_PERIOD:-60s}
     security_opt:
       - no-new-privileges:true
     logging:
@@ -427,16 +464,20 @@ services:
       - ./api/config.yml:/app/config.yml:ro
       - ./api/start_async_worker.R:/app/start_async_worker.R
     environment:
+      <<: *import-guard-environment
       ENVIRONMENT: production
       PASSWORD: ${PASSWORD}
       SMTP_PASSWORD: ${SMTP_PASSWORD}
       DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      GEMINI_ALLOWED_MODELS_EXTRA: ${GEMINI_ALLOWED_MODELS_EXTRA:-}
       CACHE_VERSION: ${CACHE_VERSION:-3}
       OMIM_DOWNLOAD_KEY: ${OMIM_DOWNLOAD_KEY}
       NDDSCORE_ZENODO_RECORD_ID: "${NDDSCORE_ZENODO_RECORD_ID:-20258027}"
       NDDSCORE_ZENODO_API_BASE_URL: "${NDDSCORE_ZENODO_API_BASE_URL:-https://zenodo.org/api/records}"
       ASYNC_JOB_LEASE_SECONDS: ${ASYNC_JOB_LEASE_SECONDS:-60}
+      ASYNC_JOB_RUN_LEASE_SECONDS: ${ASYNC_JOB_RUN_LEASE_SECONDS:-900}
       ASYNC_JOB_IDLE_SLEEP_SECONDS: ${ASYNC_JOB_IDLE_SLEEP_SECONDS:-2}
       MAX_JOBS_PER_WORKER: ${MAX_JOBS_PER_WORKER:-50}
       MAX_WORKER_LIFETIME: ${MAX_WORKER_LIFETIME:-3600}
@@ -507,10 +548,19 @@ services:
           trap 'touch "$$drain_file"' TERM INT;
           Rscript /app/start_async_worker.R &
           child=$$!;
-          wait "$$child"
+          while true; do
+            wait "$$child"; code=$$?;
+            kill -0 "$$child" 2>/dev/null || break;
+          done;
+          exit "$$code"
     restart: unless-stopped
     init: true
-    stop_grace_period: 60s
+    # `wait` returns as soon as the trap has run, so the loop above goes on
+    # waiting until the R worker has finished its job. A job that takes longer
+    # than this period is killed. When its lease expires, analysis snapshot and
+    # ontology mapping refreshes (3 attempts) and the publication date backfill
+    # (2) run again; every other job fails and must be submitted again.
+    stop_grace_period: ${ASYNC_JOB_STOP_GRACE_PERIOD:-60s}
     security_opt:
       - no-new-privileges:true
     logging:
@@ -540,16 +590,20 @@ services:
       - ./api/config.yml:/app/config.yml:ro
       - ./api/start_async_worker.R:/app/start_async_worker.R
     environment:
+      <<: *import-guard-environment
       ENVIRONMENT: production
       PASSWORD: ${PASSWORD}
       SMTP_PASSWORD: ${SMTP_PASSWORD}
       DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      GEMINI_ALLOWED_MODELS_EXTRA: ${GEMINI_ALLOWED_MODELS_EXTRA:-}
       CACHE_VERSION: ${CACHE_VERSION:-3}
       OMIM_DOWNLOAD_KEY: ${OMIM_DOWNLOAD_KEY}
       NDDSCORE_ZENODO_RECORD_ID: "${NDDSCORE_ZENODO_RECORD_ID:-20258027}"
       NDDSCORE_ZENODO_API_BASE_URL: "${NDDSCORE_ZENODO_API_BASE_URL:-https://zenodo.org/api/records}"
       ASYNC_JOB_LEASE_SECONDS: ${ASYNC_JOB_LEASE_SECONDS:-60}
+      ASYNC_JOB_RUN_LEASE_SECONDS: ${ASYNC_JOB_RUN_LEASE_SECONDS:-900}
       ASYNC_JOB_IDLE_SLEEP_SECONDS: ${ASYNC_JOB_IDLE_SLEEP_SECONDS:-2}
       MAX_JOBS_PER_WORKER: ${MAX_JOBS_PER_WORKER:-50}
       MAX_WORKER_LIFETIME: ${MAX_WORKER_LIFETIME:-3600}
@@ -828,6 +882,8 @@ services:
       ASYNC_JOB_RETENTION_BATCH_SIZE: ${ASYNC_JOB_RETENTION_BATCH_SIZE:-1000}
       # Per-batch InnoDB row-lock + metadata-lock wait ceiling (seconds).
       ASYNC_JOB_RETENTION_LOCK_WAIT_SECONDS: ${ASYNC_JOB_RETENTION_LOCK_WAIT_SECONDS:-10}
+      # Superseded LLM summaries and LLM generation log rows older than this.
+      LLM_RETENTION_DAYS: ${LLM_RETENTION_DAYS:-365}
     networks:
       # DB access only; no proxy/egress needed for a DB-local cleanup.
       - backend
@@ -885,10 +941,14 @@ services:
       - >
           set -u;
           at="$${PUBTATORNDD_NIGHTLY_AT:-02:30}";
+          if ! printf '%s' "$$at" | grep -Eq '^([01]?[0-9]|2[0-3]):[0-5][0-9]$$'; then
+            echo "[pubtatornidd-cron] FATAL: invalid PUBTATORNDD_NIGHTLY_AT '$$at' (expected HH:MM, 00:00-23:59); refusing to start to avoid a tight enqueue loop";
+            exit 1;
+          fi;
           echo "[pubtatornidd-cron] scheduler started; daily enqueue at $$at (container time)";
           while true; do
             now=$$(date +%s);
-            target=$$(date -d "today $$at" +%s 2>/dev/null || date +%s);
+            target=$$(date -d "today $$at" +%s);
             if [ "$$target" -le "$$now" ]; then target=$$(date -d "tomorrow $$at" +%s); fi;
             sleep_for=$$(( target - now ));
             echo "[pubtatornidd-cron] sleeping $$sleep_for s until next run";
@@ -968,6 +1028,10 @@ services:
           set -u;
           at="$${ONTOLOGY_MAPPING_REFRESH_AT:-04:30}";
           dow="$${ONTOLOGY_MAPPING_REFRESH_DOW:-0}";
+          if ! printf '%s %s' "$$at" "$$dow" | grep -Eq '^([01]?[0-9]|2[0-3]):[0-5][0-9] [0-6]$$'; then
+            echo "[ontology-mapping-cron] FATAL: invalid ONTOLOGY_MAPPING_REFRESH_AT '$$at' (expected HH:MM, 00:00-23:59) or ONTOLOGY_MAPPING_REFRESH_DOW '$$dow' (expected 0-6, 0 = Sunday); refusing to start";
+            exit 1;
+          fi;
           echo "[ontology-mapping-cron] scheduler started; weekly enqueue on dow=$$dow at $$at (container time)";
           while true; do
             now=$$(date +%s);

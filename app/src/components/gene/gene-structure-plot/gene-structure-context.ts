@@ -13,7 +13,7 @@ import type * as d3 from 'd3';
 import type { Ref } from 'vue';
 import type { GeneStructureRenderData } from '@/types/ensembl';
 import type { AggregatedGeneStructureVariant } from '../geneStructureVariantPlotUtils';
-import type { GenomicVariant } from '../GenomicVisualizationTabs.vue';
+import type { GenomicVariant } from '../genomicVisualizationData';
 
 /**
  * Margin configuration for the SVG plot
@@ -36,6 +36,8 @@ export interface GeneStructurePlotLayout {
   utrHeight: number;
   codingColor: string;
   utrColor: string;
+  /** Exons of a transcript without a reported coding region */
+  unknownColor: string;
   intronColor: string;
   exonStroke: string;
   stemBaseHeight: number;
@@ -56,14 +58,10 @@ export type AggregatedGenomicVariant = AggregatedGeneStructureVariant<GenomicVar
 export interface GeneStructurePlotInputs {
   /** Gene structure data (exons/introns/coordinates) */
   geneData: GeneStructureRenderData;
-  /** Variants to plot at genomic positions */
-  variants: GenomicVariant[];
   /** Gene symbol for ARIA labels and export file names */
   geneSymbol: string;
-  /** Whether the variant layer is shown */
-  showVariants: boolean;
-  /** Predicate: is this variant visible under the current filters? */
-  isVariantVisible: (variant: GenomicVariant) => boolean;
+  /** Variants that pass the current filters */
+  visibleVariants: GenomicVariant[];
   /** Resolve the color for an individual variant under the current coloring mode */
   getVariantColor: (variant: GenomicVariant) => string;
   /** Resolve the color for an aggregated variant bin under the current coloring mode */
@@ -77,6 +75,8 @@ export interface GeneStructureContext {
   // Vue reactivity triggering layout recalculations on every mutation.
   svg: d3.Selection<SVGSVGElement, unknown, null, undefined> | null;
   mainGroup: d3.Selection<SVGGElement, unknown, null, undefined> | null;
+  /** Holds the variant markers only, so filters can redraw them on their own */
+  variantGroup: d3.Selection<SVGGElement, unknown, null, undefined> | null;
   tooltipDiv: d3.Selection<HTMLDivElement, unknown, null, undefined> | null;
   brush: d3.BrushBehavior<unknown> | null;
   xScale: d3.ScaleLinear<number, number> | null;

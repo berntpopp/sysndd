@@ -43,6 +43,7 @@ import { execSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from './fixtures/auth';
+import { savedId } from './fixtures/curation';
 import { testUsers } from './fixtures/test-users';
 import type { APIRequestContext, Page, Request } from '@playwright/test';
 
@@ -105,32 +106,21 @@ async function curatorToken(request: APIRequestContext): Promise<string> {
 }
 
 /**
- * Re-approve review 123 after a save, so the public read can see it again.
+ * Approve the review a save was stored in, so the public read can see it.
  *
- * WHY THIS STEP EXISTS (not a workaround — it is the real workflow):
- * `review_update()` (api/functions/review-repository.R) deliberately runs
- * "Reset approval status" — `review_approved = 0` and `approving_user_id = NULL` —
- * on every review update, because an edited review must be re-approved. Verified
- * live: `review_approved` goes 1 -> 0 on a successful save. Every public
- * review-derived read is gated on `primary_approved_reviews()`
- * (`is_primary = 1 AND review_approved = 1`), so immediately after a save the
- * entity's variation terms vanish from `GET /api/entity/<id>/variation` entirely
- * and every state reads back as `undefined`.
- *
- * The brief asked to read back through the public endpoint "rather than the
- * database if you can". Post-save, that is impossible without re-approving — so we
- * re-approve through the real Curator endpoint and then read publicly, which keeps
- * the whole assertion on the paths a reader and a curator actually use. (The
- * `.../evidence` route is the one public read that is approval-INDEPENDENT, since
- * it resolves the entity via `ndd_entity_view` rather than via the review; it is
- * used as a cross-check below.)
+ * Editing an approved review stores the edit as a new pending review and leaves
+ * the approved one live. Every public review-derived read is gated on
+ * `primary_approved_reviews()`, so the edited terms reach
+ * `GET /api/entity/<id>/variation` only after a Curator approves the new review.
+ * Approving through the real endpoint keeps the whole assertion on the paths a
+ * reader and a curator use.
  */
-async function reapproveReview(request: APIRequestContext): Promise<void> {
-  const res = await request.put(`/api/review/approve/123`, {
+async function approveReview(request: APIRequestContext, reviewId: number): Promise<void> {
+  const res = await request.put(`/api/review/approve/${reviewId}`, {
     headers: { Authorization: `Bearer ${await curatorToken(request)}` },
     params: { review_ok: 'true' },
   });
-  expect(res.status(), `re-approve failed: ${await res.text()}`).toBeLessThan(400);
+  expect(res.status(), `approve failed: ${await res.text()}`).toBeLessThan(400);
 }
 
 /**
@@ -306,7 +296,7 @@ async function openReviewModal(page: Page): Promise<void> {
   await expect(page.getByTestId('variation-provenance-zones')).toBeVisible({ timeout: 20_000 });
 }
 
-async function saveReview(page: Page): Promise<void> {
+async function saveReview(page: Page): Promise<number> {
   const save = page.locator('.modal.show').getByRole('button', { name: /Save Review/i });
   await expect(save).toBeEnabled();
   const response = page.waitForResponse(
@@ -318,6 +308,7 @@ async function saveReview(page: Page): Promise<void> {
   expect(res.status(), `review save failed: ${await res.text()}`).toBeLessThan(400);
   // The modal closes on success; wait for it so the next read is post-write.
   await expect(page.locator('.modal.show')).toHaveCount(0, { timeout: 20_000 });
+  return savedId(await res.json(), 'review_id');
 }
 
 /** Leading integer of a `"3 terms"` / `"1 term"` zone count. */
@@ -463,16 +454,16 @@ test.describe('#608 curation: variation ontology provenance zones', () => {
       'CHD8-related neurodevelopmental disorder — synopsis edited by the #608 e2e regression test.'
     );
 
-    await saveReview(page);
+    const reviewId = await saveReview(page);
 
     // Cross-check on the approval-INDEPENDENT route first: the assertion itself is
-    // untouched even before the review is re-approved.
+    // untouched even before the review is approved.
     expect(
       await evidenceState(request, 'VariO:0017', 1),
       'unconfirmed term was silently promoted'
     ).toBe('active_unconfirmed');
 
-    await reapproveReview(request);
+    await approveReview(request, reviewId);
     const states = await servedStates(request);
     // Still served, still NOT promoted.
     expect(states[UNCONFIRMED_TAG], 'unconfirmed term was silently promoted').toBe(
@@ -517,8 +508,8 @@ test.describe('#608 curation: variation ontology provenance zones', () => {
       .evaluateAll((els) => els.map((e) => e.getAttribute('data-tag')));
     expect(confirmedTags).toContain(UNCONFIRMED_TAG);
 
-    await saveReview(page);
-    await reapproveReview(request);
+    const reviewId = await saveReview(page);
+    await approveReview(request, reviewId);
 
     const states = await servedStates(request);
     expect(states[UNCONFIRMED_TAG]).toBe('confirmed');
@@ -553,8 +544,8 @@ test.describe('#608 curation: variation ontology provenance zones', () => {
       .evaluateAll((els) => els.map((e) => e.getAttribute('data-tag')));
     expect(confirmedTags).toContain(SUGGESTED_TAG);
 
-    await saveReview(page);
-    await reapproveReview(request);
+    const reviewId = await saveReview(page);
+    await approveReview(request, reviewId);
 
     states = await servedStates(request);
     // Now part of the served curated set, and attributed as confirmed.
