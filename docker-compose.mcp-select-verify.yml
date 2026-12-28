@@ -53,7 +53,7 @@ services:
       MYSQL_DATABASE: sysndd_verify
       MYSQL_ROOT_PASSWORD: ${MCP_VERIFY_ROOT_PASSWORD:?root password required}
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "--silent"]
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 --protocol=TCP -u root --silent"]
       interval: 2s
       timeout: 2s
       retries: 60
