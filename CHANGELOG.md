@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.40.0] - 2026-12-27
+## [0.40.0] - 2026-12-28
 
 Repair release: fixes from a full audit of the API, the frontend, the database and the deployment. Migrations `058` to `067` run at the first start.
 
@@ -322,6 +322,7 @@ See `documentation/09-deployment.qmd` for details.
 - The request log stores full paths, and a request without a `User-Agent` header no longer fails after its data has been written.
 - The log page reads one page from the database instead of up to 100,000 rows, and its totals stay correct on later pages.
 - A mail server that does not answer holds up the API for at most 10 seconds.
+- Sending a mail can no longer end the API process. libcurl 8.5, which Ubuntu 24.04 ships, reads invalid memory when a mail starts while curl's shared store holds an idle HTTP/2 connection, for example from a lookup at an external database. Mail now has connections of its own.
 - A failed save or publish of the About page is reported as an error.
 - `GET /api/user/<id>/contributions` without a login gives HTTP 401 instead of 500.
 - The restore in the admin area accepts a dump whose views belong to another database account, and a failed restore names the database error.

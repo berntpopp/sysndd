@@ -11,6 +11,11 @@
 #     the same `later` event loop that serves requests, so other requests are
 #     served in between. Nothing is written to disk or to a job payload.
 #
+# Both keep their connections apart from the API's web requests. Never call
+# blastula::smtp_send() or curl::send_mail(): they use curl's shared connection
+# store, and libcurl 8.5 (Ubuntu 24.04) reads invalid memory when a mail starts
+# while that store holds an idle HTTP/2 connection. That ends the R process.
+#
 # Only the conversation runs in between requests. Composing the message takes
 # around 100 ms of R time, which the next request waits for. A caller that must
 # not show whether it sends (password reset) therefore composes in either case
@@ -41,16 +46,23 @@ MAIL_BACKGROUND_MAX_PENDING <- 50L
 #' @param from,to,subject,bcc,credentials As in `blastula::smtp_send()`.
 #' @return Invisibly TRUE; raises when the mail was not accepted.
 mail_send_blocking <- function(email, from, to, subject, bcc, credentials) {
-  suppressMessages(blastula::smtp_send(
-    email,
-    from = from,
-    to = to,
-    subject = subject,
-    bcc = bcc,
-    credentials = credentials,
+  handle <- .mail_smtp_handle(
+    .mail_body(email, from, to, subject), from, c(to, bcc), credentials,
     connecttimeout = MAIL_CONNECT_TIMEOUT_SECONDS,
     timeout = MAIL_TOTAL_TIMEOUT_SECONDS
-  ))
+  )
+  problem <- "the mail server gave no answer"
+  pool <- curl::new_pool()
+  curl::multi_add(
+    handle,
+    done = function(response) problem <<- .mail_problem(response),
+    fail = function(message) problem <<- message,
+    pool = pool
+  )
+  curl::multi_run(pool = pool)
+  if (!is.null(problem)) {
+    stop("mail was not sent: ", problem, call. = FALSE)
+  }
   invisible(TRUE)
 }
 
@@ -71,7 +83,13 @@ mail_send_background <- function(email, from, to, subject, bcc, credentials,
   }
 
   body <- .mail_body(email, from, to, subject)
-  new_handle <- function() .mail_smtp_handle(body, from, c(to, bcc), credentials)
+  new_handle <- function() {
+    .mail_smtp_handle(
+      body, from, c(to, bcc), credentials,
+      connecttimeout = MAIL_BACKGROUND_CONNECT_TIMEOUT_SECONDS,
+      timeout = MAIL_BACKGROUND_TOTAL_TIMEOUT_SECONDS
+    )
+  }
   handle <- new_handle()
   if (isTRUE(dry_run)) {
     return(invisible(TRUE))
@@ -87,11 +105,7 @@ mail_send_background <- function(email, from, to, subject, bcc, credentials,
   start <- function(handle, may_retry) {
     curl::multi_add(
       handle,
-      done = function(response) {
-        finish(if (response$status_code != 250L) {
-          sprintf("mail server answered %s", response$status_code)
-        })
-      },
+      done = function(response) finish(.mail_problem(response)),
       fail = function(message) {
         if (may_retry && grepl("time[d]?[ -]?out", message, ignore.case = TRUE)) {
           logger::log_warn("[mail] background send timed out, trying once more")
@@ -149,6 +163,11 @@ run_after_response <- function(work, label) {
   }
 }
 
+# NULL when the mail server took the message, otherwise the reason.
+.mail_problem <- function(response) {
+  if (response$status_code != 250L) sprintf("mail server answered %s", response$status_code)
+}
+
 # The message comes from blastula's own MIME writer; it is not exported, but it
 # is what blastula::smtp_send() uses, and renv.lock pins the version.
 .mail_body <- function(email, from, to, subject) {
@@ -159,9 +178,9 @@ run_after_response <- function(work, label) {
   charToRaw(paste(mime, collapse = "\r\n"))
 }
 
-# Same request as curl::send_mail(), which can only be performed synchronously.
+# Same request as curl::send_mail(), but the caller chooses the connection pool.
 # A handle can be used for one attempt only: it remembers how much was read.
-.mail_smtp_handle <- function(body, from, recipients, credentials) {
+.mail_smtp_handle <- function(body, from, recipients, credentials, connecttimeout, timeout) {
   offset <- 0L
   read_body <- function(nbytes, ...) {
     end <- min(offset + nbytes, length(body))
@@ -183,8 +202,8 @@ run_after_response <- function(work, label) {
     mail_rcpt = recipients,
     use_ssl = as.integer(use_ssl),
     username = credentials$user,
-    connecttimeout = MAIL_BACKGROUND_CONNECT_TIMEOUT_SECONDS,
-    timeout = MAIL_BACKGROUND_TOTAL_TIMEOUT_SECONDS,
+    connecttimeout = connecttimeout,
+    timeout = timeout,
     .list = credentials["password"]
   )
 }

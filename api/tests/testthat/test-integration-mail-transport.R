@@ -52,6 +52,22 @@ fake_smtp <- function(mode, frame = parent.frame()) {
   list(port = port, received = function() readLines(out, warn = FALSE))
 }
 
+# Runs `code` in an R process of its own, so that a crash becomes an error.
+# It polls: processx's own wait() crashes with some R builds.
+run_apart <- function(code, args) {
+  child <- callr::r_bg(code, args)
+  withr::defer(child$kill())
+  wait_for(function() !child$is_alive(), timeout = 60)
+  child$get_result()
+}
+
+mail_credentials <- function(port) {
+  structure(
+    list(host = "127.0.0.1", port = port, use_ssl = FALSE, user = "", password = "unused"),
+    class = c("creds", "blastula_creds")
+  )
+}
+
 mail_env <- function(port, frame = parent.frame()) {
   withr::local_envvar(SMTP_PASSWORD = "unused", .local_envir = frame)
   env <- new.env(parent = globalenv())
@@ -122,24 +138,87 @@ test_that("a background send returns at once and is delivered by the event loop"
   expect_false(any(grepl("^(Bcc|To):.*curator", received, ignore.case = TRUE)))
 })
 
-test_that("background and waiting sends produce the same envelope and headers", {
-  # One server each: it serves a single connection, and curl keeps that open.
+test_that("both sends produce the envelope and headers of blastula::smtp_send()", {
+  stable <- function(lines) {
+    grep("^(MAIL|RCPT|Subject|From|To|MIME-Version|Content-Type: (text|multipart))", lines, value = TRUE) |>
+      sub(pattern = "boundary=.*", replacement = "")
+  }
+  # One server each: it serves a single connection.
+  smtp <- fake_smtp("accept")
+  # In a process of its own, because smtp_send() can crash the one it runs in.
+  run_apart(function(credentials) {
+    blastula::smtp_send(
+      blastula::compose_email(body = blastula::md("Hello")),
+      from = "noreply@sysndd.org", to = "ada@example.org", subject = "Welcome",
+      credentials = credentials
+    )
+  }, list(credentials = mail_credentials(smtp$port)))
+  reference <- stable(smtp$received())
+  expect_gt(length(reference), 4)
+
   smtp <- fake_smtp("accept")
   send_test_mail(mail_env(smtp$port))
-  waiting <- smtp$received()
+  expect_equal(stable(smtp$received()), reference)
 
   smtp <- fake_smtp("accept")
   env <- mail_env(smtp$port)
   send_test_mail(env, background = TRUE)
   run_loop_until(function() env$.mail_background$pending == 0L)
-  background <- smtp$received()
+  expect_equal(stable(smtp$received()), reference)
+})
 
-  stable <- function(lines) {
-    grep("^(MAIL|RCPT|Subject|From|To|MIME-Version|Content-Type: (text|multipart))", lines, value = TRUE) |>
-      sub(pattern = "boundary=.*", replacement = "")
+test_that("a waiting send reports a refused recipient", {
+  smtp <- fake_smtp("refuse")
+  expect_error(send_test_mail(mail_env(smtp$port)), "mail was not sent")
+})
+
+test_that("no API code sends mail through curl's shared connections", {
+  dirs <- file.path(get_api_dir(), c("functions", "services", "endpoints", "core"))
+  code <- unlist(lapply(list.files(dirs, "[.]R$", full.names = TRUE, recursive = TRUE), function(path) {
+    sub("#.*", "", readLines(path, warn = FALSE))
+  }))
+  expect_equal(grep("smtp_send\\(|send_mail\\(", code, value = TRUE), character(0))
+})
+
+test_that("mail can be sent after a web server closed an idle HTTP/2 connection", {
+  node <- Sys.which("node")
+  skip_if(!nzchar(node), "node is not installed (serves HTTP/2)")
+  dir <- withr::local_tempdir()
+  script <- file.path(dir, "server.js")
+  writeLines(c(
+    "const server = require('http2').createServer((req, res) => res.end('x'));",
+    "server.on('session', (s) => setTimeout(() => s.close(), 300));",
+    "server.listen(0, '127.0.0.1', () => console.log(server.address().port));"
+  ), script)
+  web <- processx::process$new(node, script, stdout = "|")
+  withr::defer(web$kill())
+  web$poll_io(20000)
+  web_port <- as.integer(web$read_output_lines())
+
+  # In a process of its own: the defect ends the process instead of failing.
+  send <- function(web_port, credentials, api_dir, background) {
+    suppressPackageStartupMessages(library(blastula))
+    env <- new.env(parent = globalenv())
+    env$`%||%` <- rlang::`%||%`
+    sys.source(file.path(api_dir, "functions", "mail-transport.R"), env)
+    handle <- curl::new_handle(http_version = 5L, noproxy = "*") # HTTP/2 without TLS
+    response <- curl::curl_fetch_memory(sprintf("http://127.0.0.1:%d/", web_port), handle)
+    Sys.sleep(1)
+    deliver <- if (background) env$mail_send_background else env$mail_send_blocking
+    deliver(
+      compose_email(body = md("Hello")),
+      from = "noreply@sysndd.org", to = "ada@example.org", subject = "Welcome", bcc = NULL,
+      credentials = credentials
+    )
+    while (env$.mail_background$pending > 0L) later::run_now(0.1)
+    response$http_version
   }
-  expect_gt(length(stable(waiting)), 4)
-  expect_equal(stable(background), stable(waiting))
+  for (background in c(FALSE, TRUE)) {
+    smtp <- fake_smtp("accept")
+    version <- run_apart(send, list(web_port, mail_credentials(smtp$port), get_api_dir(), background))
+    expect_equal(version, 2)
+    expect_length(grep("^Subject: Welcome", smtp$received()), 1)
+  }
 })
 
 test_that("a refused background send reaches on_failure and the queue empties", {
