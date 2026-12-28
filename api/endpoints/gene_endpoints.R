@@ -240,6 +240,11 @@ function(req,
 #*
 #* @get /<gene_input>
 function(gene_input, input_type = "hgnc") {
+  if (!is.character(input_type) || length(input_type) != 1L ||
+        is.na(input_type) || !(input_type %in% c("hgnc", "symbol"))) {
+    stop_for_bad_request("input_type must be 'hgnc' or 'symbol'.")
+  }
+
   if (input_type == "hgnc") {
     gene_input <- URLdecode(gene_input) %>%
       str_replace_all("HGNC:", "")

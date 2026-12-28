@@ -32,6 +32,25 @@ function(req, res, not_updated_since = NULL) {
 }
 
 
+#* Validate PMID Existence in PubMed
+#*
+#* Checks whether a given PMID exists in PubMed.
+#* Declared before `@get <pmid>` so Plumber matches the static `/validate/`
+#* prefix before the single-segment dynamic `<pmid>` route.
+#*
+#* @tag publication
+#* @serializer json list(na="string")
+#*
+#* @param pmid The PMID to validate.
+#*
+#* @response 200 OK. Returns validation result.
+#*
+#* @get /validate/<pmid>
+function(req, res, pmid) {
+  svc_publication_validate_pmid(pmid)
+}
+
+
 #* Fetch Publication by PMID
 #*
 #* Looks up publication metadata (title, abstract, authors, etc.) by PMID.
@@ -46,23 +65,6 @@ function(req, res, not_updated_since = NULL) {
 #* @get <pmid>
 function(pmid) {
   svc_publication_get_by_pmid(pmid)
-}
-
-
-#* Validate PMID Existence in PubMed
-#*
-#* Checks whether a given PMID exists in PubMed.
-#*
-#* @tag publication
-#* @serializer json list(na="string")
-#*
-#* @param pmid The PMID to validate.
-#*
-#* @response 200 OK. Returns validation result.
-#*
-#* @get <pmid>
-function(req, res, pmid) {
-  svc_publication_validate_pmid(pmid)
 }
 
 

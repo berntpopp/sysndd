@@ -28,6 +28,9 @@
 svc_re_review_submit <- function(submit_data, user_id, user_role) {
   fields_to_update <- names(submit_data)[names(submit_data) != "re_review_entity_id"]
   fields_to_update <- re_review_filter_submit_fields(fields_to_update)
+  if (length(fields_to_update) == 0L) {
+    stop_for_bad_request("No valid fields to update.")
+  }
   re_review_require_access(submit_data$re_review_entity_id, user_id, user_role)
 
   submitting <- isTRUE(suppressWarnings(as.integer(submit_data$re_review_submitted)) == 1L)

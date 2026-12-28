@@ -42,7 +42,7 @@ corsFilter <- function(req, res) {
     character(0)
   }
 
-  # Development defaults (always included for local development)
+  # Development defaults (only included outside production)
   dev_origins <- c(
     "http://localhost",
     "http://localhost:80",
@@ -52,13 +52,23 @@ corsFilter <- function(req, res) {
     "http://127.0.0.1:5173"
   )
 
-  # Combine custom origins (first, higher priority) with dev defaults
-  allowed_origins <- unique(c(custom_origins, dev_origins))
+  env_mode <- tolower(Sys.getenv("ENVIRONMENT", "local"))
+  is_production <- identical(env_mode, "production")
+  is_development <- identical(env_mode, "development")
+
+  # In production, never auto-allow localhost/127.0.0.1 with credentials.
+  allowed_origins <- if (is_production) {
+    unique(custom_origins)
+  } else {
+    unique(c(custom_origins, dev_origins))
+  }
 
   # Log configured origins at startup (only once per session via memoization pattern)
   if (!exists(".cors_origins_logged", envir = .GlobalEnv)) {
     if (length(custom_origins) > 0) {
       message(sprintf("[%s] CORS: Configured allowed origins: %s", Sys.time(), paste(custom_origins, collapse = ", ")))
+    } else if (is_production) {
+      message(sprintf("[%s] CORS: Production mode with no CORS_ALLOWED_ORIGINS configured", Sys.time()))
     } else {
       message(sprintf(
         "[%s] CORS: No custom origins configured, using development defaults only",
@@ -69,7 +79,6 @@ corsFilter <- function(req, res) {
   }
 
   # Determine if origin is allowed
-  is_development <- Sys.getenv("ENVIRONMENT") == "development"
   origin_allowed <- !is.null(origin) && origin %in% allowed_origins
 
   # Set CORS headers based on origin validation
@@ -80,11 +89,19 @@ corsFilter <- function(req, res) {
     res$setHeader("Vary", "Origin") # Critical for proper caching
   } else if (is.null(origin)) {
     # No origin header (same-origin request or non-browser client like curl)
-    # Use first allowed origin as default
-    default_origin <- if (length(custom_origins) > 0) custom_origins[1] else "http://localhost"
-    res$setHeader("Access-Control-Allow-Origin", default_origin)
-    res$setHeader("Access-Control-Allow-Credentials", "true")
-    res$setHeader("Vary", "Origin")
+    # Use first allowed origin as default (omit in prod when no origins configured)
+    default_origin <- if (length(custom_origins) > 0) {
+      custom_origins[1]
+    } else if (!is_production) {
+      "http://localhost"
+    } else {
+      NULL
+    }
+    if (!is.null(default_origin)) {
+      res$setHeader("Access-Control-Allow-Origin", default_origin)
+      res$setHeader("Access-Control-Allow-Credentials", "true")
+      res$setHeader("Vary", "Origin")
+    }
   } else if (is_development) {
     # Development mode: allow any origin but log for debugging
     log_debug("CORS: Development mode allowing unlisted origin", origin = origin)

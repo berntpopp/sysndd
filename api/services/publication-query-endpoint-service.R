@@ -70,7 +70,7 @@ svc_publication_get_by_pmid <- function(pmid, pool_obj = pool) {
 
 #' Validate that a PMID exists in PubMed.
 #'
-#' Body of the second `GET <pmid>` route. Note this route intentionally
+#' Body of the `GET /validate/<pmid>` route. Note this route intentionally
 #' checks the bare numeric PMID (no `"PMID:"` prefix), unlike
 #' [svc_publication_get_by_pmid()].
 #'

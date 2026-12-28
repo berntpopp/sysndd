@@ -73,7 +73,8 @@ bootstrap_run_migrations <- function(pool, migrations_dir = "db/migrations") {
 
         # Acquire advisory lock (blocks until available or 30s timeout)
         acquire_migration_lock(migration_conn, timeout = 30)
-        on.exit(release_migration_lock(migration_conn), add = TRUE)
+        # Release lock BEFORE returning connection to pool (LIFO: after = FALSE)
+        on.exit(release_migration_lock(migration_conn), add = TRUE, after = FALSE)
 
         # Step 3: Re-check after lock
         pending_after_lock <- get_pending_migrations(

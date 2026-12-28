@@ -136,11 +136,9 @@ generate_xlsx_bin <- function(data_object, file_base_name) {
     )
   }
 
-  # generate excel file output
-  xlsx_file <- file.path(
-    tempdir(),
-    paste0(file_base_name, ".xlsx")
-  )
+  # generate excel file output using a unique temp path per request
+  xlsx_file <- tempfile(pattern = paste0(file_base_name, "_"), fileext = ".xlsx")
+  on.exit(unlink(xlsx_file), add = TRUE)
 
   # Convert nested data columns to JSON strings for Excel compatibility
   data_export <- data_object$data %>%
@@ -193,12 +191,7 @@ generate_xlsx_bin <- function(data_object, file_base_name) {
   # Read in the raw contents of the binary file
   bin <- readBin(xlsx_file, "raw", n = file.info(xlsx_file)$size)
 
-  # Check file existence and delete
-  if (file.exists(xlsx_file)) {
-    file.remove(xlsx_file)
-  }
-
-  # return the binary contents
+  # return the binary contents (temp file removed by on.exit)
   return(bin)
 }
 
