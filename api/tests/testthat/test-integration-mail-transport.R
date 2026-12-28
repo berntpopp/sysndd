@@ -7,49 +7,58 @@ library(testthat)
 
 fake_smtp <- function(mode, frame = parent.frame()) {
   out <- withr::local_tempfile(.local_envir = frame)
-  port <- httpuv::randomPort()
-  server <- callr::r_bg(function(port, mode, out) {
-    listener <- serverSocket(port)
-    file.create(out)
-    repeat {
-      con <- socketAccept(listener, blocking = TRUE, open = "r+b", timeout = 60)
-      if (mode == "hang") {
-        Sys.sleep(60)
-        next
-      }
-      say <- function(line) {
-        writeBin(charToRaw(paste0(line, "\r\n")), con)
-        flush(con)
-      }
-      say("220 fake")
-      in_data <- FALSE
+  last_err <- ""
+  for (attempt in seq_len(5L)) {
+    port <- httpuv::randomPort()
+    server <- callr::r_bg(function(port, mode, out) {
+      listener <- serverSocket(port)
+      file.create(out)
       repeat {
-        line <- readLines(con, n = 1L)
-        if (length(line) == 0L) break
-        cat(line, "\n", sep = "", file = out, append = TRUE)
-        if (in_data) {
-          if (line == ".") {
-            in_data <- FALSE
-            say("250 stored")
-          }
-        } else if (line == "DATA") {
-          in_data <- TRUE
-          say("354 go on")
-        } else if (line == "QUIT") {
-          say("221 bye")
-          break
-        } else if (mode == "refuse" && startsWith(line, "RCPT")) {
-          say("550 no such user")
-        } else {
-          say("250 ok")
+        con <- socketAccept(listener, blocking = TRUE, open = "r+b", timeout = 60)
+        if (mode == "hang") {
+          Sys.sleep(60)
+          next
         }
+        say <- function(line) {
+          writeBin(charToRaw(paste0(line, "\r\n")), con)
+          flush(con)
+        }
+        say("220 fake")
+        in_data <- FALSE
+        repeat {
+          line <- readLines(con, n = 1L)
+          if (length(line) == 0L) break
+          cat(line, "\n", sep = "", file = out, append = TRUE)
+          if (in_data) {
+            if (line == ".") {
+              in_data <- FALSE
+              say("250 stored")
+            }
+          } else if (line == "DATA") {
+            in_data <- TRUE
+            say("354 go on")
+          } else if (line == "QUIT") {
+            say("221 bye")
+            break
+          } else if (mode == "refuse" && startsWith(line, "RCPT")) {
+            say("550 no such user")
+          } else {
+            say("250 ok")
+          }
+        }
+        close(con)
       }
-      close(con)
+    }, list(port = port, mode = mode, out = out), user_profile = FALSE)
+    wait_for(function() file.exists(out) || !server$is_alive(), timeout = 20)
+    if (file.exists(out) && server$is_alive()) {
+      withr::defer(server$kill(), envir = frame)
+      return(list(port = port, received = function() readLines(out, warn = FALSE)))
     }
-  }, list(port = port, mode = mode, out = out))
-  withr::defer(server$kill(), envir = frame)
-  wait_for(function() file.exists(out), timeout = 20)
-  list(port = port, received = function() readLines(out, warn = FALSE))
+    last_err <- tryCatch(server$read_all_error(), error = function(e) conditionMessage(e))
+    tryCatch(server$kill(), error = function(e) NULL)
+    if (file.exists(out)) unlink(out)
+  }
+  stop(sprintf("fake_smtp failed to bind after 5 attempts: %s", last_err), call. = FALSE)
 }
 
 # Runs `code` in an R process of its own, so that a crash becomes an error.
