@@ -22,7 +22,11 @@ mcp_section_call <- function(name, fn) {
     error = function(e) {
       list(
         status = "temporarily_unavailable",
-        value = mcp_error_payload(mcp_error("temporarily_unavailable", conditionMessage(e), list(section = name)))
+        value = mcp_error_payload(mcp_error(
+          "temporarily_unavailable",
+          "Section temporarily unavailable",
+          list(section = name)
+        ))
       )
     }
   )

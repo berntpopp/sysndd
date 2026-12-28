@@ -496,3 +496,52 @@ test_that("phenotype clusters do not announce metrics the projection does not ho
   expect_false(any(c("validation", "separation_statistics", "data_classes", "db_release") %in% names(result$meta)))
   expect_false(grepl("meta.validation", mcp_get_sysndd_capabilities()$analysis_tools$cluster_validation, fixed = TRUE))
 })
+
+test_that("NDDScore ranked_genes rejects invalid sort/filter without echoing input and scrubs raw DB errors", {
+  source_mcp_analysis_repository()
+  source("../../services/mcp-service.R")
+  source("../../services/mcp-tool-core.R")
+
+  old_release <- mcp_analysis_repo_current_release
+  old_query <- get0("db_execute_query", envir = .GlobalEnv, ifnotfound = NULL)
+  assign("mcp_analysis_repo_current_release", function() {
+    tibble::tibble(release_id = "rel1", version = "2026.05", is_active = 1L)
+  }, envir = .GlobalEnv)
+  assign("db_execute_query", function(...) {
+    stop("RMariaDB error 1146: Table 'sysndd_secret.internal_tbl' doesn't exist")
+  }, envir = .GlobalEnv)
+  withr::defer({
+    assign("mcp_analysis_repo_current_release", old_release, envir = .GlobalEnv)
+    if (is.null(old_query)) {
+      if (exists("db_execute_query", envir = .GlobalEnv, inherits = FALSE)) rm("db_execute_query", envir = .GlobalEnv)
+    } else {
+      assign("db_execute_query", old_query, envir = .GlobalEnv)
+    }
+  })
+
+  sort_err <- tryCatch(
+    mcp_get_nddscore_context(mode = "ranked_genes", sort = "evil_sort_token"),
+    mcp_tool_error = function(e) unclass(e)
+  )
+  expect_equal(sort_err$error$code, "invalid_input")
+  expect_equal(sort_err$error$argument, "sort")
+  expect_false(grepl("evil_sort_token", sort_err$error$message, fixed = TRUE))
+
+  bool_err <- tryCatch(
+    mcp_get_nddscore_context(mode = "ranked_genes", known_sysndd_gene = "not_a_bool_token"),
+    mcp_tool_error = function(e) unclass(e)
+  )
+  expect_equal(bool_err$error$code, "invalid_input")
+  expect_equal(bool_err$error$argument, "known_sysndd_gene")
+  expect_false(grepl("not_a_bool_token", bool_err$error$message, fixed = TRUE))
+
+  safe_call <- mcp_tool_safe(function() {
+    mcp_get_nddscore_context(mode = "ranked_genes", sort = "rank")
+  })
+  res <- safe_call()
+  expect_true(isTRUE(attr(res, "sysndd_mcp_is_error")))
+  payload <- attr(res, "sysndd_mcp_payload")
+  expect_equal(payload$error$code, "temporarily_unavailable")
+  expect_equal(payload$error$message, "MCP tool failed")
+  expect_false(grepl("RMariaDB|sysndd_secret|internal_tbl", payload$error$message))
+})

@@ -32,6 +32,9 @@ test_that("quarantine revokes both PROXY directions before killing sessions", {
         stringsAsFactors = FALSE
       ))
     }
+    if (grepl("performance_schema AS performance_schema", sql, fixed = TRUE)) {
+      return(data.frame(performance_schema = 1L))
+    }
     if (grepl("PROCESSLIST_ID", sql, fixed = TRUE)) {
       session_query <<- list(sql = sql, params = params)
       expect_true(any(startsWith(executed, "REVOKE PROXY ON")))
@@ -55,9 +58,10 @@ test_that("quarantine revokes both PROXY directions before killing sessions", {
   expect_identical(proxy_query$params, list("sysndd_mcp", "sysndd_mcp"))
   expect_true(grepl("performance_schema.variables_by_thread", session_query$sql, fixed = TRUE))
   expect_true(grepl("VARIABLE_NAME = 'proxy_user'", session_query$sql, fixed = TRUE))
+  expect_true(grepl("INFORMATION_SCHEMA.PROCESSLIST", session_query$sql, fixed = TRUE))
   expect_identical(
     session_query$params,
-    list("sysndd_mcp", "'reverse_proxy'@'%'")
+    list("sysndd_mcp", "'reverse_proxy'@'%'", "sysndd_mcp")
   )
   expect_true(any(executed == "REVOKE PROXY ON 'root'@'%' FROM 'sysndd_mcp'@'%'"))
   expect_true(any(executed == "REVOKE PROXY ON 'sysndd_mcp'@'%' FROM 'reverse_proxy'@'%'"))
@@ -130,6 +134,9 @@ test_that("best-effort quarantine isolates malformed and hostile catalog rows", 
         Proxied_user = I(list("sysndd_mcp", "sysndd_mcp"))
       ))
     }
+    if (grepl("performance_schema AS performance_schema", sql, fixed = TRUE)) {
+      return(data.frame(performance_schema = 1L))
+    }
     if (grepl("PROCESSLIST_ID", sql, fixed = TRUE)) {
       session_query <<- list(sql = sql, params = params)
       return(data.frame(ID = I(list("not-an-id", "42"))))
@@ -162,7 +169,7 @@ test_that("best-effort quarantine isolates malformed and hostile catalog rows", 
   )))
   expect_identical(
     session_query$params,
-    list("sysndd_mcp", "'safe''proxy'@'proxy''host'")
+    list("sysndd_mcp", "'safe''proxy'@'proxy''host'", "sysndd_mcp")
   )
   expect_false(isTRUE(attr(variants, "quarantine_succeeded", exact = TRUE)))
   expect_identical(attr(variants, "quarantined_session_ids", exact = TRUE), 42L)
@@ -228,6 +235,9 @@ test_that("final attestation rejects reverse PROXY and surviving killed sessions
       )
       if (counts$proxies == 1L) return(row)
       return(row)
+    }
+    if (grepl("performance_schema AS performance_schema", sql, fixed = TRUE)) {
+      return(data.frame(performance_schema = 1L))
     }
     if (grepl("PROCESSLIST_ID", sql, fixed = TRUE)) {
       counts$sessions <- counts$sessions + 1L
@@ -348,4 +358,93 @@ test_that("live verifier exercises an authenticated reverse-PROXY session", {
   expect_lt(direct_connect, forward_grant)
   expect_gt(reverse_connect, reverse_grant)
   expect_lt(reverse_connect, forward_grant)
+})
+
+test_that("quarantine kills direct sessions via INFORMATION_SCHEMA.PROCESSLIST even with performance_schema=OFF", {
+  executed <- character()
+  session_query <- NULL
+
+  query_fn <- function(conn, sql, params = list()) {
+    if (grepl("FROM mysql.user", sql, fixed = TRUE)) {
+      return(data.frame(User = "sysndd_mcp", Host = "%"))
+    }
+    if (grepl("mysql.role_edges", sql, fixed = TRUE)) return(data.frame())
+    if (grepl("mysql.proxies_priv", sql, fixed = TRUE)) return(data.frame())
+    if (grepl("INFORMATION_SCHEMA.PROCESSLIST", sql, fixed = TRUE)) {
+      session_query <<- list(sql = sql, params = params)
+      return(data.frame(ID = c(91L, 92L)))
+    }
+    stop("unexpected query: ", sql)
+  }
+  execute_fn <- function(conn, sql, params = list()) {
+    executed <<- c(executed, sql)
+    0L
+  }
+
+  variants <- mcp_readonly_quarantine_reader(
+    conn = NULL,
+    query_fn = query_fn,
+    execute_fn = execute_fn,
+    quote_account_fn = .proxy_test_quote
+  )
+
+  expect_true(grepl("UNION", session_query$sql, fixed = TRUE))
+  expect_true(grepl("INFORMATION_SCHEMA.PROCESSLIST", session_query$sql, fixed = TRUE))
+  expect_identical(session_query$params, list("sysndd_mcp", "sysndd_mcp"))
+  expect_true(all(c("KILL 91", "KILL 92") %in% executed))
+  expect_identical(attr(variants, "quarantined_session_ids", exact = TRUE), c(91L, 92L))
+  expect_true(isTRUE(attr(variants, "quarantine_succeeded", exact = TRUE)))
+})
+
+test_that("quarantine fails closed when reverse PROXY exists and performance_schema is OFF", {
+  executed <- character()
+
+  query_fn <- function(conn, sql, params = list()) {
+    if (grepl("FROM mysql.user", sql, fixed = TRUE)) {
+      return(data.frame(User = "sysndd_mcp", Host = "%"))
+    }
+    if (grepl("mysql.role_edges", sql, fixed = TRUE)) return(data.frame())
+    if (grepl("mysql.proxies_priv", sql, fixed = TRUE)) {
+      return(data.frame(
+        Host = "%",
+        User = "reverse_proxy",
+        Proxied_host = "%",
+        Proxied_user = "sysndd_mcp",
+        stringsAsFactors = FALSE
+      ))
+    }
+    if (grepl("performance_schema AS performance_schema", sql, fixed = TRUE)) {
+      return(data.frame(performance_schema = 0L))
+    }
+    if (grepl("INFORMATION_SCHEMA.PROCESSLIST", sql, fixed = TRUE)) {
+      return(data.frame(ID = 55L))
+    }
+    stop("unexpected query: ", sql)
+  }
+  execute_fn <- function(conn, sql, params = list()) {
+    executed <<- c(executed, sql)
+    0L
+  }
+
+  expect_error(
+    mcp_readonly_quarantine_reader(
+      conn = NULL,
+      query_fn = query_fn,
+      execute_fn = execute_fn,
+      quote_account_fn = .proxy_test_quote,
+      best_effort = FALSE
+    ),
+    "performance_schema=ON"
+  )
+
+  executed <- character()
+  variants <- mcp_readonly_quarantine_reader(
+    conn = NULL,
+    query_fn = query_fn,
+    execute_fn = execute_fn,
+    quote_account_fn = .proxy_test_quote,
+    best_effort = TRUE
+  )
+  expect_false(isTRUE(attr(variants, "quarantine_succeeded", exact = TRUE)))
+  expect_true("KILL 55" %in% executed)
 })

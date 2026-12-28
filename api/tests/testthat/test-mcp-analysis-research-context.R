@@ -264,3 +264,18 @@ test_that("gene research marks budget-dropped sections and returns recovery hint
   expect_false(is.null(result$recovery$retry_with))
   expect_gte(result$budget$total_chars, mcp_analysis_estimate_chars(result))
 })
+
+test_that("gene research section calls scrub raw R and DB error messages", {
+  source("../../services/mcp-service.R")
+  source("../../services/mcp-research-context-service.R")
+
+  res <- mcp_section_call("nddscore", function() {
+    stop("RMariaDB error: Access denied for 'internal_user'@'10.0.0.5'")
+  })
+
+  expect_equal(res$status, "temporarily_unavailable")
+  expect_equal(res$value$error$code, "temporarily_unavailable")
+  expect_equal(res$value$error$message, "Section temporarily unavailable")
+  expect_equal(res$value$error$section, "nddscore")
+  expect_false(grepl("RMariaDB|internal_user|10.0.0.5", res$value$error$message))
+})

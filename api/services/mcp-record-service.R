@@ -250,7 +250,9 @@ mcp_get_publications_context <- function(pmids, abstract_max_chars = 2000L, abst
     }
 
     tryCatch(
-      mcp_get_publication_context(normalized, abstract_max_chars = abstract_max_chars, abstract_mode = abstract_mode),
+      mcp_drop_nested_schema_version(
+        mcp_get_publication_context(normalized, abstract_max_chars = abstract_max_chars, abstract_mode = abstract_mode)
+      ),
       mcp_tool_error = function(e) {
         list(publication_id = normalized, error = unclass(e)$error)
       }

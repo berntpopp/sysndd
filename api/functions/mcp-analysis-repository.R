@@ -61,13 +61,30 @@ mcp_analysis_repo_get_nddscore_gene <- function(gene) {
   list(gene = gene_rows, hpo_predictions = hpo_rows)
 }
 
+.mcp_analysis_invalid_input <- function(message, argument, allowed_values = NULL) {
+  fields <- list(argument = argument)
+  if (!is.null(allowed_values)) fields$allowed_values <- as.list(allowed_values)
+  if (base::exists("mcp_error", mode = "function")) {
+    stop(mcp_error("invalid_input", message, fields))
+  }
+  stop(structure(
+    list(
+      schema_version = "1.2",
+      error = c(list(code = "invalid_input", message = message), fields)
+    ),
+    class = c("mcp_tool_error", "error", "condition")
+  ))
+}
+
 mcp_analysis_repo_get_nddscore_genes <- function(filters = list(),
                                                  sort = "rank",
                                                  page = 1L,
                                                  page_size = 25L) {
   allowed_filters <- c("risk_tier", "confidence_tier", "known_sysndd_gene", "hpo_terms", "search")
   invalid <- setdiff(names(filters), allowed_filters)
-  if (length(invalid) > 0L) stop(sprintf("Invalid filter column '%s'", invalid[[1]]), call. = FALSE)
+  if (length(invalid) > 0L) {
+    .mcp_analysis_invalid_input("Unsupported filter parameter.", "filters", allowed_filters)
+  }
 
   sort_columns <- c(
     hgnc_id = "hgnc_id", gene_symbol = "gene_symbol", ndd_score = "ndd_score",
@@ -75,9 +92,12 @@ mcp_analysis_repo_get_nddscore_genes <- function(filters = list(),
     confidence_tier = "confidence_tier", known_sysndd_gene = "known_sysndd_gene",
     n_predicted_hpo = "n_predicted_hpo"
   )
-  direction <- if (startsWith(sort, "-")) "DESC" else "ASC"
-  sort_name <- sub("^-", "", sort)
-  if (!sort_name %in% names(sort_columns)) stop(sprintf("Invalid sort column '%s'", sort_name), call. = FALSE)
+  sort_raw <- if (is.null(sort) || length(sort) == 0L || is.na(sort[1])) "" else as.character(sort)[1]
+  direction <- if (startsWith(sort_raw, "-")) "DESC" else "ASC"
+  sort_name <- sub("^-", "", sort_raw)
+  if (!sort_name %in% names(sort_columns)) {
+    .mcp_analysis_invalid_input("Unsupported sort column.", "sort", names(sort_columns))
+  }
 
   where <- character()
   params <- list()
@@ -91,7 +111,13 @@ mcp_analysis_repo_get_nddscore_genes <- function(filters = list(),
   if (!is.null(filters$known_sysndd_gene)) {
     value <- tolower(as.character(filters$known_sysndd_gene)[1])
     bool <- if (value %in% c("true", "yes", "1")) 1L else if (value %in% c("false", "no", "0")) 0L else NA_integer_
-    if (is.na(bool)) stop("known_sysndd_gene must be boolean", call. = FALSE)
+    if (is.na(bool)) {
+      .mcp_analysis_invalid_input(
+        "known_sysndd_gene must be boolean.",
+        "known_sysndd_gene",
+        c("true", "false")
+      )
+    }
     where <- c(where, "known_sysndd_gene = ?")
     params <- c(params, list(bool))
   }

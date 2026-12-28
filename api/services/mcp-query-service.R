@@ -148,7 +148,6 @@ mcp_get_gene_context <- function(gene,
         ))
       } else {
         list(
-          schema_version = MCP_SCHEMA_VERSION,
           entities = list(),
           publications = list(),
           meta = list(requested = 0L, returned = 0L, errors = 0L, max_entity_ids = MCP_MAX_ENTITY_BATCH_IDS)
@@ -231,7 +230,7 @@ mcp_get_genes_context <- function(genes,
 
   results <- lapply(raw_genes, function(gene) {
     tryCatch(
-      mcp_get_gene_context(
+      mcp_drop_nested_schema_version(mcp_get_gene_context(
         gene = gene,
         include_entities = include_entities,
         include_comparisons = include_comparisons,
@@ -245,7 +244,7 @@ mcp_get_genes_context <- function(genes,
         publication_limit = publication_limit %||% 10L,
         abstract_mode = abstract_mode,
         dedupe_publications = dedupe_publications
-      ),
+      )),
       mcp_tool_error = function(e) {
         list(requested_gene = gene, error = unclass(e)$error)
       }
@@ -272,6 +271,7 @@ mcp_get_genes_context <- function(genes,
           publication_ids <- c(publication_ids, key)
         }
       }
+      results[[idx]]$entity_details$publications <- NULL
     }
     publications <- lapply(publication_ids, function(key) publication_map[[key]])
   }
