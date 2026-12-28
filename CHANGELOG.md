@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.40.0] - 2026-12-27
+## [0.40.0] - 2026-12-28
 
 Repair release: fixes from a full audit of the API, the frontend, the database and the deployment. Migrations `058` to `067` run at the first start.
 
