@@ -1139,8 +1139,8 @@ services:
       SEO_API_BASE_URL: http://api:7777/api
       SEO_PUBLIC_BASE_URL: ${SEO_PUBLIC_BASE_URL:-https://sysndd.dbmr.unibe.ch}
     volumes:
-      - ./app/dist:/app/dist
-    command: sh -lc 'npm run seo:generate'
+      - ./app/dist:/out
+    command: sh -lc 'cp -a /app/dist/. /out/ && node scripts/generate-seo-pages.mjs --out /out'
     networks:
       - backend
 
