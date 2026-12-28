@@ -35,13 +35,14 @@ export function reviewRefsDraftSource(refs: {
       publications: [...refs.publications.value],
       genereviews: [...refs.genereviews.value],
     }),
-    write: (fields: ReviewDraftFields): void => {
+    write: (fields: ReviewDraftFields, context?: { changed: boolean }): void => {
       info.value = { ...info.value, synopsis: fields.synopsis, comment: fields.comment };
-      phenotypes.value = fields.phenotypes;
-      variationOntology.value = fields.variationOntology;
-      variationConfirmed.value = fields.variationConfirmed;
-      refs.publications.value = fields.publications;
-      refs.genereviews.value = fields.genereviews;
+      phenotypes.value = [...fields.phenotypes];
+      variationOntology.value = [...fields.variationOntology];
+      // #608: never re-arm confirmations when the server record changed underneath the draft.
+      variationConfirmed.value = context?.changed ? [] : [...fields.variationConfirmed];
+      refs.publications.value = [...fields.publications];
+      refs.genereviews.value = [...fields.genereviews];
     },
   };
 }
@@ -59,8 +60,15 @@ export function reviewFormDraftSource(form: ReturnType<typeof useReviewForm>) {
       publications: [...formData.publications],
       genereviews: [...formData.genereviews],
     }),
-    write: (fields: ReviewDraftFields): void => {
-      Object.assign(formData, fields);
+    write: (fields: ReviewDraftFields, context?: { changed: boolean }): void => {
+      formData.synopsis = fields.synopsis;
+      formData.comment = fields.comment;
+      formData.phenotypes = [...fields.phenotypes];
+      formData.variationOntology = [...fields.variationOntology];
+      // #608: never re-arm confirmations when the server record changed underneath the draft.
+      formData.variationConfirmed = context?.changed ? [] : [...fields.variationConfirmed];
+      formData.publications = [...fields.publications];
+      formData.genereviews = [...fields.genereviews];
     },
     isDirty: () => form.hasChanges.value,
   };

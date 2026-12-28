@@ -514,10 +514,12 @@ describe('LoginView — readable inline sign-in error', () => {
     await view.loadJWT();
     await flushRequests();
 
-    // The inline auth error carries the readable string, not [object Object].
+    // The inline auth error carries the readable string, not [object Object],
+    // and no premature "You have logged in." success toast fires before /signin succeeds.
     await wrapper.vm.$nextTick();
     const lastErrorArg = wrapper.get('[role="alert"]').text();
     expect(lastErrorArg).toBe('Token rejected by signin endpoint.');
+    expect(makeToastMock).not.toHaveBeenCalledWith('You have logged in.', 'Success', 'success');
   });
 
   it('a failed sign-in never leaves a green valid state on the fields', async () => {

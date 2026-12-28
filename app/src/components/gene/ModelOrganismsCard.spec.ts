@@ -242,4 +242,13 @@ describe('ModelOrganismsCard', () => {
     expect(text).toContain('Conditional 1');
     expect(text).not.toMatch(/\b(hm|ht|cn) \d/);
   });
+
+  it('drops unsafe javascript:/data: external URLs for MGI and RGD links', () => {
+    const wrapper = mountCard({
+      mgiData: { ...emptyMgiData, mgi_url: 'javascript:alert(1)' },
+      rgdData: { ...emptyRgdData, rgd_url: 'data:text/html,xss' },
+    });
+
+    expect(wrapper.findAll('a')).toHaveLength(0);
+  });
 });

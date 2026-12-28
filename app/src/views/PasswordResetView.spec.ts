@@ -151,6 +151,11 @@ interface PasswordResetViewVm {
   newPasswordEntry: string;
   newPasswordRepeat: string;
   emailEntry: string;
+  showChangeContainer: boolean;
+  showRequestContainer: boolean;
+  passwordError?: string;
+  repeatPasswordError?: string;
+  onPasswordChange: () => void;
   doPasswordChange: () => Promise<void>;
   requestPasswordReset: () => Promise<void>;
 }
@@ -362,6 +367,89 @@ describe('PasswordResetView — closeout exception E2 (route-param Bearer)', () 
 
     const { passwordError } = wrapper.vm as unknown as { passwordError?: string };
     expect(passwordError).toMatch(/uppercase/);
+  });
+
+  it('decodes Base64URL reset JWTs containing "-" and "_" without padding', async () => {
+    // Construct a payload whose Base64URL encoding is guaranteed to contain '-' and '_'
+    // and omits trailing '=' padding.
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    const payloadJson = JSON.stringify({ exp, sub: '>>>???' });
+    const base64UrlPayload = btoa(payloadJson)
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+    expect(base64UrlPayload).toMatch(/[-_]/);
+    const jwt = `eyJhbGciOiJIUzI1NiJ9.${base64UrlPayload}.sig`;
+
+    const wrapper = mountResetView(jwt);
+    await flushPromises();
+
+    const view = vm(wrapper);
+    expect(view.showChangeContainer).toBe(true);
+    expect(view.showRequestContainer).toBe(false);
+  });
+
+  it('validates password confirmation and min:8 length on form submit', async () => {
+    let postCalls = 0;
+    server.use(
+      http.post('/api/user/password/reset/change', () => {
+        postCalls += 1;
+        return HttpResponse.json({ status: 'ok' });
+      })
+    );
+
+    const wrapper = mountResetView();
+    const view = vm(wrapper);
+
+    // Mismatched repeat password must block submission.
+    view.newPasswordEntry = 'ValidPass1!';
+    view.newPasswordRepeat = 'Different1!';
+    view.onPasswordChange();
+    await flushPromises();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushPromises();
+    expect(postCalls).toBe(0);
+
+    // 7-char password (< min:8) must also block submission.
+    view.newPasswordEntry = 'Short1!';
+    view.newPasswordRepeat = 'Short1!';
+    view.onPasswordChange();
+    await flushPromises();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushPromises();
+    expect(postCalls).toBe(0);
+
+    // Matching valid 8+ char complex password submits once.
+    view.newPasswordEntry = 'ValidPass1!';
+    view.newPasswordRepeat = 'ValidPass1!';
+    view.onPasswordChange();
+    await flushPromises();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushPromises();
+    expect(postCalls).toBe(1);
+  });
+
+  it('handles 401 expired reset token inline without triggering session-expired redirect', async () => {
+    const router = (await import('@/router')).default;
+    vi.mocked(router.push).mockClear();
+    makeToast.mockClear();
+
+    server.use(
+      http.post('/api/user/password/reset/change', () =>
+        HttpResponse.json({ detail: 'Reset link expired.' }, { status: 401 })
+      )
+    );
+
+    const push = vi.fn();
+    const view = vm(mountResetView(ROUTE_JWT, push));
+    view.newPasswordEntry = 'ValidPass1!';
+    view.newPasswordRepeat = 'ValidPass1!';
+    await view.doPasswordChange();
+    await flushPromises();
+
+    expect(router.push).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+    expect(makeToast).toHaveBeenCalledWith(expect.anything(), 'Error', 'danger');
   });
 });
 

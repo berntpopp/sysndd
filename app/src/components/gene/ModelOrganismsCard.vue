@@ -13,10 +13,10 @@
         <div class="d-flex gap-1">
           <!-- MGI external link -->
           <BButton
-            v-if="mgiData?.mgi_url"
+            v-if="safeMgiUrl"
             variant="link"
             size="sm"
-            :href="mgiData.mgi_url"
+            :href="safeMgiUrl"
             target="_blank"
             rel="noopener noreferrer"
             class="text-decoration-none p-0"
@@ -28,10 +28,10 @@
           </BButton>
           <!-- RGD external link -->
           <BButton
-            v-if="rgdData?.rgd_url"
+            v-if="safeRgdUrl"
             variant="link"
             size="sm"
-            :href="rgdData.rgd_url"
+            :href="safeRgdUrl"
             target="_blank"
             rel="noopener noreferrer"
             class="text-decoration-none p-0"
@@ -238,6 +238,7 @@
 import { computed, ref } from 'vue';
 import { BCard, BButton, BSpinner, BPopover } from 'bootstrap-vue-next';
 import type { MGIPhenotypeData, RGDPhenotypeData } from '@/types/external';
+import { safeHttpUrl } from '@/utils/safe-url';
 
 // PhyloPic silhouette icons (CC0 licensed)
 import mouseIcon from '@/assets/icons/phylopic/mus-musculus.svg';
@@ -262,6 +263,8 @@ const showRgdPopover = ref(false);
 // Unique IDs for popover targets
 const mgiPopoverId = computed(() => `mgi-phenotypes-${props.geneSymbol}`);
 const rgdPopoverId = computed(() => `rgd-phenotypes-${props.geneSymbol}`);
+const safeMgiUrl = computed(() => safeHttpUrl(props.mgiData?.mgi_url));
+const safeRgdUrl = computed(() => safeHttpUrl(props.rgdData?.rgd_url));
 
 /**
  * Toggle MGI popover visibility

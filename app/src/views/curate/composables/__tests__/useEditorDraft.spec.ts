@@ -7,7 +7,7 @@ import { useAuth } from '@/composables/useAuth';
 import router from '@/router';
 import { markAuthGuard } from '@/router/signInRedirect';
 import { endSessionInOtherTab } from '@/test-utils/otherTab';
-import { statusInfoDraftSource } from '../editorDraftSources';
+import { reviewRefsDraftSource, statusInfoDraftSource } from '../editorDraftSources';
 import { useEditorDraft } from '../useEditorDraft';
 import { useEditSession } from '../useEditSession';
 
@@ -370,5 +370,102 @@ describe('useEditorDraft', () => {
     signIn(2);
     editor().close();
     expect(localStorage.getItem(key)).toBeNull();
+  });
+
+  it('clones review draft arrays on restore and clears variationConfirmed when server record changed', async () => {
+    function reviewEditor() {
+      const makeToast = vi.fn();
+      const info = ref({ review_id: 10, entity_id: 77, synopsis: 'initial', comment: '' });
+      const phenotypes = ref<string[]>(['1-HP:0001249']);
+      const variationOntology = ref<string[]>(['1-VariO:0017']);
+      const variationConfirmed = ref<string[]>([]);
+      const publications = ref<string[]>(['PMID:123456']);
+      const genereviews = ref<string[]>([]);
+      const dirty = ref(false);
+      const session = useEditSession<number>();
+      let draft!: ReturnType<typeof useEditorDraft>;
+      const wrapper = mount(
+        defineComponent({
+          setup() {
+            draft = useEditorDraft({
+              ...reviewRefsDraftSource({
+                info,
+                phenotypes,
+                variationOntology,
+                variationConfirmed,
+                publications,
+                genereviews,
+              }),
+              isDirty: () => dirty.value,
+              session,
+              record: () => ({ entityId: info.value.entity_id, recordId: info.value.review_id }),
+              makeToast,
+            });
+            return () => null;
+          },
+        })
+      );
+      const open = async (over: Partial<typeof info.value> = {}) => {
+        session.close();
+        dirty.value = false;
+        await session.open(over.review_id ?? 10, async () => {
+          info.value = { review_id: 10, entity_id: 77, synopsis: 'initial', comment: '', ...over };
+          phenotypes.value = ['1-HP:0001249'];
+          variationOntology.value = ['1-VariO:0017'];
+          variationConfirmed.value = [];
+          publications.value = ['PMID:123456'];
+          genereviews.value = [];
+        });
+        await flushPromises();
+      };
+      return {
+        info,
+        phenotypes,
+        variationOntology,
+        variationConfirmed,
+        publications,
+        dirty,
+        draft,
+        open,
+        close: () => wrapper.unmount(),
+      };
+    }
+
+    // Session 1: edit phenotypes and confirm a machine-derived variation term, then lose session.
+    const first = reviewEditor();
+    await first.open();
+    first.phenotypes.value = ['1-HP:0001249', '1-HP:0001250'];
+    first.variationConfirmed.value = ['1-VariO:0017'];
+    first.dirty.value = true;
+    useAuth().handle401();
+    first.close();
+
+    // Unchanged record: restore keeps variationConfirmed AND isolates array references.
+    signIn(1);
+    const same = reviewEditor();
+    await same.open();
+    expect(same.draft.offer).toMatchObject({ changed: false });
+    same.draft.restore();
+    expect(same.variationConfirmed.value).toEqual(['1-VariO:0017']);
+    // Mutating restored array in place must not mutate what discard() re-saves.
+    same.phenotypes.value.push('1-HP:9999999');
+    same.draft.discard();
+    same.close();
+
+    // Verify stored draft still has the original 2 phenotypes (not the in-place push).
+    const check = reviewEditor();
+    await check.open();
+    check.draft.restore();
+    expect(check.phenotypes.value).toEqual(['1-HP:0001249', '1-HP:0001250']);
+    check.close();
+
+    // Changed server record (#608): restore must NOT re-arm variationConfirmed.
+    const changed = reviewEditor();
+    await changed.open({ review_id: 11, synopsis: 'updated on server' });
+    expect(changed.draft.offer).toMatchObject({ changed: true });
+    changed.draft.restore();
+    expect(changed.variationConfirmed.value).toEqual([]);
+    expect(changed.phenotypes.value).toEqual(['1-HP:0001249', '1-HP:0001250']);
+    changed.close();
   });
 });

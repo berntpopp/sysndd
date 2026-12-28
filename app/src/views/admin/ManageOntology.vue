@@ -33,10 +33,9 @@ component. */
             <i v-else class="bi bi-file-earmark-excel" aria-hidden="true" />
           </BButton>
           <BButton
-            v-b-tooltip.hover
+            v-b-tooltip.hover="removeFiltersButtonTitle"
             size="sm"
             :variant="removeFiltersButtonVariant"
-            :title="removeFiltersButtonTitle"
             :aria-label="removeFiltersButtonTitle"
             @click="removeFilters"
           >

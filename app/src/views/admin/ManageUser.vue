@@ -38,10 +38,9 @@
             <i v-else class="bi bi-file-earmark-excel" aria-hidden="true" />
           </BButton>
           <BButton
-            v-b-tooltip.hover
+            v-b-tooltip.hover="hasActiveFilters ? 'Clear all filters' : 'No active filters'"
             size="sm"
             :variant="hasActiveFilters ? 'outline-danger' : 'outline-secondary'"
-            :title="hasActiveFilters ? 'Clear all filters' : 'No active filters'"
             :aria-label="hasActiveFilters ? 'Clear all filters' : 'No active filters'"
             @click="removeFilters"
           >

@@ -24,11 +24,21 @@ vi.mock('@unhead/vue', () => ({ useHead: vi.fn() }));
 import UserView from '@/views/UserView.vue';
 
 interface UserViewVm {
+  user: {
+    active_reviews?: number;
+    active_status?: number;
+    email: string[];
+    exp: number[];
+  };
+  time_to_logout: number;
+  formatTimeRemaining: string;
   currentPassword: string;
   newPasswordEntry: string;
   newPasswordRepeat: string;
   pass_change_visible: boolean;
   changePassword: () => Promise<void>;
+  refreshWithJWT: () => Promise<void>;
+  updateDiffs: () => void;
   isEditingProfile: boolean;
   editForm: { email: string; orcid: string };
   saveProfile: () => Promise<void>;
@@ -109,6 +119,47 @@ describe('UserView password change', () => {
     expect(view.pass_change_visible).toBe(false);
     expect(view.newPasswordEntry || '').toBe('');
     expect(toasts().map((toast) => toast.variant)).toContain('success');
+    wrapper.unmount();
+  });
+
+  it('preserves active contribution counts on session refresh and clamps expired countdown at 0', async () => {
+    const freshExp = Math.floor(Date.now() / 1000) + 3600;
+    server.use(
+      http.get('/api/user/:id/contributions', () =>
+        HttpResponse.json({ active_reviews: [7], active_status: [4] })
+      ),
+      http.get('/api/auth/refresh', () => HttpResponse.json(['refreshed-token'])),
+      http.get('/api/auth/signin', () =>
+        HttpResponse.json({
+          user_id: [1],
+          user_name: ['curator'],
+          email: ['curator@example.org'],
+          user_role: ['Curator'],
+          user_created: ['2025-01-01'],
+          abbreviation: ['CU'],
+          orcid: [''],
+          exp: [freshExp],
+        })
+      )
+    );
+
+    const wrapper = shallowMount(UserView);
+    const view = wrapper.vm as unknown as UserViewVm;
+    await flushPromises();
+    await vi.waitFor(() => expect(view.user.active_reviews).toBe(7));
+    expect(view.user.active_status).toBe(4);
+
+    await view.refreshWithJWT();
+    await flushPromises();
+    expect(view.user.active_reviews).toBe(7);
+    expect(view.user.active_status).toBe(4);
+
+    // Expired session clamps to 0 instead of rendering negative minutes/seconds.
+    const auth = useAuth();
+    auth.login('expired-token', { ...auth.user.value!, exp: [Math.floor(Date.now() / 1000) - 90] });
+    view.updateDiffs();
+    expect(view.time_to_logout).toBe(0);
+    expect(view.formatTimeRemaining).toBe('0m 0s');
     wrapper.unmount();
   });
 });

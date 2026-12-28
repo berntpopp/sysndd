@@ -686,4 +686,29 @@ describe('useAuth.handle401() — single-owner contract (W2)', () => {
     auth.handle401();
     expect((globalThis as Record<string, unknown>).__authNavTarget).toBe('/Login');
   });
+
+  it('preserves userRef object identity across repeated syncFromStorage() calls when unchanged', () => {
+    const auth = useAuth();
+    auth.syncFromStorage();
+    const firstRef = auth.user.value;
+    expect(firstRef).not.toBeNull();
+
+    // Repeated reads (e.g. per-request interceptor calls) must not allocate a
+    // fresh object or trigger reactive churn when localStorage.user is unchanged.
+    auth.syncFromStorage();
+    useAuth();
+    expect(auth.user.value).toBe(firstRef);
+
+    // Changing localStorage.user updates the ref to the new parsed payload.
+    const updated = { ...firstRef!, email: ['updated@example.org'] };
+    localStorage.setItem('user', JSON.stringify(updated));
+    auth.syncFromStorage();
+    expect(auth.user.value).not.toBe(firstRef);
+    expect(auth.user.value?.email).toEqual(['updated@example.org']);
+
+    // Clearing storage clears the ref cleanly.
+    localStorage.removeItem('user');
+    auth.syncFromStorage();
+    expect(auth.user.value).toBeNull();
+  });
 });

@@ -49,4 +49,19 @@ describe('NddScoreModelCard', () => {
     expect(wrapper.find('a[href*="doi.org/NA"]').exists()).toBe(false);
     expect(wrapper.text()).toContain('—');
   });
+
+  it.each(['javascript:alert(1)', 'data:text/html,<script>alert(1)</script>'])(
+    'omits unsafe Zenodo record URL (%s)',
+    async (badUrl) => {
+      vi.mocked(fetchCurrentRelease).mockResolvedValueOnce({
+        release_id: 'nddscore_x',
+        version: '2026.05.17',
+        zenodo_record_url: badUrl,
+      } as never);
+      const wrapper = mount(NddScoreModelCard);
+      await flushPromises();
+      expect(wrapper.find(`a[href="${badUrl}"]`).exists()).toBe(false);
+      expect(wrapper.findAll('a').some((a) => a.text() === 'Record')).toBe(false);
+    }
+  );
 });

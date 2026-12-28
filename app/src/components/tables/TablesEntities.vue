@@ -199,14 +199,14 @@
 
           <!-- Custom slot for the 'ndd_phenotype_word' column -->
           <template #cell-ndd_phenotype_word="{ row }">
-            <span v-b-tooltip.hover.left :title="ndd_icon_text[row.ndd_phenotype_word]">
+            <span v-b-tooltip.hover.left="ndd_icon_text[row.ndd_phenotype_word]">
               <NddIcon :status="row.ndd_phenotype_word" size="sm" :show-title="false" />
             </span>
           </template>
 
           <!-- Custom slot for the 'category' column -->
           <template #cell-category="{ row }">
-            <span v-b-tooltip.hover.left :title="row.category">
+            <span v-b-tooltip.hover.left="row.category">
               <CategoryIcon :category="row.category" size="sm" :show-title="false" />
             </span>
           </template>
