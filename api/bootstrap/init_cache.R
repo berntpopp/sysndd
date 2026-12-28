@@ -16,6 +16,11 @@
 # return structure of a memoised function.
 ## -------------------------------------------------------------------##
 
+.bootstrap_default_cache_dir <- function() {
+  dir <- trimws(Sys.getenv("CACHE_DIR", ""))
+  if (nzchar(dir)) dir else "/app/cache"
+}
+
 #' Clear the memoise disk cache when CACHE_VERSION changes.
 #'
 #' Writes a `.cache_version` marker file inside `cache_dir`. On
@@ -23,10 +28,10 @@
 #' CACHE_VERSION env var the cache is kept; otherwise every `.rds`
 #' file under `cache_dir` is removed and the marker is rewritten.
 #'
-#' @param cache_dir Directory path (default "/app/cache").
+#' @param cache_dir Directory path (default `CACHE_DIR` env var or `"/app/cache"`).
 #' @return Invisibly, the current CACHE_VERSION value.
 #' @export
-bootstrap_init_cache_version <- function(cache_dir = "/app/cache") {
+bootstrap_init_cache_version <- function(cache_dir = .bootstrap_default_cache_dir()) {
   cache_version <- Sys.getenv("CACHE_VERSION", "1")
   cache_version_file <- file.path(cache_dir, ".cache_version")
 
@@ -83,10 +88,10 @@ bootstrap_init_cache_version <- function(cache_dir = "/app/cache") {
 #' analyses-functions.R and shared with mirai workers — it is not
 #' memoised here.
 #'
-#' @param cache_dir Directory path (default "/app/cache").
+#' @param cache_dir Directory path (default `CACHE_DIR` env var or `"/app/cache"`).
 #' @return Named list of memoised functions.
 #' @export
-bootstrap_init_memoised <- function(cache_dir = "/app/cache") {
+bootstrap_init_memoised <- function(cache_dir = .bootstrap_default_cache_dir()) {
   cm <- cachem::cache_disk(
     dir      = cache_dir,
     max_age  = 86400, # 24h safety net; CACHE_VERSION bump for immediate invalidation
@@ -113,7 +118,7 @@ bootstrap_init_memoised <- function(cache_dir = "/app/cache") {
 #' @param envir Environment to receive the memoised wrapper bindings.
 #' @return Invisibly returns the named wrapper list.
 #' @export
-bootstrap_bind_memoised <- function(cache_dir = "/app/cache", envir = parent.frame()) {
+bootstrap_bind_memoised <- function(cache_dir = .bootstrap_default_cache_dir(), envir = parent.frame()) {
   memoised <- bootstrap_init_memoised(cache_dir = cache_dir)
   for (name in names(memoised)) {
     assign(name, memoised[[name]], envir = envir)

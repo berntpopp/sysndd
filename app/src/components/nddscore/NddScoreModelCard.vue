@@ -107,6 +107,7 @@ import {
   formatCount as formatThousands,
   isMissing,
 } from '@/utils/displayFormat';
+import { safeHttpUrl } from '@/utils/safe-url';
 
 defineOptions({
   name: 'NddScoreModelCard',
@@ -127,7 +128,9 @@ const error = ref(false);
 const releaseBadge = computed(() => scalarString(release.value?.release_id) ?? 'No active release');
 const versionDoi = computed(() => scalarString(release.value?.version_doi));
 const conceptDoi = computed(() => scalarString(release.value?.concept_doi));
-const zenodoRecordUrl = computed(() => scalarString(release.value?.zenodo_record_url));
+const zenodoRecordUrl = computed(() =>
+  safeHttpUrl(scalarString(release.value?.zenodo_record_url))
+);
 
 const performanceMetrics = computed(() => {
   const testMetrics = performanceTestMetrics(release.value?.ndd_performance_json);

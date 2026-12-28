@@ -247,13 +247,23 @@ function(req, res) {
     return(list(error = "No valid fields to update."))
   }
 
-  changes <- sapply(fields_to_update, function(field) {
-    new_value <- as.character(ontology_details[[field]])
-    current_value <- as.character(current_data[[field]])
-    new_value != current_value
-  })
+  changes <- vapply(fields_to_update, function(field) {
+    new_val <- ontology_details[[field]]
+    cur_val <- current_data[[field]][1]
+    new_chr <- if (is.null(new_val) || length(new_val) == 0L || is.na(new_val[1])) {
+      NA_character_
+    } else {
+      as.character(new_val[1])
+    }
+    cur_chr <- if (is.null(cur_val) || length(cur_val) == 0L || is.na(cur_val)) {
+      NA_character_
+    } else {
+      as.character(cur_val)
+    }
+    !identical(new_chr, cur_chr)
+  }, logical(1))
 
-  if (!any(changes)) {
+  if (!isTRUE(any(changes))) {
     res$status <- 200
     return(list(message = "No changes detected, ontology details remain unchanged."))
   }
@@ -288,8 +298,9 @@ function(req, res) {
   )
 
   if (is.list(result) && !is.null(result$error)) {
+    logger::log_error("Failed to update ontology details for {ontology_details$vario_id}: {result$error}")
     res$status <- 500
-    return(list(error = "Failed to update ontology details: ", result$error))
+    return(list(error = "Failed to update ontology details."))
   }
 
   list(message = "Ontology details updated successfully.")

@@ -18,9 +18,9 @@
       <template v-for="(src, idx) in sources" :key="src.name">
         <strong>{{ idx + 1 }}) {{ src.label }}</strong>
         <template v-if="src.description"> {{ src.description }}</template>
-        <template v-else-if="src.url">
+        <template v-else-if="safeUrl(src.url)">
           downloaded and normalized from
-          <a :href="src.url" target="_blank" rel="noopener noreferrer">{{ src.url }}</a>
+          <a :href="safeUrl(src.url)" target="_blank" rel="noopener noreferrer">{{ src.url }}</a>
         </template>
         <span v-if="src.last_updated" class="text-muted">
           [updated {{ formatDate(src.last_updated) }}]</span
@@ -34,6 +34,7 @@
 
 <script>
 import { getComparisonsSources } from '@/api/comparisons';
+import { safeHttpUrl } from '@/utils/safe-url';
 
 export default {
   name: 'CurationSourcesPopover',
@@ -63,6 +64,9 @@ export default {
     }
   },
   methods: {
+    safeUrl(value) {
+      return safeHttpUrl(value);
+    },
     formatDate(value) {
       // Values are "YYYY-MM-DD" or "YYYY-MM-DD HH:MM:SS"; show the date part.
       return value ? value.slice(0, 10) : '';

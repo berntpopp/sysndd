@@ -20,10 +20,10 @@ WAIT_SECONDS=${TEST_API_WAIT_SECONDS:-240}
 
 mkdir -p "$RUNTIME"
 RUNTIME=$(cd "$RUNTIME" && pwd)
-mkdir -p "$RUNTIME/logs"
+mkdir -p "$RUNTIME/logs" "$RUNTIME/cache/external" "$RUNTIME/cache/network_layouts"
 for entry in "$ROOT"/api/*; do
   case "${entry##*/}" in
-    config.yml | logs | db) ;;
+    config.yml | logs | db | cache) ;;
     *) ln -sfn "$entry" "$RUNTIME/${entry##*/}" ;;
   esac
 done
@@ -67,6 +67,9 @@ export R_LIBS
 # The account tests send more requests per minute than the limit allows by default.
 cd "$RUNTIME"
 ENVIRONMENT=local SMTP_PASSWORD="${SMTP_PASSWORD:-test}" AUTH_ENDPOINT_PER_CALLER_MAX=1000 \
+  CACHE_DIR="$RUNTIME/cache" \
+  EXTERNAL_PROXY_CACHE_DIR="$RUNTIME/cache/external" \
+  NETWORK_LAYOUT_CACHE_DIR="$RUNTIME/cache/network_layouts" \
   nohup Rscript start_sysndd_api.R >"$RUNTIME/api.log" 2>&1 </dev/null &
 pid=$!
 echo "$pid" >"$RUNTIME/pid"

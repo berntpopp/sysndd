@@ -108,6 +108,8 @@ bootstrap_setup_workers <- function() {
     # bootstrap/load_modules.R).
     source("/app/functions/syndromicity-registry.R", local = FALSE)
     source("/app/functions/syndromicity-classify.R", local = FALSE)
+    source("/app/functions/syndromicity-repository.R", local = FALSE)
+    source("/app/functions/syndromicity-snapshot.R", local = FALSE)
     source("/app/functions/analysis-phenotype-mca-prep.R", local = FALSE)
     source("/app/functions/analysis-phenotype-consolidation.R", local = FALSE)
     source("/app/functions/analysis-phenotype-functions.R", local = FALSE)
@@ -119,6 +121,7 @@ bootstrap_setup_workers <- function() {
     # Source shared external proxy infrastructure (validate_gene_symbol, cache backends, throttle)
     # #344: per-request external-time state + lane identity (sourced first).
     source("/app/functions/external-proxy-request-state.R", local = FALSE)
+    source("/app/functions/external-proxy-circuit-breaker.R", local = FALSE)
     source("/app/functions/external-proxy-functions.R", local = FALSE)
     # Source gnomAD proxy functions (fetch_gnomad_constraints + memoised wrapper)
     source("/app/functions/external-proxy-gnomad.R", local = FALSE)
@@ -136,6 +139,7 @@ bootstrap_setup_workers <- function() {
     # Source Ensembl functions (gene_coordinates_from_ensembl, gene_coordinates_from_symbol)
     source("/app/functions/ensembl-functions.R", local = FALSE)
     # Source db-helpers for parameterized queries
+    source("/app/functions/db-transaction-scope.R", local = FALSE)
     source("/app/functions/db-helpers.R", local = FALSE)
     source("/app/functions/db-bulk-insert.R", local = FALSE)
     source("/app/functions/hgnc-store.R", local = FALSE)
@@ -154,6 +158,7 @@ bootstrap_setup_workers <- function() {
     source("/app/functions/analysis-snapshot-presets.R", local = FALSE)
     source("/app/functions/analysis-snapshot-repository.R", local = FALSE)
     source("/app/functions/analysis-snapshot-prune-helpers.R", local = FALSE)
+    source("/app/functions/analysis-snapshot-coherence.R", local = FALSE)
     source("/app/functions/analysis-snapshot-dependencies.R", local = FALSE)
     # Additive generator provenance (#585); sourced after analysis-cache-fingerprint.R
     # (CLUSTER_LOGIC_VERSION, above) and before the builder (its consumer).
@@ -194,6 +199,7 @@ bootstrap_setup_workers <- function() {
     source("/app/functions/llm-model-config.R", local = FALSE)
     source("/app/functions/llm-client.R", local = FALSE)
     source("/app/functions/llm-service.R", local = FALSE)
+    source("/app/functions/llm-judge-prompts.R", local = FALSE)
     source("/app/functions/llm-judge.R", local = FALSE)
     source("/app/functions/llm-batch-cluster-data.R", local = FALSE)
     source("/app/functions/llm-batch-generator.R", local = FALSE)

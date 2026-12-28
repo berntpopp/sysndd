@@ -38,10 +38,9 @@
             <i v-else class="bi bi-arrow-clockwise" aria-hidden="true" />
           </BButton>
           <BButton
-            v-b-tooltip.hover
+            v-b-tooltip.hover="hasActiveFilters ? 'Clear filters' : 'No active filters'"
             size="sm"
             :variant="hasActiveFilters ? 'primary' : 'outline-secondary'"
-            :title="hasActiveFilters ? 'Clear filters' : 'No active filters'"
             :aria-label="hasActiveFilters ? 'Clear filters' : 'Filter backups'"
             @click="clearFilters"
           >

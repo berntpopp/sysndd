@@ -156,3 +156,97 @@ test_that("mcp_get_genes_context rejects an over-cap batch", {
   too_many <- as.list(sprintf("GENE%d", seq_len(11)))
   expect_error(mcp_get_genes_context(genes = too_many), class = "mcp_tool_error")
 })
+
+test_that("mcp_get_genes_context deduplicates publications without duplication and strips nested schema_version", {
+  source("../../functions/mcp-repository.R")
+  source("../../services/mcp-service.R")
+
+  old_resolve <- mcp_repo_resolve_gene
+  old_entities <- mcp_repo_get_gene_entities
+  old_count <- mcp_repo_count_gene_entities
+  old_comparisons <- mcp_repo_get_gene_comparisons
+  old_context <- mcp_repo_get_entity_context
+  old_phenotypes <- mcp_repo_get_entity_phenotypes
+  old_variation <- mcp_repo_get_entity_variation
+  old_publications <- mcp_repo_get_entity_publications
+  assign("mcp_repo_resolve_gene", function(normalized_gene) {
+    if (identical(normalized_gene$value, "PNKP")) {
+      return(tibble::tibble(hgnc_id = "HGNC:9154", symbol = "PNKP", name = "PNKP"))
+    }
+    tibble::tibble(hgnc_id = "HGNC:6990", symbol = "MECP2", name = "MECP2")
+  }, envir = .GlobalEnv)
+  assign("mcp_repo_get_gene_entities", function(hgnc_id, ...) {
+    if (identical(hgnc_id, "HGNC:6990")) return(tibble::tibble())
+    tibble::tibble(
+      entity_id = 10L, symbol = "PNKP", hgnc_id = hgnc_id,
+      disease_ontology_id_version = "MONDO:1", disease_ontology_name = "Disease 1",
+      hpo_mode_of_inheritance_term_name = "Autosomal recessive",
+      category = "Definitive", ndd_phenotype_word = "yes", synopsis = "Synopsis"
+    )
+  }, envir = .GlobalEnv)
+  assign("mcp_repo_count_gene_entities", function(hgnc_id, ...) if (identical(hgnc_id, "HGNC:6990")) 0L else 1L, envir = .GlobalEnv)
+  assign("mcp_repo_get_gene_comparisons", function(...) tibble::tibble(), envir = .GlobalEnv)
+  assign("mcp_repo_get_entity_context", function(entity_id) {
+    tibble::tibble(
+      entity_id = entity_id, hgnc_id = "HGNC:9154", symbol = "PNKP",
+      disease_ontology_id_version = "MONDO:1", disease_ontology_name = "Disease 1",
+      hpo_mode_of_inheritance_term_name = "Autosomal recessive",
+      category = "Definitive", category_id = 1L, ndd_phenotype_word = "yes",
+      synopsis = "Synopsis", review_date = as.Date("2025-01-01")
+    )
+  }, envir = .GlobalEnv)
+  assign("mcp_repo_get_entity_phenotypes", function(...) tibble::tibble(), envir = .GlobalEnv)
+  assign("mcp_repo_get_entity_variation", function(...) tibble::tibble(), envir = .GlobalEnv)
+  assign("mcp_repo_get_entity_publications", function(entity_id, limit) {
+    tibble::tibble(
+      publication_id = "PMID:20301670", Title = "Shared paper", Abstract = "Abstract",
+      Journal = "Journal", Publication_date = as.Date("2020-01-01"),
+      Lastname = "Smith", Firstname = "A", publication_type = "Journal Article",
+      curation_review_date = as.Date("2025-01-01")
+    )
+  }, envir = .GlobalEnv)
+  withr::defer({
+    assign("mcp_repo_resolve_gene", old_resolve, envir = .GlobalEnv)
+    assign("mcp_repo_get_gene_entities", old_entities, envir = .GlobalEnv)
+    assign("mcp_repo_count_gene_entities", old_count, envir = .GlobalEnv)
+    assign("mcp_repo_get_gene_comparisons", old_comparisons, envir = .GlobalEnv)
+    assign("mcp_repo_get_entity_context", old_context, envir = .GlobalEnv)
+    assign("mcp_repo_get_entity_phenotypes", old_phenotypes, envir = .GlobalEnv)
+    assign("mcp_repo_get_entity_variation", old_variation, envir = .GlobalEnv)
+    assign("mcp_repo_get_entity_publications", old_publications, envir = .GlobalEnv)
+  })
+
+  res <- mcp_get_genes_context(genes = list("PNKP", "MECP2"), expand = "entities", dedupe_publications = TRUE)
+  expect_equal(res$schema_version, MCP_SCHEMA_VERSION)
+  expect_equal(res$meta$publication_shape, "top_level_deduplicated")
+  expect_length(res$publications, 1L)
+  expect_equal(res$publications[[1]]$publication_id, "PMID:20301670")
+  expect_null(res$genes[[1]]$schema_version)
+  expect_null(res$genes[[1]]$entity_details$schema_version)
+  expect_null(res$genes[[1]]$entity_details$publications)
+  expect_null(res$genes[[2]]$schema_version)
+  expect_null(res$genes[[2]]$entity_details$schema_version)
+})
+
+test_that("mcp_get_publications_context strips nested schema_version", {
+  source("../../functions/mcp-repository.R")
+  source("../../services/mcp-service.R")
+
+  old_pub <- mcp_repo_get_publication_context
+  assign("mcp_repo_get_publication_context", function(publication_id) {
+    tibble::tibble(
+      publication_id = publication_id, Title = "Paper", Abstract = "Abs",
+      Journal = "J", Publication_date = as.Date("2020-01-01"),
+      publication_date_source = "pubmed", Lastname = "Smith", Firstname = "A",
+      Keywords = "kw", entity_id = 1L, symbol = "PNKP", hgnc_id = "HGNC:9154",
+      disease_ontology_name = "Disease 1", category = "Definitive",
+      publication_type = "Journal Article", curation_review_date = as.Date("2025-01-01")
+    )
+  }, envir = .GlobalEnv)
+  withr::defer(assign("mcp_repo_get_publication_context", old_pub, envir = .GlobalEnv))
+
+  res <- mcp_get_publications_context(pmids = list("PMID:20301670"))
+  expect_equal(res$schema_version, MCP_SCHEMA_VERSION)
+  expect_length(res$publications, 1L)
+  expect_null(res$publications[[1]]$schema_version)
+})

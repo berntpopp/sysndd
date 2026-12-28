@@ -220,8 +220,8 @@ db_execute_query <- function(sql, params = list(), conn = NULL) {
       # Send parameterized query to connection
       result <- DBI::dbSendQuery(use_conn, sql)
 
-      # Register cleanup on exit (even if error occurs)
-      on.exit(DBI::dbClearResult(result), add = TRUE)
+      # Clear result BEFORE returning/closing connection (LIFO: after = FALSE)
+      on.exit(DBI::dbClearResult(result), add = TRUE, after = FALSE)
 
       # Bind parameters if provided (unname for anonymous ? placeholders)
       if (length(params) > 0) {
@@ -336,8 +336,8 @@ db_execute_statement <- function(sql, params = list(), conn = NULL) {
       # Send parameterized statement to connection
       result <- DBI::dbSendStatement(use_conn, sql)
 
-      # Register cleanup on exit (even if error occurs)
-      on.exit(DBI::dbClearResult(result), add = TRUE)
+      # Clear result BEFORE returning/closing connection (LIFO: after = FALSE)
+      on.exit(DBI::dbClearResult(result), add = TRUE, after = FALSE)
 
       # Bind parameters if provided (unname for anonymous ? placeholders)
       if (length(params) > 0) {

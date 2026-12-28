@@ -46,7 +46,6 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       contents: read
-      pages: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -74,10 +73,6 @@ jobs:
           path: documentation
           # Render all formats: html, pdf, epub
           to: all
-
-      - name: Setup Pages
-        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy == 'true')
-        uses: actions/configure-pages@v6
 
       - name: Upload artifact
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy == 'true')

@@ -314,6 +314,6 @@ test_that("source version formula and derived-content allowlists are frozen", {
 })
 
 test_that("manifest advances contiguously to the latest migration", {
-  expect_identical(EXPECTED_LATEST_MIGRATION, "067_mcp_public_entity_retired_diseases.sql")
-  expect_identical(EXPECTED_MIGRATION_COUNT, 64L)
+  expect_identical(EXPECTED_LATEST_MIGRATION, "068_create_missing_runtime_views.sql")
+  expect_identical(EXPECTED_MIGRATION_COUNT, 65L)
 })

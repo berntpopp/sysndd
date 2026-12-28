@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.40.0] - 2026-12-28
 
-Repair release: fixes from a full audit of the API, the frontend, the database and the deployment. Migrations `058` to `067` run at the first start.
+Repair release: fixes from a full audit of the API, the frontend, the database and the deployment. Migrations `058` to `068` run at the first start.
 
 ### Upgrade steps
 
@@ -343,6 +343,11 @@ See `documentation/09-deployment.qmd` for details.
 - Images and scripts are sent with one `Cache-Control` header instead of two that differ.
 - `make db-restore-latest` keeps the restored views. Before, it replaced two of them with older versions, so the curation comparisons counted inactive entities again and 206 mismatched variation rows became visible.
 - MCP lists approved entities whose disease entry became inactive in an ontology update, as the website does. Before, it reported such genes as having no entity (migration 067).
+- Migration `068_create_missing_runtime_views.sql` creates `search_mode_of_inheritance_list_view` and `pubtator_human_gene_entity_view` on fresh schema installs so migrations match the legacy schema bootstrap.
+- Database helpers and the migration runner clear result sets and release advisory locks before returning or closing connections (`on.exit(..., after = FALSE)`), `generate_xlsx_bin()` uses isolated temp files, `PUT /api/ontology/variant/update` handles NULL/NA comparisons safely without leaking raw DB errors, `PUT /api/re_review/submit` rejects empty field updates with HTTP 400, `/api/publication/validate/<pmid>` is declared ahead of `<pmid>`, and `api/bootstrap/setup_workers.R` sources all snapshot-builder dependencies.
+- Nightly CI runs now succeed outside Docker (`CACHE_DIR` support in `api/bootstrap/init_cache.R` and `scripts/ci-start-test-api.sh`) and seed MCP live-verification snapshots with `ANALYSIS_SNAPSHOT_SCHEMA_VERSION` instead of hardcoded `1.2`.
+- MCP batch tools strip duplicate nested `publications` and `schema_version` fields; `docker-compose.yml` mounts `./api/data` and `./api/results` into `log-cleanup` and copies built `/app/dist` into `/out` for `seo-prerender`; `scripts/smoke-lane-isolation.sh`, `scripts/verify-msw-against-openapi.sh`, and `make ci-local` match CI behavior.
+- Frontend follow-up fixes: `PasswordResetView` normalizes Base64URL JWTs, isolates request/change form contexts (`confirmed:@password`, `min:8`), and skips auth redirect on expired reset tokens; `GeneView`/`EntityView` redirect immediately on cached 404s; `useAuth().syncFromStorage()` avoids per-request object churn; reactive `v-b-tooltip` tooltips use directive bindings; `LoginView` awaits login before toasting; `UserView` preserves contribution counts on refresh and clamps the countdown; `editorDraftSources` clones restored arrays and clears `variationConfirmed` when the server record changed.
 
 ### Security
 
@@ -375,6 +380,10 @@ See `documentation/09-deployment.qmd` for details.
 - Container logs no longer contain request bodies, or user names and addresses that are already taken.
 - A password-reset token can no longer be used as a login token, and its fingerprint of the stored password uses HMAC-SHA256 instead of MD5.
 - Administrator accounts cannot be deleted through `DELETE /api/user/delete`, as was already the case for bulk deletion.
+- Production CORS excludes `localhost`/`127.0.0.1` origins, `GET /api/gene/<gene_input>` validates `input_type` before querying, and dynamic `:href` links in `NddScoreModelCard`, `CurationSourcesPopover`, `ModelOrganismsCard`, and `GeneReviewsCoverage` are sanitized through `safeHttpUrl()`.
+- MCP session quarantine queries `INFORMATION_SCHEMA.PROCESSLIST` when `performance_schema=OFF` (and fails closed for reverse-proxy accounts), and `mcp_tool_safe()` / MCP analysis services scrub unexpected DB/R errors instead of leaking raw error text or crashing JSON serialization.
+- Docker Compose MySQL healthchecks pass credentials via `MYSQL_PWD` instead of command-line arguments, and `.github/workflows/gh-pages.yml` drops the unused `actions/configure-pages` step from `build` to preserve least-privilege `contents: read`.
+- Upgraded Docker Compose images (`traefik:v3.8.0`, `axllent/mailpit:v1.34.1`) and frontend dependencies (including `dompurify`, `axios`, `cross-spawn`, `terser`, `minimatch`, and an `unzipper >= 0.12.5` override) to resolve all open Dependabot security advisories.
 
 ### Removed
 
@@ -392,7 +401,7 @@ See `documentation/09-deployment.qmd` for details.
 
 #### Tables, links and sessions
 
-- Unused frontend code: the old axios service, API clients and types without a caller, the unused SEO module, the old search bar and the dead filters of the panels table.
+- Unused frontend code: the old axios service, API clients and types without a caller, the unused SEO module, the old search bar, `AppBanner.vue`, and the dead filters of the panels table; removed unused `html2canvas` and bare `swagger-ui` packages and moved `axios` to runtime `dependencies`.
 
 #### Gene pages and charts
 

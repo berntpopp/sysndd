@@ -93,7 +93,7 @@
 import { ref } from 'vue';
 import { useHead } from '@unhead/vue';
 import { useForm, useField, defineRule } from 'vee-validate';
-import { required, min, max, email } from '@vee-validate/rules';
+import { required, min, max, email, confirmed } from '@vee-validate/rules';
 import useToast from '@/composables/useToast';
 import { requestPasswordReset, resetPasswordWithToken } from '@/api/user';
 import { passwordComplexity } from '@/utils/passwordRules';
@@ -103,6 +103,7 @@ defineRule('required', required);
 defineRule('min', min);
 defineRule('max', max);
 defineRule('email', email);
+defineRule('confirmed', confirmed);
 defineRule('password_complexity', passwordComplexity);
 
 export default {
@@ -119,31 +120,34 @@ export default {
       ],
     });
 
-    // Setup form validation for change password form
-    const { handleSubmit: handleChangeSubmit, resetForm: resetChangeVeeForm } = useForm();
-
-    // Setup form validation for request password reset form
-    const { handleSubmit: handleRequestSubmit, resetForm: resetRequestVeeForm } = useForm();
+    // Bind each field explicitly to its own FormContext so two useForm() calls
+    // in one setup() do not clobber FormContextKey and bypass validation.
+    const changeForm = useForm();
+    const requestForm = useForm();
+    const { handleSubmit: handleChangeSubmit, resetForm: resetChangeVeeForm } = changeForm;
+    const { handleSubmit: handleRequestSubmit, resetForm: resetRequestVeeForm } = requestForm;
 
     // Define fields for password change
     const {
       value: newPasswordEntry,
       errorMessage: passwordError,
       meta: passwordMeta,
-    } = useField('password', 'required|min:8|max:50|password_complexity');
+    } = useField('password', 'required|min:8|max:50|password_complexity', { form: changeForm });
 
     const {
       value: newPasswordRepeat,
       errorMessage: repeatPasswordError,
       meta: repeatPasswordMeta,
-    } = useField('repeatPassword', 'required|min:7|max:50');
+    } = useField('repeatPassword', 'required|min:8|max:50|confirmed:@password', {
+      form: changeForm,
+    });
 
     // Define fields for email request
     const {
       value: emailEntry,
       errorMessage: emailError,
       meta: emailMeta,
-    } = useField('email', 'required|email');
+    } = useField('email', 'required|email', { form: requestForm });
 
     const showChangeContainer = ref(false);
     const showRequestContainer = ref(true);
@@ -208,8 +212,14 @@ export default {
       this.loading = false;
     },
     parseJwt(token) {
+      const raw = Array.isArray(token) ? token[0] : token;
+      if (typeof raw !== 'string') return null;
+      const payload = raw.split('.')[1];
+      if (!payload) return null;
       try {
-        return JSON.parse(atob(token.split('.')[1]));
+        const base64 = payload.replace(/-/g, '+').replace(/_/g, '/');
+        const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
+        return JSON.parse(atob(padded));
       } catch (_e) {
         return null;
       }
@@ -250,6 +260,7 @@ export default {
             password_confirm: this.newPasswordRepeat,
           },
           {
+            skipAuthRedirect: true,
             headers: {
               Authorization: `Bearer ${this.$route.params.request_jwt}`, // closeout-exception-E2: route-param one-shot JWT from email link; not a session token (§3.4)
             },

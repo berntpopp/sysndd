@@ -209,4 +209,36 @@ describe('GeneReviewsCoverage', () => {
     expect(alerts).toHaveLength(1);
     expect(alerts[0].text()).toContain('2 of 2');
   });
+
+  it('drops unsafe javascript:/data: available_url links in rows and attach modal', async () => {
+    const unsafeRow = {
+      ...sampleResponse.data[1],
+      genereview_available: true,
+      available_nbk_id: 'NBK9999',
+      available_url: 'javascript:alert(1)',
+    };
+    mocks.getGeneReviewsCoverage.mockResolvedValue({
+      ...sampleResponse,
+      data: [unsafeRow],
+    });
+
+    const wrapper = mount(GeneReviewsCoverage, {
+      global: {
+        stubs: {
+          ...bootstrapStubs,
+          BTable: {
+            props: ['items'],
+            template:
+              '<div><div v-for="item in items" :key="item.entity_id"><slot name="cell(genereview_available)" :item="item" /></div></div>',
+          },
+        },
+      },
+    });
+    await flushPromises();
+
+    wrapper.vm.openAttach(unsafeRow);
+    await flushPromises();
+
+    expect(wrapper.findAll('a')).toHaveLength(0);
+  });
 });

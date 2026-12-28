@@ -297,7 +297,7 @@ export default {
         return;
       }
       const timestamp = Math.floor(Date.now() / 1000);
-      this.time_to_logout = ((expires - timestamp) / 60).toFixed(2);
+      this.time_to_logout = Math.max(0, expires - timestamp) / 60;
     },
     async getUserContributions() {
       // `useAuth` already seeded the axios default Authorization header, so
@@ -331,7 +331,7 @@ export default {
         if (token) {
           this.auth.login(token, userPayload);
         }
-        this.user = { ...userPayload };
+        this.user = { ...this.user, ...userPayload };
         this.updateDiffs();
       } catch (e) {
         this.makeToast(e, 'Error', 'danger');

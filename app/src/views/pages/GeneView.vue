@@ -327,16 +327,20 @@ async function retryFailedSources(): Promise<void> {
 // 404 redirect: watch [loading, data] so it fires both on the cold loading→resolved
 // edge (Ref-identity null→null wouldn't trigger a data-only watcher) and on
 // stale→null SWR background transitions.
-watch([geneRecord.loading, geneRecord.data], () => {
-  if (
-    !geneRecord.loading.value &&
-    geneRecord.data.value === null &&
-    !geneRecord.error.value &&
-    routeParam.value
-  ) {
-    router.push('/PageNotFound');
-  }
-});
+watch(
+  [geneRecord.loading, geneRecord.data],
+  () => {
+    if (
+      !geneRecord.loading.value &&
+      geneRecord.data.value === null &&
+      !geneRecord.error.value &&
+      routeParam.value
+    ) {
+      router.push('/PageNotFound');
+    }
+  },
+  { immediate: true }
+);
 
 useHead({
   title: computed(() => (geneSymbol.value ? `Gene: ${geneSymbol.value}` : 'Gene')),

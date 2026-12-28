@@ -491,4 +491,25 @@ describe('GeneView (v11.3 W2)', () => {
     expect(calls).toEqual(['uniprot']);
     w.unmount();
   });
+
+  it('redirects immediately to /PageNotFound when revisiting a cached-null nonexistent gene', async () => {
+    server.use(
+      http.get('*/api/entity/', () =>
+        HttpResponse.json({ data: [], links: [], meta: [{ totalItems: 0 }] })
+      )
+    );
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    useCacheStore().set('gene:symbol:NOEXISTGENE', null, 60_000);
+
+    const router = makeRouter('/Genes/NOEXISTGENE');
+    await router.isReady();
+    const push = vi.spyOn(router, 'push');
+    const w = mount(GeneView, {
+      global: { plugins: [router, pinia], stubs: heavyChildStubs },
+    });
+    await flushPromises();
+    expect(push).toHaveBeenCalledWith('/PageNotFound');
+    w.unmount();
+  });
 });

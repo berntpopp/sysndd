@@ -38,7 +38,10 @@ mcp_tool_safe <- function(fn, output_mode = Sys.getenv("MCP_OUTPUT_MODE", "json_
       },
       error = function(e) {
         res <- mcp_serialize_result(
-          mcp_add_elapsed_ms(mcp_error("temporarily_unavailable", "MCP tool failed"), started_at),
+          mcp_add_elapsed_ms(
+            mcp_error_payload(mcp_error("temporarily_unavailable", "MCP tool failed")),
+            started_at
+          ),
           output_mode = output_mode
         )
         attr(res, "sysndd_mcp_is_error") <- TRUE

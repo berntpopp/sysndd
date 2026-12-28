@@ -127,7 +127,10 @@ is_exception() {
 # --- Extract handlers from handlers.ts --------------------------------------
 # Match lines like:   http.get('/api/auth/signin', ... )
 # Captures METHOD and PATH. Skips commented-out lines (leading //).
-mapfile -t HANDLER_LINES < <(
+HANDLER_LINES=()
+while IFS= read -r line; do
+  HANDLER_LINES+=("${line}")
+done < <(
   grep -nE "^[[:space:]]*http\.(get|post|put|delete|patch)\('/api/" "${HANDLERS_FILE}" || true
 )
 
@@ -203,7 +206,10 @@ has_annotation() {
     if [[ "${ann_method}" == "${ann_path}" ]]; then
       continue
     fi
-    if [[ "${ann_method,,}" != "${method,,}" ]]; then
+    local ann_method_lower method_lower
+    ann_method_lower="$(printf '%s' "${ann_method}" | tr '[:upper:]' '[:lower:]')"
+    method_lower="$(printf '%s' "${method}" | tr '[:upper:]' '[:lower:]')"
+    if [[ "${ann_method_lower}" != "${method_lower}" ]]; then
       continue
     fi
     local ann_norm

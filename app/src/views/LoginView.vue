@@ -227,8 +227,7 @@ export default {
           this.authError = 'Authentication failed: invalid token shape from server';
           return;
         }
-        this.makeToast('You have logged in.', 'Success', 'success');
-        this.signinWithJWT(token);
+        await this.signinWithJWT(token);
       } catch (e) {
         // v11.1 finish-hardening fix #2: surface the API's literal message
         // (e.g. "User or password wrong." for 401) instead of toasting the
@@ -251,6 +250,7 @@ export default {
           },
         });
         this.auth.login(token, userPayload);
+        this.makeToast('You have logged in.', 'Success', 'success');
         this.$router.push(loginRedirectTarget(this.$route?.query?.redirect));
       } catch (e) {
         // v11.1 finish-hardening fix #2: same anti-pattern as loadJWT — pass

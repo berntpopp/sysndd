@@ -154,6 +154,7 @@ const USER_KEY = 'user';
 
 const tokenRef = ref<string | null>(null);
 const userRef = ref<UserPayload | null>(null);
+let lastSyncedRawUser: string | null = null;
 
 /**
  * Parse a JSON string and return `null` on any failure. Shared by
@@ -217,7 +218,14 @@ function syncFromStorage(): void {
   const rawUser = localStorage.getItem(USER_KEY);
 
   tokenRef.value = rawToken;
-  userRef.value = safeParseUser(rawUser);
+  if (rawUser === null) {
+    lastSyncedRawUser = null;
+    if (userRef.value !== null) userRef.value = null;
+  } else if (rawUser !== lastSyncedRawUser || userRef.value === null) {
+    const parsed = safeParseUser(rawUser);
+    userRef.value = parsed;
+    lastSyncedRawUser = parsed !== null ? rawUser : null;
+  }
 
   // Both-or-neither invariant
   // -------------------------
@@ -236,9 +244,11 @@ function syncFromStorage(): void {
   if (tokenRef.value && !userRef.value) {
     localStorage.removeItem(TOKEN_KEY);
     tokenRef.value = null;
+    lastSyncedRawUser = null;
   } else if (!tokenRef.value && userRef.value) {
     localStorage.removeItem(USER_KEY);
     userRef.value = null;
+    lastSyncedRawUser = null;
   }
 
   // v11.0 closeout F1: no `axios.defaults.headers.common.Authorization`
@@ -261,9 +271,11 @@ syncFromStorage();
 window.addEventListener('storage', ({ key }) => {
   if (key !== null && key !== TOKEN_KEY && key !== USER_KEY) return;
   const token = localStorage.getItem(TOKEN_KEY);
-  const user = safeParseUser(localStorage.getItem(USER_KEY));
+  const rawUser = localStorage.getItem(USER_KEY);
+  const user = safeParseUser(rawUser);
   tokenRef.value = user ? token : null;
   userRef.value = token ? user : null;
+  lastSyncedRawUser = token && user ? rawUser : null;
 });
 
 // ---------------------------------------------------------------------------
@@ -320,10 +332,12 @@ const isExpired = computed<boolean>(() => {
  * @param user  - The parsed `/api/auth/signin` response body.
  */
 function login(token: string, user: UserPayload): void {
+  const serializedUser = JSON.stringify(user);
   tokenRef.value = token;
   userRef.value = user;
+  lastSyncedRawUser = serializedUser;
   localStorage.setItem(TOKEN_KEY, token);
-  localStorage.setItem(USER_KEY, JSON.stringify(user));
+  localStorage.setItem(USER_KEY, serializedUser);
   // v11.0 closeout F1: the `apiClient` request interceptor reads
   // `useAuth().token.value` and injects the Authorization header on
   // every outbound call. No axios default header mutation here.
@@ -343,6 +357,7 @@ function logout(): void {
   flushUnsavedWork();
   tokenRef.value = null;
   userRef.value = null;
+  lastSyncedRawUser = null;
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(USER_KEY);
   // v11.0 closeout F1: no axios default header mutation here — the
@@ -460,6 +475,7 @@ function handle401(): boolean {
   localStorage.removeItem(USER_KEY);
   tokenRef.value = null;
   userRef.value = null;
+  lastSyncedRawUser = null;
 
   // Dispatch navigation. We do BOTH a router.push (for the running SPA)
   // and a globalThis.__authNavTarget assignment (for test contexts and

@@ -118,12 +118,13 @@ mcp_verify_insert_manifest <- function(conn, normalized, source_version) {
       "(analysis_type,parameter_hash,schema_version,data_class,status,public_ready,",
       "generated_at,activated_at,stale_after,source_data_version,parameters_json,",
       "input_hash,payload_hash,algorithm_name,algorithm_version,row_counts_json)",
-      "VALUES (?,?, '1.2',?,'public_ready',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),",
+      "VALUES (?,?,?,?,'public_ready',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),",
       "DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 1 DAY),?,?,",
       "REPEAT('a',64),REPEAT('b',64),'live-fixture','1',JSON_OBJECT('rows',1))"
     ),
     list(
       normalized$analysis_type, normalized$parameter_hash,
+      ANALYSIS_SNAPSHOT_SCHEMA_VERSION,
       normalized$data_class, source_version, normalized$parameters_json
     )
   )

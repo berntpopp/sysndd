@@ -78,7 +78,7 @@ export interface UseEditorDraftOptions<Fields> {
   /** What is being edited, or null while the session edits something else. */
   record: () => { entityId: unknown; recordId: unknown } | null;
   read: () => Fields;
-  write: (fields: Fields) => void;
+  write: (fields: Fields, context?: { changed: boolean }) => void;
   isDirty: () => boolean;
   makeToast: DraftToast;
 }
@@ -170,7 +170,7 @@ export function useEditorDraft<Fields extends object>(
 
   function restore(): void {
     if (!offered) return;
-    write(offered.draft.fields);
+    write(offered.draft.fields, { changed: Boolean(offer.value?.changed) });
     // Stays stored until it is saved or discarded.
     restored = offered;
     show(offered.draft.older);

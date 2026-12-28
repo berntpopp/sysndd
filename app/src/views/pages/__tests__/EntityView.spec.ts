@@ -239,6 +239,30 @@ describe('EntityView (v11.3 W3)', () => {
     w.unmount();
   });
 
+  it('redirects immediately to /PageNotFound when revisiting a cached-null nonexistent entity', async () => {
+    server.use(
+      http.get('*/api/entity/999998/status', () => HttpResponse.json([])),
+      http.get('*/api/entity/999998/review', () => HttpResponse.json([])),
+      http.get('*/api/entity/999998/publications', () => HttpResponse.json([])),
+      http.get('*/api/entity/999998/phenotypes', () => HttpResponse.json([])),
+      http.get('*/api/entity/999998/variation', () => HttpResponse.json([]))
+    );
+
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    useCacheStore().set('entity:999998', null, 60_000);
+
+    const router = makeRouter('/Entities/999998');
+    await router.isReady();
+    const push = vi.spyOn(router, 'push');
+    const w = mount(EntityView, {
+      global: { plugins: [router, pinia], stubs: heavyChildStubs },
+    });
+    await flushRequests();
+    expect(push).toHaveBeenCalledWith('/PageNotFound');
+    w.unmount();
+  });
+
   it('hydrates the linked-gene hook from entity.hgnc_id', async () => {
     let geneCalls = 0;
     server.use(

@@ -168,6 +168,39 @@ mcp_readonly_quarantine_reader <- function(
   }
   reverse_proxy_accounts <- unique(reverse_proxy_accounts)
 
+  if (length(reverse_proxy_accounts)) {
+    ps_rows <- .mcp_quarantine_call(
+      function() {
+        query_fn(
+          conn,
+          "SELECT @@GLOBAL.performance_schema AS performance_schema",
+          list()
+        )
+      },
+      best_effort,
+      data.frame(performance_schema = 0L),
+      state
+    )
+    ps_val <- if (is.data.frame(ps_rows) && nrow(ps_rows) == 1L &&
+      "performance_schema" %in% names(ps_rows)) {
+      toupper(trimws(as.character(ps_rows$performance_schema[[1L]])))
+    } else {
+      ""
+    }
+    if (!ps_val %in% c("1", "ON", "TRUE")) {
+      .mcp_quarantine_call(
+        function() {
+          .mcp_readonly_abort(
+            "reverse PROXY session quarantine requires performance_schema=ON"
+          )
+        },
+        best_effort,
+        NULL,
+        state
+      )
+    }
+  }
+
   proxy_placeholders <- paste(rep("?", length(reverse_proxy_accounts)), collapse = ", ")
   proxy_predicate <- if (length(reverse_proxy_accounts)) {
     paste("OR pv.VARIABLE_VALUE IN (", proxy_placeholders, ")")
@@ -179,16 +212,22 @@ mcp_readonly_quarantine_reader <- function(
       query_fn(
         conn,
         paste(
-          "SELECT DISTINCT t.PROCESSLIST_ID AS ID",
+          "SELECT ID FROM (",
+          "SELECT t.PROCESSLIST_ID AS ID",
           "FROM performance_schema.threads AS t",
           "LEFT JOIN performance_schema.variables_by_thread AS pv",
           "ON pv.THREAD_ID = t.THREAD_ID",
           "AND pv.VARIABLE_NAME = 'proxy_user'",
           "WHERE t.PROCESSLIST_ID IS NOT NULL",
           paste("AND (t.PROCESSLIST_USER = ?", proxy_predicate, ")"),
+          "UNION",
+          "SELECT p.ID AS ID",
+          "FROM INFORMATION_SCHEMA.PROCESSLIST AS p",
+          "WHERE p.USER = ?",
+          ") AS mcp_sessions",
           "ORDER BY ID"
         ),
-        c(list(reader$user), as.list(reverse_proxy_accounts))
+        c(list(reader$user), as.list(reverse_proxy_accounts), list(reader$user))
       )
     },
     best_effort,

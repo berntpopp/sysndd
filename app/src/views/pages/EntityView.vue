@@ -228,16 +228,20 @@ onBeforeUnmount(() => {
 
 // 404 redirect: fire once the record resolves to null without an error. Watch
 // both the loading and data refs so cold null→null transitions still trigger.
-watch([entity.loading, entity.data], () => {
-  if (
-    !entity.loading.value &&
-    entity.data.value === null &&
-    !entity.error.value &&
-    entityIdStr.value
-  ) {
-    router.push('/PageNotFound');
-  }
-});
+watch(
+  [entity.loading, entity.data],
+  () => {
+    if (
+      !entity.loading.value &&
+      entity.data.value === null &&
+      !entity.error.value &&
+      entityIdStr.value
+    ) {
+      router.push('/PageNotFound');
+    }
+  },
+  { immediate: true }
+);
 
 useHead({
   title: computed(() => (entityIdStr.value ? `Entity: ${entityIdStr.value}` : 'Entity')),

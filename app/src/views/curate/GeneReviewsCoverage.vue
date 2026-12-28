@@ -140,8 +140,8 @@
                 {{ data.item.needs_attention ? 'Available, not linked' : 'Available' }}
               </BBadge>
               <BLink
-                v-if="data.item.available_url"
-                :href="data.item.available_url"
+                v-if="safeHttpUrl(data.item.available_url)"
+                :href="safeHttpUrl(data.item.available_url)!"
                 target="_blank"
                 rel="noopener"
                 class="genereviews-coverage__nbk-link"
@@ -182,8 +182,8 @@
         (entity sysndd:{{ attachTarget.entity_id }}).
       </p>
       <BLink
-        v-if="attachTarget && attachTarget.available_url"
-        :href="attachTarget.available_url"
+        v-if="attachTarget && safeHttpUrl(attachTarget.available_url)"
+        :href="safeHttpUrl(attachTarget.available_url)!"
         target="_blank"
         rel="noopener"
       >
@@ -218,6 +218,7 @@ import EntityBadge from '@/components/ui/EntityBadge.vue';
 import useToast from '@/composables/useToast';
 import { isApiError } from '@/api/client';
 import { extractApiErrorMessage } from '@/utils/api-errors';
+import { safeHttpUrl } from '@/utils/safe-url';
 import {
   getGeneReviewsCoverage,
   exportGeneReviewsCoverageCsv,

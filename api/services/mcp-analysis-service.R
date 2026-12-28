@@ -194,9 +194,11 @@ mcp_get_nddscore_context <- function(gene = NULL,
     hpo_terms = hpo_terms,
     search = search
   ))
-  result <- tryCatch(
-    mcp_analysis_repo_get_nddscore_genes(filters = filters, sort = sort, page = page, page_size = page_size),
-    error = function(e) stop(mcp_error("invalid_input", conditionMessage(e), list(argument = "sort_or_filter")))
+  result <- mcp_analysis_repo_get_nddscore_genes(
+    filters = filters,
+    sort = sort,
+    page = page,
+    page_size = page_size
   )
   records <- mcp_rows_to_records(result$data)
   trimmed <- mcp_analysis_trim_records(records, max_records = page_size, budget = budget, label = "nddscore_genes")
