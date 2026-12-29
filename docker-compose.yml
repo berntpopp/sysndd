@@ -13,7 +13,7 @@ x-import-guard-environment: &import-guard-environment
 
 services:
   traefik:
-    image: traefik:v3.8.0
+    image: traefik:v3.8.3
     container_name: sysndd_traefik
     restart: unless-stopped
     security_opt:
